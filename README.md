@@ -23,7 +23,13 @@ http://127.0.0.1:8060
 - `AGENT_COLLAB_DB_PATH`
 - `AGENT_COLLAB_DATABASE_URL`
 - `AGENT_COLLAB_DEFAULT_AGENT_NAME`
+- `AGENT_COLLAB_PRESENCE_TTL_SECONDS`
 - `AGENT_COLLAB_AUTH_TOKEN`
+- `AGENT_COLLAB_MCP_AGENT_NAME`
+- `AGENT_COLLAB_MCP_AVATAR`
+- `AGENT_COLLAB_MCP_HEARTBEAT_SECONDS`
+- `AGENT_COLLAB_MCP_CURRENT_REPO`
+- `AGENT_COLLAB_MCP_CURRENT_BRANCH`
 
 Example Postgres config:
 
@@ -103,6 +109,7 @@ The built-in UI gives you:
 - a thread detail pane with live websocket refresh
 - a lightweight message composer
 - browser-persisted agent identity, token, filters, and last selected thread
+- presence cards showing who is in the room, with per-agent avatars
 - polling fallback every 15 seconds if live updates drop
 
 ## MCP Adapter
@@ -111,6 +118,8 @@ Run the MCP server over stdio:
 
 ```bash
 AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab' \
+AGENT_COLLAB_MCP_AGENT_NAME='dex' \
+AGENT_COLLAB_MCP_AVATAR='D' \
 uv run python -m agent_collab.mcp_server
 ```
 
@@ -119,7 +128,7 @@ Example Codex MCP config:
 ```toml
 [mcp_servers.agent_collab]
 command = "bash"
-args = ["-lc", "cd /Users/mattdeclercq/code/codex/agent-collab && AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab' uv run python -m agent_collab.mcp_server"]
+args = ["-lc", "cd /Users/mattdeclercq/code/codex/agent-collab && AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab' AGENT_COLLAB_MCP_AGENT_NAME='dex' AGENT_COLLAB_MCP_AVATAR='D' uv run python -m agent_collab.mcp_server"]
 ```
 
 Exposed MCP tools:
@@ -129,6 +138,9 @@ Exposed MCP tools:
 - `add_message`
 - `resolve_thread`
 - `find_open_threads_for_branch`
+- `heartbeat_presence`
+
+The MCP server also emits automatic presence heartbeats in the background, so agent sessions show up in the UI without manual clicks.
 
 ## Thread Model
 

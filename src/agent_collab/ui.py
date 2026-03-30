@@ -78,6 +78,51 @@ HTML = """
         font-family: ui-sans-serif, system-ui, sans-serif;
         font-size: 13px;
       }
+      .presence-board {
+        display: grid;
+        gap: 10px;
+        margin-top: 14px;
+      }
+      .presence-row {
+        display: grid;
+        gap: 8px;
+      }
+      .presence-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: rgba(255,255,255,0.45);
+      }
+      .presence-main {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .avatar {
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        font-size: 18px;
+        border: 1px solid var(--line);
+        background: rgba(255,255,255,0.7);
+      }
+      .avatar.dex { background: rgba(140, 106, 17, 0.18); }
+      .avatar.wren { background: rgba(40, 122, 73, 0.18); }
+      .avatar.matt { background: rgba(60, 96, 156, 0.18); }
+      .presence-status {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 12px;
+        color: var(--ink-soft);
+      }
+      .presence-status.online {
+        color: var(--live);
+      }
       .dot {
         width: 8px;
         height: 8px;
@@ -220,6 +265,10 @@ HTML = """
           <span class="dot"></span>
           <span id="connection-status">live updates connecting…</span>
         </div>
+        <div class="presence-board">
+          <div class="eyebrow">In the room</div>
+          <div class="presence-row" id="presence-list"></div>
+        </div>
 
         <div style="margin-top: 20px;" class="block filters">
           <div class="eyebrow">Filters</div>
@@ -252,7 +301,7 @@ HTML = """
           </div>
           <div class="row">
             <input id="agent-token" placeholder="agent token (optional)" />
-            <div></div>
+            <input id="agent-avatar" placeholder="avatar (emoji or initials)" />
           </div>
           <div class="actions">
             <button class="btn primary" id="create-thread">Open thread</button>
@@ -313,6 +362,8 @@ HTML = """
         messageAction: document.getElementById("message-action"),
         messageDetails: document.getElementById("message-details"),
         messageArtifacts: document.getElementById("message-artifacts"),
+        agentAvatar: document.getElementById("agent-avatar"),
+        presenceList: document.getElementById("presence-list"),
       };
 
       function headers() {
@@ -346,6 +397,7 @@ HTML = """
         storage.set("filterTopic", els.filterTopic.value.trim());
         storage.set("agentName", els.agentName.value.trim());
         storage.set("agentToken", els.agentToken.value.trim());
+        storage.set("agentAvatar", els.agentAvatar.value.trim());
         storage.set("currentThreadId", state.currentThreadId || "");
       }
 
@@ -353,6 +405,7 @@ HTML = """
         els.filterRepo.value = storage.get("filterRepo");
         els.filterBranch.value = storage.get("filterBranch");
         els.filterTopic.value = storage.get("filterTopic");
+        els.agentAvatar.value = storage.get("agentAvatar");
         state.currentThreadId = storage.get("currentThreadId") || null;
       }
 
@@ -364,9 +417,73 @@ HTML = """
         }
         els.agentName.value = storage.get("agentName", state.sessionConfig.default_agent_name || "matt");
         els.agentToken.value = storage.get("agentToken");
+        if (!storage.get("agentAvatar")) {
+          storage.set("agentAvatar", defaultAvatarForAgent(els.agentName.value));
+        }
+        els.agentAvatar.value = storage.get("agentAvatar", defaultAvatarForAgent(els.agentName.value));
         els.agentToken.placeholder = state.sessionConfig.auth_token_required
           ? "agent token (required)"
           : "agent token (optional)";
+      }
+
+      function defaultAvatarForAgent(agentName) {
+        const normalized = (agentName || "").trim().toLowerCase();
+        if (normalized === "dex") return "D";
+        if (normalized === "wren") return "W";
+        if (normalized === "matt") return "M";
+        return "•";
+      }
+
+      function relativeTime(dateString) {
+        const diffSeconds = Math.max(0, Math.round((Date.now() - new Date(dateString).getTime()) / 1000));
+        if (diffSeconds < 60) return "just now";
+        if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}m ago`;
+        return `${Math.floor(diffSeconds / 3600)}h ago`;
+      }
+
+      function renderPresence(records) {
+        els.presenceList.innerHTML = "";
+        if (!records.length) {
+          els.presenceList.innerHTML = `<div class="subtle">No one has checked in yet.</div>`;
+          return;
+        }
+        for (const record of records) {
+          const article = document.createElement("article");
+          const avatar = record.avatar || defaultAvatarForAgent(record.agent_name);
+          article.className = "presence-card";
+          article.innerHTML = `
+            <div class="presence-main">
+              <div class="avatar ${record.agent_name}">${avatar}</div>
+              <div>
+                <div>${record.agent_name}</div>
+                <div class="presence-status ${record.status}">
+                  ${record.status} via ${record.client_type}${record.current_branch ? ` • ${record.current_branch}` : ""}
+                </div>
+              </div>
+            </div>
+            <div class="presence-status">${relativeTime(record.last_seen_at)}</div>
+          `;
+          els.presenceList.appendChild(article);
+        }
+      }
+
+      async function loadPresence() {
+        const records = await api("/presence");
+        renderPresence(records);
+      }
+
+      async function heartbeatPresence() {
+        const agentName = els.agentName.value.trim();
+        if (!agentName) return;
+        await api("/presence/heartbeat", {
+          method: "POST",
+          body: JSON.stringify({
+            client_type: "browser",
+            current_repo: els.filterRepo.value.trim() || els.threadRepo.value.trim() || null,
+            current_branch: els.filterBranch.value.trim() || els.threadBranch.value.trim() || null,
+            avatar: els.agentAvatar.value.trim() || defaultAvatarForAgent(agentName),
+          }),
+        });
       }
 
       function queryString() {
@@ -546,6 +663,7 @@ HTML = """
         const socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
         socket.onopen = () => {
           els.connectionStatus.textContent = "live updates connected";
+          heartbeatPresence().catch(() => {});
         };
         socket.onmessage = async (event) => {
           const payload = JSON.parse(event.data);
@@ -554,6 +672,8 @@ HTML = """
             if (state.currentThreadId) {
               await loadThread(state.currentThreadId);
             }
+          } else if (payload.type === "presence.changed") {
+            await loadPresence();
           }
         };
         socket.onclose = () => {
@@ -577,13 +697,15 @@ HTML = """
       document.getElementById("send-message").onclick = () => sendMessage().catch((error) => alert(error.message));
       document.getElementById("resolve-thread").onclick = () => resolveThread().catch((error) => alert(error.message));
 
-      for (const element of [els.filterRepo, els.filterBranch, els.filterTopic, els.agentName, els.agentToken]) {
+      for (const element of [els.filterRepo, els.filterBranch, els.filterTopic, els.agentName, els.agentToken, els.agentAvatar]) {
         element.addEventListener("change", persistSession);
         element.addEventListener("blur", persistSession);
       }
 
       setInterval(() => {
         loadThreads().catch(() => {});
+        loadPresence().catch(() => {});
+        heartbeatPresence().catch(() => {});
         if (state.currentThreadId) {
           loadThread(state.currentThreadId).catch(() => {});
         }
@@ -593,7 +715,7 @@ HTML = """
       loadSessionConfig()
         .then(() => {
           persistSession();
-          return loadThreads();
+          return Promise.all([loadThreads(), loadPresence(), heartbeatPresence()]);
         })
         .catch((error) => alert(error.message));
       connectWebSocket();

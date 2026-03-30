@@ -3,11 +3,13 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 
-from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME
+from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    PresenceHeartbeatRequest,
+    PresenceRecord,
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
@@ -32,10 +34,18 @@ connections: set[WebSocket] = set()
 
 
 async def broadcast_thread_change() -> None:
+    await _broadcast({"type": "thread.changed"})
+
+
+async def broadcast_presence_change() -> None:
+    await _broadcast({"type": "presence.changed"})
+
+
+async def _broadcast(payload: dict[str, str]) -> None:
     stale_connections: list[WebSocket] = []
     for connection in connections:
         try:
-            await connection.send_json({"type": "thread.changed"})
+            await connection.send_json(payload)
         except RuntimeError:
             stale_connections.append(connection)
     for connection in stale_connections:
@@ -59,6 +69,21 @@ def session_config() -> dict[str, str | bool]:
         "auth_token_required": AUTH_TOKEN is not None,
         "app_name": APP_NAME,
     }
+
+
+@app.get("/presence", response_model=list[PresenceRecord])
+def list_presence() -> list[PresenceRecord]:
+    return store.list_presence(ttl_seconds=PRESENCE_TTL_SECONDS)
+
+
+@app.post("/presence/heartbeat", response_model=PresenceRecord)
+async def heartbeat_presence(
+    request: PresenceHeartbeatRequest,
+    agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> PresenceRecord:
+    presence = store.heartbeat_presence(agent_name=agent_name, request=request)
+    await broadcast_presence_change()
+    return presence
 
 
 @app.post("/threads", response_model=ThreadRecord)

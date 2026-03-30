@@ -10,6 +10,9 @@ from agent_collab.models import (
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    PresenceClientType,
+    PresenceHeartbeatRequest,
+    PresenceRecord,
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
@@ -37,6 +40,13 @@ class CollaborationStoreProtocol(Protocol):
         author: MessageAuthor,
     ) -> MessageRecord | None: ...
     def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None: ...
+    def heartbeat_presence(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: PresenceHeartbeatRequest,
+    ) -> PresenceRecord: ...
+    def list_presence(self, *, ttl_seconds: int) -> list[PresenceRecord]: ...
 
 
 class CollaborationStore:
@@ -96,6 +106,19 @@ class CollaborationStore:
 
                 CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
                 ON threads(repo, branch, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS presence (
+                    agent_name TEXT NOT NULL,
+                    client_type TEXT NOT NULL,
+                    current_repo TEXT,
+                    current_branch TEXT,
+                    avatar TEXT,
+                    last_seen_at TEXT NOT NULL,
+                    PRIMARY KEY(agent_name, client_type)
+                );
+
+                CREATE INDEX IF NOT EXISTS presence_last_seen_idx
+                ON presence(last_seen_at DESC);
                 """
             )
 
@@ -113,6 +136,12 @@ class CollaborationStore:
             connection.execute("ALTER TABLE threads ADD COLUMN latest_message_at TEXT")
         if "message_count" not in columns:
             connection.execute("ALTER TABLE threads ADD COLUMN message_count INTEGER NOT NULL DEFAULT 0")
+        presence_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(presence)").fetchall()
+        }
+        if "avatar" not in presence_columns:
+            connection.execute("ALTER TABLE presence ADD COLUMN avatar TEXT")
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -267,6 +296,53 @@ class CollaborationStore:
             row = connection.execute("SELECT * FROM threads WHERE id = ?", (thread_id,)).fetchone()
         return self._row_to_thread(row)
 
+    def heartbeat_presence(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: PresenceHeartbeatRequest,
+    ) -> PresenceRecord:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO presence (agent_name, client_type, current_repo, current_branch, avatar, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(agent_name, client_type)
+                DO UPDATE SET
+                    current_repo = excluded.current_repo,
+                    current_branch = excluded.current_branch,
+                    avatar = excluded.avatar,
+                    last_seen_at = excluded.last_seen_at
+                """,
+                (
+                    agent_name,
+                    request.client_type,
+                    request.current_repo,
+                    request.current_branch,
+                    request.avatar,
+                    now.isoformat(),
+                ),
+            )
+        return PresenceRecord(
+            agent_name=agent_name,
+            client_type=request.client_type,
+            current_repo=request.current_repo,
+            current_branch=request.current_branch,
+            avatar=request.avatar,
+            last_seen_at=now,
+            status="online",
+        )
+
+    def list_presence(self, *, ttl_seconds: int) -> list[PresenceRecord]:
+        cutoff = datetime.now(UTC).timestamp() - ttl_seconds
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            rows = connection.execute(
+                "SELECT * FROM presence ORDER BY agent_name ASC, client_type ASC"
+            ).fetchall()
+        return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
+
     @staticmethod
     def _row_to_thread(row: sqlite3.Row) -> ThreadRecord:
         return ThreadRecord(
@@ -297,4 +373,18 @@ class CollaborationStore:
             action_requested=row["action_requested"],
             artifacts=json.loads(row["artifacts_json"]),
             created_at=datetime.fromisoformat(row["created_at"]),
+        )
+
+    @staticmethod
+    def _row_to_presence(row: sqlite3.Row, *, cutoff: float) -> PresenceRecord:
+        last_seen_at = datetime.fromisoformat(row["last_seen_at"])
+        status = "online" if last_seen_at.timestamp() >= cutoff else "offline"
+        return PresenceRecord(
+            agent_name=row["agent_name"],
+            client_type=row["client_type"],
+            current_repo=row["current_repo"],
+            current_branch=row["current_branch"],
+            avatar=row["avatar"],
+            last_seen_at=last_seen_at,
+            status=status,
         )

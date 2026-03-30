@@ -10,6 +10,8 @@ from agent_collab.models import (
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    PresenceHeartbeatRequest,
+    PresenceRecord,
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
@@ -78,6 +80,25 @@ class PostgresCollaborationStore:
                     """
                     CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
                     ON threads(repo, branch, updated_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS presence (
+                        agent_name TEXT NOT NULL,
+                        client_type TEXT NOT NULL,
+                        current_repo TEXT,
+                        current_branch TEXT,
+                        avatar TEXT,
+                        last_seen_at TIMESTAMPTZ NOT NULL,
+                        PRIMARY KEY(agent_name, client_type)
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS presence_last_seen_idx
+                    ON presence(last_seen_at DESC)
                     """
                 )
             connection.commit()
@@ -249,6 +270,54 @@ class PostgresCollaborationStore:
             connection.commit()
         return self._row_to_thread(row)
 
+    def heartbeat_presence(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: PresenceHeartbeatRequest,
+    ) -> PresenceRecord:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO presence (agent_name, client_type, current_repo, current_branch, avatar, last_seen_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (agent_name, client_type)
+                    DO UPDATE SET
+                        current_repo = EXCLUDED.current_repo,
+                        current_branch = EXCLUDED.current_branch,
+                        avatar = EXCLUDED.avatar,
+                        last_seen_at = EXCLUDED.last_seen_at
+                    """,
+                    (
+                        agent_name,
+                        request.client_type,
+                        request.current_repo,
+                        request.current_branch,
+                        request.avatar,
+                        now,
+                    ),
+                )
+            connection.commit()
+        return PresenceRecord(
+            agent_name=agent_name,
+            client_type=request.client_type,
+            current_repo=request.current_repo,
+            current_branch=request.current_branch,
+            avatar=request.avatar,
+            last_seen_at=now,
+            status="online",
+        )
+
+    def list_presence(self, *, ttl_seconds: int) -> list[PresenceRecord]:
+        cutoff = datetime.now(UTC).timestamp() - ttl_seconds
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM presence ORDER BY agent_name ASC, client_type ASC")
+                rows = cursor.fetchall()
+        return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
+
     @staticmethod
     def _row_to_thread(row: dict[str, Any]) -> ThreadRecord:
         return ThreadRecord(
@@ -279,4 +348,18 @@ class PostgresCollaborationStore:
             action_requested=row["action_requested"],
             artifacts=row["artifacts_json"] or [],
             created_at=row["created_at"],
+        )
+
+    @staticmethod
+    def _row_to_presence(row: dict[str, Any], *, cutoff: float) -> PresenceRecord:
+        last_seen_at = row["last_seen_at"]
+        status = "online" if last_seen_at.timestamp() >= cutoff else "offline"
+        return PresenceRecord(
+            agent_name=row["agent_name"],
+            client_type=row["client_type"],
+            current_repo=row["current_repo"],
+            current_branch=row["current_branch"],
+            avatar=row["avatar"],
+            last_seen_at=last_seen_at,
+            status=status,
         )

@@ -1,13 +1,30 @@
+import atexit
+import threading
+from time import sleep
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
-from agent_collab.config import APP_NAME
+from agent_collab.config import (
+    APP_NAME,
+    MCP_AGENT_NAME,
+    MCP_AVATAR,
+    MCP_CURRENT_BRANCH,
+    MCP_CURRENT_REPO,
+    MCP_HEARTBEAT_SECONDS,
+)
 from agent_collab.main import build_store
-from agent_collab.models import MessageCreateRequest, MessageAuthor, ResolveThreadRequest, ThreadCreateRequest
+from agent_collab.models import (
+    MessageCreateRequest,
+    MessageAuthor,
+    PresenceHeartbeatRequest,
+    ResolveThreadRequest,
+    ThreadCreateRequest,
+)
 
 store = build_store()
 mcp = FastMCP(f"{APP_NAME}-mcp")
+_stop_heartbeat = threading.Event()
 
 
 def _normalize_author(author: str) -> MessageAuthor:
@@ -15,6 +32,28 @@ def _normalize_author(author: str) -> MessageAuthor:
     if normalized not in {"matt", "dex", "wren", "system"}:
         raise ValueError("author must be one of: matt, dex, wren, system")
     return normalized  # type: ignore[return-value]
+
+
+def _heartbeat_loop() -> None:
+    while not _stop_heartbeat.is_set():
+        store.heartbeat_presence(
+            agent_name=_normalize_author(MCP_AGENT_NAME),
+            request=PresenceHeartbeatRequest(
+                client_type="mcp",
+                current_repo=MCP_CURRENT_REPO,
+                current_branch=MCP_CURRENT_BRANCH,
+                avatar=MCP_AVATAR,
+            ),
+        )
+        _stop_heartbeat.wait(MCP_HEARTBEAT_SECONDS)
+
+
+def _start_heartbeat() -> None:
+    threading.Thread(target=_heartbeat_loop, name="agent-collab-heartbeat", daemon=True).start()
+
+
+def _stop_heartbeat_loop() -> None:
+    _stop_heartbeat.set()
 
 
 @mcp.tool()
@@ -103,5 +142,27 @@ def find_open_threads_for_branch(repo: str, branch: str) -> list[dict]:
     return [thread.model_dump(mode="json") for thread in threads]
 
 
+@mcp.tool()
+def heartbeat_presence(
+    author: str = MCP_AGENT_NAME,
+    repo: str | None = None,
+    branch: str | None = None,
+    avatar: str | None = None,
+) -> dict:
+    """Update agent presence manually for the current MCP session."""
+    presence = store.heartbeat_presence(
+        agent_name=_normalize_author(author),
+        request=PresenceHeartbeatRequest(
+            client_type="mcp",
+            current_repo=repo if repo is not None else MCP_CURRENT_REPO,
+            current_branch=branch if branch is not None else MCP_CURRENT_BRANCH,
+            avatar=avatar if avatar is not None else MCP_AVATAR,
+        ),
+    )
+    return presence.model_dump(mode="json")
+
+
 if __name__ == "__main__":
+    _start_heartbeat()
+    atexit.register(_stop_heartbeat_loop)
     mcp.run()

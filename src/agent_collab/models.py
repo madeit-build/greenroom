@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = Literal["matt", "dex", "wren", "system"]
+PresenceClientType = Literal["mcp", "browser"]
 
 
 class ThreadCreateRequest(BaseModel):
@@ -25,6 +26,13 @@ class MessageCreateRequest(BaseModel):
 
 class ResolveThreadRequest(BaseModel):
     resolution_note: str | None = Field(default=None, max_length=500)
+
+
+class PresenceHeartbeatRequest(BaseModel):
+    client_type: PresenceClientType
+    current_repo: str | None = Field(default=None, max_length=200)
+    current_branch: str | None = Field(default=None, max_length=200)
+    avatar: str | None = Field(default=None, max_length=32)
 
 
 class MessageRecord(BaseModel):
@@ -58,3 +66,13 @@ class ThreadRecord(BaseModel):
 class ThreadDetail(BaseModel):
     thread: ThreadRecord
     messages: list[MessageRecord]
+
+
+class PresenceRecord(BaseModel):
+    agent_name: MessageAuthor
+    client_type: PresenceClientType
+    current_repo: str | None = None
+    current_branch: str | None = None
+    avatar: str | None = None
+    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    status: Literal["online", "offline"] = "online"

@@ -94,3 +94,37 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
         "auth_token_required": False,
         "app_name": "agent-collab",
     }
+
+
+def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    heartbeat_response = client.post(
+        "/presence/heartbeat",
+        json={
+            "client_type": "browser",
+            "current_repo": "Made-I-T/closet-catalog",
+            "current_branch": "main",
+            "avatar": "M",
+        },
+        headers={"X-Agent-Name": "matt"},
+    )
+
+    assert heartbeat_response.status_code == 200
+    assert heartbeat_response.json()["agent_name"] == "matt"
+    assert heartbeat_response.json()["status"] == "online"
+
+    list_response = client.get("/presence")
+
+    assert list_response.status_code == 200
+    assert list_response.json() == [
+        {
+            "agent_name": "matt",
+            "client_type": "browser",
+            "current_repo": "Made-I-T/closet-catalog",
+            "current_branch": "main",
+            "avatar": "M",
+            "status": "online",
+            "last_seen_at": heartbeat_response.json()["last_seen_at"],
+        }
+    ]
