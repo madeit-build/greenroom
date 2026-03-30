@@ -1,0 +1,300 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Iterator, Protocol
+from uuid import uuid4
+
+from agent_collab.models import (
+    MessageCreateRequest,
+    MessageAuthor,
+    MessageRecord,
+    ResolveThreadRequest,
+    ThreadCreateRequest,
+    ThreadDetail,
+    ThreadRecord,
+)
+
+
+class CollaborationStoreProtocol(Protocol):
+    def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord: ...
+    def list_threads(
+        self,
+        *,
+        status: str | None = None,
+        repo: str | None = None,
+        branch: str | None = None,
+        topic: str | None = None,
+        limit: int = 100,
+    ) -> list[ThreadRecord]: ...
+    def get_thread_detail(self, thread_id: str) -> ThreadDetail | None: ...
+    def add_message(
+        self,
+        thread_id: str,
+        request: MessageCreateRequest,
+        *,
+        author: MessageAuthor,
+    ) -> MessageRecord | None: ...
+    def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None: ...
+
+
+class CollaborationStore:
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self._db_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            yield connection
+            connection.commit()
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS threads (
+                    id TEXT PRIMARY KEY,
+                    topic TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    repo TEXT,
+                    branch TEXT,
+                    tags_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    latest_message_at TEXT,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    resolved_at TEXT,
+                    resolution_note TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    action_requested TEXT,
+                    artifacts_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(thread_id) REFERENCES threads(id)
+                );
+
+                CREATE INDEX IF NOT EXISTS messages_thread_created_idx
+                ON messages(thread_id, created_at);
+
+                CREATE INDEX IF NOT EXISTS threads_status_updated_idx
+                ON threads(status, updated_at DESC);
+
+                CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
+                ON threads(repo, branch, updated_at DESC);
+                """
+            )
+
+    def _ensure_columns(self, connection: sqlite3.Connection) -> None:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(threads)").fetchall()
+        }
+        if "created_by" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN created_by TEXT")
+            connection.execute("UPDATE threads SET created_by = 'system' WHERE created_by IS NULL")
+        if "tags_json" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+        if "latest_message_at" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN latest_message_at TEXT")
+        if "message_count" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN message_count INTEGER NOT NULL DEFAULT 0")
+
+    def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
+        now = datetime.now(UTC)
+        record = ThreadRecord(
+            id=str(uuid4()),
+            topic=request.topic,
+            summary=request.summary,
+            created_by=created_by,
+            repo=request.repo,
+            branch=request.branch,
+            tags=request.tags,
+            status="open",
+            created_at=now,
+            updated_at=now,
+            latest_message_at=None,
+            message_count=0,
+        )
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            connection.execute(
+                """
+                INSERT INTO threads (
+                    id, topic, summary, created_by, repo, branch, tags_json, status,
+                    created_at, updated_at, latest_message_at, message_count, resolved_at, resolution_note
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.topic,
+                    record.summary,
+                    record.created_by,
+                    record.repo,
+                    record.branch,
+                    json.dumps(record.tags),
+                    record.status,
+                    record.created_at.isoformat(),
+                    record.updated_at.isoformat(),
+                    record.latest_message_at,
+                    record.message_count,
+                    record.resolved_at,
+                    record.resolution_note,
+                ),
+            )
+        return record
+
+    def list_threads(
+        self,
+        *,
+        status: str | None = None,
+        repo: str | None = None,
+        branch: str | None = None,
+        topic: str | None = None,
+        limit: int = 100,
+    ) -> list[ThreadRecord]:
+        query = "SELECT * FROM threads"
+        params: list[str] = []
+        clauses: list[str] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if repo is not None:
+            clauses.append("repo = ?")
+            params.append(repo)
+        if branch is not None:
+            clauses.append("branch = ?")
+            params.append(branch)
+        if topic is not None:
+            clauses.append("LOWER(topic) LIKE ?")
+            params.append(f"%{topic.lower()}%")
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY updated_at DESC LIMIT ?"
+        params.append(max(1, min(limit, 200)))
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            rows = connection.execute(query, params).fetchall()
+        return [self._row_to_thread(row) for row in rows]
+
+    def get_thread_detail(self, thread_id: str) -> ThreadDetail | None:
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            thread_row = connection.execute("SELECT * FROM threads WHERE id = ?", (thread_id,)).fetchone()
+            if thread_row is None:
+                return None
+            message_rows = connection.execute(
+                "SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at ASC", (thread_id,)
+            ).fetchall()
+        return ThreadDetail(
+            thread=self._row_to_thread(thread_row),
+            messages=[self._row_to_message(row) for row in message_rows],
+        )
+
+    def add_message(
+        self,
+        thread_id: str,
+        request: MessageCreateRequest,
+        *,
+        author: MessageAuthor,
+    ) -> MessageRecord | None:
+        now = datetime.now(UTC)
+        message = MessageRecord(
+            id=str(uuid4()),
+            thread_id=thread_id,
+            author=request.author or author,
+            summary=request.summary,
+            details=request.details,
+            action_requested=request.action_requested,
+            artifacts=request.artifacts,
+            created_at=now,
+        )
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            updated = connection.execute(
+                "UPDATE threads SET updated_at = ?, latest_message_at = ?, message_count = message_count + 1 WHERE id = ?",
+                (now.isoformat(), now.isoformat(), thread_id),
+            )
+            if updated.rowcount != 1:
+                return None
+            connection.execute(
+                """
+                INSERT INTO messages (id, thread_id, author, summary, details, action_requested, artifacts_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    message.id,
+                    message.thread_id,
+                    message.author,
+                    message.summary,
+                    message.details,
+                    message.action_requested,
+                    json.dumps(message.artifacts),
+                    message.created_at.isoformat(),
+                ),
+            )
+        return message
+
+    def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            updated = connection.execute(
+                """
+                UPDATE threads
+                SET status = 'resolved', updated_at = ?, resolved_at = ?, resolution_note = ?
+                WHERE id = ?
+                """,
+                (now.isoformat(), now.isoformat(), request.resolution_note, thread_id),
+            )
+            if updated.rowcount != 1:
+                return None
+            row = connection.execute("SELECT * FROM threads WHERE id = ?", (thread_id,)).fetchone()
+        return self._row_to_thread(row)
+
+    @staticmethod
+    def _row_to_thread(row: sqlite3.Row) -> ThreadRecord:
+        return ThreadRecord(
+            id=row["id"],
+            topic=row["topic"],
+            summary=row["summary"],
+            created_by=row["created_by"],
+            repo=row["repo"],
+            branch=row["branch"],
+            tags=json.loads(row["tags_json"]) if row["tags_json"] else [],
+            status=row["status"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+            latest_message_at=datetime.fromisoformat(row["latest_message_at"]) if row["latest_message_at"] else None,
+            message_count=row["message_count"],
+            resolved_at=datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
+            resolution_note=row["resolution_note"],
+        )
+
+    @staticmethod
+    def _row_to_message(row: sqlite3.Row) -> MessageRecord:
+        return MessageRecord(
+            id=row["id"],
+            thread_id=row["thread_id"],
+            author=row["author"],
+            summary=row["summary"],
+            details=row["details"],
+            action_requested=row["action_requested"],
+            artifacts=json.loads(row["artifacts_json"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )

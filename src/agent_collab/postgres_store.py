@@ -1,0 +1,282 @@
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+
+from agent_collab.models import (
+    MessageCreateRequest,
+    MessageAuthor,
+    MessageRecord,
+    ResolveThreadRequest,
+    ThreadCreateRequest,
+    ThreadDetail,
+    ThreadRecord,
+)
+
+
+class PostgresCollaborationStore:
+    def __init__(self, database_url: str) -> None:
+        self._database_url = database_url
+        self._initialize()
+
+    def _connect(self):
+        return psycopg.connect(self._database_url, row_factory=dict_row)
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS threads (
+                        id TEXT PRIMARY KEY,
+                        topic TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        created_by TEXT NOT NULL,
+                        repo TEXT,
+                        branch TEXT,
+                        tags_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        status TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL,
+                        latest_message_at TIMESTAMPTZ,
+                        message_count INTEGER NOT NULL DEFAULT 0,
+                        resolved_at TIMESTAMPTZ,
+                        resolution_note TEXT
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS messages (
+                        id TEXT PRIMARY KEY,
+                        thread_id TEXT NOT NULL REFERENCES threads(id),
+                        author TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        details TEXT NOT NULL,
+                        action_requested TEXT,
+                        artifacts_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        created_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS messages_thread_created_idx
+                    ON messages(thread_id, created_at)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS threads_status_updated_idx
+                    ON threads(status, updated_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
+                    ON threads(repo, branch, updated_at DESC)
+                    """
+                )
+            connection.commit()
+
+    def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
+        now = datetime.now(UTC)
+        record = ThreadRecord(
+            id=str(uuid4()),
+            topic=request.topic,
+            summary=request.summary,
+            created_by=created_by,
+            repo=request.repo,
+            branch=request.branch,
+            tags=request.tags,
+            status="open",
+            created_at=now,
+            updated_at=now,
+        )
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO threads (
+                        id, topic, summary, created_by, repo, branch, tags_json, status,
+                        created_at, updated_at, latest_message_at, message_count, resolved_at, resolution_note
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        record.id,
+                        record.topic,
+                        record.summary,
+                        record.created_by,
+                        record.repo,
+                        record.branch,
+                        json.dumps(record.tags),
+                        record.status,
+                        record.created_at,
+                        record.updated_at,
+                        record.latest_message_at,
+                        record.message_count,
+                        record.resolved_at,
+                        record.resolution_note,
+                    ),
+                )
+            connection.commit()
+        return record
+
+    def list_threads(
+        self,
+        *,
+        status: str | None = None,
+        repo: str | None = None,
+        branch: str | None = None,
+        topic: str | None = None,
+        limit: int = 100,
+    ) -> list[ThreadRecord]:
+        query = "SELECT * FROM threads"
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            clauses.append("status = %s")
+            params.append(status)
+        if repo is not None:
+            clauses.append("repo = %s")
+            params.append(repo)
+        if branch is not None:
+            clauses.append("branch = %s")
+            params.append(branch)
+        if topic is not None:
+            clauses.append("LOWER(topic) LIKE %s")
+            params.append(f"%{topic.lower()}%")
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY updated_at DESC LIMIT %s"
+        params.append(max(1, min(limit, 200)))
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                rows = cursor.fetchall()
+        return [self._row_to_thread(row) for row in rows]
+
+    def get_thread_detail(self, thread_id: str) -> ThreadDetail | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM threads WHERE id = %s", (thread_id,))
+                thread_row = cursor.fetchone()
+                if thread_row is None:
+                    return None
+                cursor.execute(
+                    "SELECT * FROM messages WHERE thread_id = %s ORDER BY created_at ASC",
+                    (thread_id,),
+                )
+                message_rows = cursor.fetchall()
+        return ThreadDetail(
+            thread=self._row_to_thread(thread_row),
+            messages=[self._row_to_message(row) for row in message_rows],
+        )
+
+    def add_message(
+        self,
+        thread_id: str,
+        request: MessageCreateRequest,
+        *,
+        author: MessageAuthor,
+    ) -> MessageRecord | None:
+        now = datetime.now(UTC)
+        message = MessageRecord(
+            id=str(uuid4()),
+            thread_id=thread_id,
+            author=request.author or author,
+            summary=request.summary,
+            details=request.details,
+            action_requested=request.action_requested,
+            artifacts=request.artifacts,
+            created_at=now,
+        )
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE threads
+                    SET updated_at = %s, latest_message_at = %s, message_count = message_count + 1
+                    WHERE id = %s
+                    """,
+                    (now, now, thread_id),
+                )
+                if cursor.rowcount != 1:
+                    connection.rollback()
+                    return None
+                cursor.execute(
+                    """
+                    INSERT INTO messages (
+                        id, thread_id, author, summary, details, action_requested, artifacts_json, created_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    """,
+                    (
+                        message.id,
+                        message.thread_id,
+                        message.author,
+                        message.summary,
+                        message.details,
+                        message.action_requested,
+                        json.dumps(message.artifacts),
+                        message.created_at,
+                    ),
+                )
+            connection.commit()
+        return message
+
+    def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE threads
+                    SET status = 'resolved', updated_at = %s, resolved_at = %s, resolution_note = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (now, now, request.resolution_note, thread_id),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    connection.rollback()
+                    return None
+            connection.commit()
+        return self._row_to_thread(row)
+
+    @staticmethod
+    def _row_to_thread(row: dict[str, Any]) -> ThreadRecord:
+        return ThreadRecord(
+            id=row["id"],
+            topic=row["topic"],
+            summary=row["summary"],
+            created_by=row["created_by"],
+            repo=row["repo"],
+            branch=row["branch"],
+            tags=row["tags_json"] or [],
+            status=row["status"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            latest_message_at=row["latest_message_at"],
+            message_count=row["message_count"],
+            resolved_at=row["resolved_at"],
+            resolution_note=row["resolution_note"],
+        )
+
+    @staticmethod
+    def _row_to_message(row: dict[str, Any]) -> MessageRecord:
+        return MessageRecord(
+            id=row["id"],
+            thread_id=row["thread_id"],
+            author=row["author"],
+            summary=row["summary"],
+            details=row["details"],
+            action_requested=row["action_requested"],
+            artifacts=row["artifacts_json"] or [],
+            created_at=row["created_at"],
+        )
