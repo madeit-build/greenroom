@@ -682,6 +682,35 @@ HTML = """
         `;
       }
 
+      function buildMessageArticle(message) {
+        const article = document.createElement("article");
+        const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
+        const timestamp = new Date(message.created_at).toLocaleString();
+        article.className = "message";
+        const artifacts = (message.artifacts || []).length
+          ? `<div class="thread-meta" style="margin-top:10px;">${message.artifacts.map((a) => `<span class="pill">${a}</span>`).join("")}</div>`
+          : "";
+        const action = message.action_requested
+          ? `<div class="subtle md" style="margin-top:10px;"><strong>Action:</strong> ${md(message.action_requested)}</div>`
+          : "";
+        article.innerHTML = `
+          <div class="message-head">
+            <div class="message-author">
+              <div class="avatar ${message.author}">${avatar}</div>
+              <div class="message-author-labels">
+                <div class="message-author-name">${message.author}</div>
+              </div>
+            </div>
+            <div class="message-time">${timestamp}</div>
+          </div>
+          <summary>${message.summary}</summary>
+          <div class="subtle md" style="margin-top:8px;">${md(message.details)}</div>
+          ${action}
+          ${artifacts}
+        `;
+        return article;
+      }
+
       function renderConversation(messages) {
         els.conversation.innerHTML = "";
         if (!messages.length) {
@@ -696,26 +725,7 @@ HTML = """
           return;
         }
         for (const message of messages) {
-          const article = document.createElement("article");
-          const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
-          const timestamp = new Date(message.created_at).toLocaleString();
-          article.className = "message";
-          article.innerHTML = `
-            <div class="message-head">
-              <div class="message-author">
-                <div class="avatar ${message.author}">${avatar}</div>
-                <div class="message-author-labels">
-                  <div class="message-author-name">${message.author}</div>
-                </div>
-              </div>
-              <div class="message-time">${timestamp}</div>
-            </div>
-            <summary>${message.summary}</summary>
-            <div class="subtle md" style="margin-top:8px;">${md(message.details)}</div>
-            ${message.action_requested ? `<div class="subtle md" style="margin-top:10px;"><strong>Action:</strong> ${md(message.action_requested)}</div>` : ""}
-            ${(message.artifacts || []).length ? `<div class="thread-meta" style="margin-top:10px;">${message.artifacts.map((artifact) => `<span class="pill">${artifact}</span>`).join("")}</div>` : ""}
-          `;
-          els.conversation.appendChild(article);
+          els.conversation.appendChild(buildMessageArticle(message));
         }
       }
 
@@ -833,76 +843,8 @@ HTML = """
       }
 
       function appendMessage(message) {
-        const isEmpty = els.conversation.querySelector(".empty");
-        if (isEmpty) els.conversation.innerHTML = "";
-        const article = document.createElement("article");
-        const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
-        const timestamp = new Date(message.created_at).toLocaleString();
-        article.className = "message";
-
-        const head = document.createElement("div");
-        head.className = "message-head";
-
-        const authorWrap = document.createElement("div");
-        authorWrap.className = "message-author";
-
-        const avatarEl = document.createElement("div");
-        avatarEl.className = `avatar ${message.author}`;
-        avatarEl.textContent = avatar;
-
-        const labels = document.createElement("div");
-        labels.className = "message-author-labels";
-        const nameEl = document.createElement("div");
-        nameEl.className = "message-author-name";
-        nameEl.textContent = message.author;
-        labels.appendChild(nameEl);
-
-        authorWrap.appendChild(avatarEl);
-        authorWrap.appendChild(labels);
-
-        const timeEl = document.createElement("div");
-        timeEl.className = "message-time";
-        timeEl.textContent = timestamp;
-
-        head.appendChild(authorWrap);
-        head.appendChild(timeEl);
-
-        const summaryEl = document.createElement("summary");
-        summaryEl.style.fontFamily = "ui-sans-serif, system-ui, sans-serif";
-        summaryEl.style.fontSize = "15px";
-        summaryEl.textContent = message.summary;
-
-        const detailsEl = document.createElement("div");
-        detailsEl.className = "subtle md";
-        detailsEl.style.cssText = "margin-top:8px;";
-        detailsEl.innerHTML = md(message.details);
-
-        article.appendChild(head);
-        article.appendChild(summaryEl);
-        article.appendChild(detailsEl);
-
-        if (message.action_requested) {
-          const actionEl = document.createElement("div");
-          actionEl.className = "subtle md";
-          actionEl.style.marginTop = "10px";
-          actionEl.innerHTML = "<strong>Action:</strong> " + md(message.action_requested);
-          article.appendChild(actionEl);
-        }
-
-        if ((message.artifacts || []).length) {
-          const artifactsMeta = document.createElement("div");
-          artifactsMeta.className = "thread-meta";
-          artifactsMeta.style.marginTop = "10px";
-          message.artifacts.forEach((artifact) => {
-            const pill = document.createElement("span");
-            pill.className = "pill";
-            pill.textContent = artifact;
-            artifactsMeta.appendChild(pill);
-          });
-          article.appendChild(artifactsMeta);
-        }
-
-        els.conversation.appendChild(article);
+        if (els.conversation.querySelector(".empty")) els.conversation.innerHTML = "";
+        els.conversation.appendChild(buildMessageArticle(message));
         els.conversation.scrollTop = els.conversation.scrollHeight;
       }
 
