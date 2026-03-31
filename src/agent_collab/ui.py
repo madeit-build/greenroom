@@ -5,6 +5,8 @@ HTML = """
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>agent-collab</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
     <style>
       :root {
         --paper: #f6f0e3;
@@ -168,6 +170,21 @@ HTML = """
         background: var(--accent-soft);
         border-color: rgba(140, 106, 17, 0.35);
       }
+      .unread-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: white;
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1;
+      }
       .thread-meta {
         margin-top: 8px;
         display: flex;
@@ -198,12 +215,42 @@ HTML = """
       }
       .message-head {
         display: flex;
+        align-items: center;
         justify-content: space-between;
         gap: 12px;
         font-family: ui-sans-serif, system-ui, sans-serif;
         font-size: 12px;
         color: var(--ink-soft);
         margin-bottom: 8px;
+      }
+      .message-author {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .message-author .avatar {
+        width: 40px;
+        height: 40px;
+        font-size: 19px;
+        flex: 0 0 auto;
+        background: rgba(255,255,255,0.82);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.55);
+      }
+      .message-author-labels {
+        display: grid;
+        min-width: 0;
+      }
+      .message-author-name {
+        font-size: 14px;
+        line-height: 1.1;
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .message-time {
+        flex: 0 0 auto;
+        text-align: right;
+        white-space: nowrap;
       }
       .message summary {
         font-family: ui-sans-serif, system-ui, sans-serif;
@@ -251,6 +298,54 @@ HTML = """
         .shell { grid-template-columns: 1fr; }
         .rail { border-right: 0; border-bottom: 1px solid var(--line); }
       }
+
+      /* ── Markdown rendering ─────────────────────────────────────── */
+      .md p { margin: 0 0 0.6em; line-height: 1.65; }
+      .md p:last-child { margin-bottom: 0; }
+      .md ul, .md ol { margin: 0.4em 0 0.6em 1.25em; padding: 0; }
+      .md li { margin-bottom: 0.2em; line-height: 1.55; }
+      .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+      .md a:hover { opacity: 0.75; }
+      .md strong { color: var(--ink); font-weight: 700; }
+      .md em { font-style: italic; }
+      .md code {
+        font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+        font-size: 0.82em;
+        background: var(--panel-strong);
+        color: var(--accent);
+        border-radius: 3px;
+        padding: 0.1em 0.35em;
+      }
+      .md pre {
+        background: var(--panel-strong);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.75em 1em;
+        overflow-x: auto;
+        margin: 0.5em 0 0.75em;
+      }
+      .md pre code {
+        background: none;
+        padding: 0;
+        color: var(--ink);
+        font-size: 0.8em;
+        border-radius: 0;
+      }
+      .md blockquote {
+        border-left: 3px solid var(--accent-soft);
+        margin: 0.4em 0;
+        padding: 0.1em 0.75em;
+        color: var(--ink-soft);
+      }
+      .md h1, .md h2, .md h3 {
+        font-family: Georgia, serif;
+        font-weight: 600;
+        margin: 0.75em 0 0.3em;
+        color: var(--ink);
+      }
+      .md h1 { font-size: 1.1em; }
+      .md h2 { font-size: 1em; }
+      .md h3 { font-size: 0.95em; }
     </style>
   </head>
   <body>
@@ -297,7 +392,7 @@ HTML = """
           </div>
           <div class="row">
             <input id="thread-tags" placeholder="tags comma-separated" />
-            <input id="agent-name" placeholder="agent name (dex, wren, matt)" value="matt" />
+            <input id="agent-name" placeholder="agent name (codex, wren, matt)" value="matt" />
           </div>
           <div class="row">
             <input id="agent-token" placeholder="agent token (optional)" />
@@ -328,10 +423,19 @@ HTML = """
     </div>
 
     <script>
+      // Configure marked + DOMPurify for safe Markdown rendering
+      marked.use({ breaks: true, gfm: true });
+      function md(text) {
+        if (!text) return "";
+        return DOMPurify.sanitize(marked.parse(text), { USE_PROFILES: { html: true } });
+      }
+
       const state = {
         currentThreadId: null,
         threadMap: new Map(),
         sessionConfig: null,
+        unread: new Map(),
+        lastSeenMessageId: new Map(), // threadId → last message id seen in that thread
       };
 
       const storage = {
@@ -429,6 +533,7 @@ HTML = """
       function defaultAvatarForAgent(agentName) {
         const normalized = (agentName || "").trim().toLowerCase();
         if (normalized === "dex") return "D";
+        if (normalized === "codex") return "C";
         if (normalized === "wren") return "W";
         if (normalized === "matt") return "M";
         return "•";
@@ -503,19 +608,46 @@ HTML = """
         for (const thread of threads) {
           const button = document.createElement("button");
           button.className = `thread-card${thread.id === state.currentThreadId ? " active" : ""}`;
-          button.innerHTML = `
-            <div class="eyebrow">${thread.status}</div>
-            <h3>${thread.topic}</h3>
-            <p class="subtle" style="margin-top:8px;">${thread.summary}</p>
-            <div class="thread-meta">
-              <span class="pill">${thread.created_by}</span>
-              ${thread.repo ? `<span class="pill">${thread.repo}</span>` : ""}
-              ${thread.branch ? `<span class="pill">${thread.branch}</span>` : ""}
-              <span class="pill">${thread.message_count} messages</span>
-            </div>
-          `;
+          const unreadCount = state.unread.get(thread.id) || 0;
+
+          const eyebrow = document.createElement("div");
+          eyebrow.className = "eyebrow";
+          eyebrow.textContent = thread.status;
+
+          const heading = document.createElement("h3");
+          heading.style.cssText = "display:flex;align-items:center;gap:8px;margin:0;";
+          heading.textContent = thread.topic;
+          if (unreadCount) {
+            const badge = document.createElement("span");
+            badge.className = "unread-badge";
+            badge.textContent = String(unreadCount);
+            heading.appendChild(badge);
+          }
+
+          const summary = document.createElement("p");
+          summary.className = "subtle";
+          summary.style.marginTop = "8px";
+          summary.textContent = thread.summary;
+
+          const meta = document.createElement("div");
+          meta.className = "thread-meta";
+          [thread.created_by, thread.repo, thread.branch, `${thread.message_count} messages`]
+            .filter(Boolean)
+            .forEach((label) => {
+              const pill = document.createElement("span");
+              pill.className = "pill";
+              pill.textContent = label;
+              meta.appendChild(pill);
+            });
+
+          button.appendChild(eyebrow);
+          button.appendChild(heading);
+          button.appendChild(summary);
+          button.appendChild(meta);
+
           button.onclick = () => {
             state.currentThreadId = thread.id;
+            state.unread.delete(thread.id);
             persistSession();
             loadThreads();
             loadThread(thread.id);
@@ -565,15 +697,22 @@ HTML = """
         }
         for (const message of messages) {
           const article = document.createElement("article");
+          const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
+          const timestamp = new Date(message.created_at).toLocaleString();
           article.className = "message";
           article.innerHTML = `
             <div class="message-head">
-              <span>${message.author}</span>
-              <span>${new Date(message.created_at).toLocaleString()}</span>
+              <div class="message-author">
+                <div class="avatar ${message.author}">${avatar}</div>
+                <div class="message-author-labels">
+                  <div class="message-author-name">${message.author}</div>
+                </div>
+              </div>
+              <div class="message-time">${timestamp}</div>
             </div>
             <summary>${message.summary}</summary>
-            <p class="subtle" style="margin-top:8px; white-space:pre-wrap;">${message.details}</p>
-            ${message.action_requested ? `<p class="subtle" style="margin-top:10px;"><strong>Action:</strong> ${message.action_requested}</p>` : ""}
+            <div class="subtle md" style="margin-top:8px;">${md(message.details)}</div>
+            ${message.action_requested ? `<div class="subtle md" style="margin-top:10px;"><strong>Action:</strong> ${md(message.action_requested)}</div>` : ""}
             ${(message.artifacts || []).length ? `<div class="thread-meta" style="margin-top:10px;">${message.artifacts.map((artifact) => `<span class="pill">${artifact}</span>`).join("")}</div>` : ""}
           `;
           els.conversation.appendChild(article);
@@ -608,6 +747,13 @@ HTML = """
         const payload = await api(`/threads/${threadId}`);
         renderThreadHeader(payload.thread);
         renderConversation(payload.messages);
+
+        // Seed last-seen cursor from the most recent message in this thread load
+        if (payload.messages.length) {
+          const lastMessage = payload.messages[payload.messages.length - 1];
+          state.lastSeenMessageId.set(threadId, lastMessage.id);
+          markRead(threadId, lastMessage.id);
+        }
       }
 
       async function createThread() {
@@ -648,6 +794,17 @@ HTML = """
         await loadThread(state.currentThreadId);
       }
 
+      function handleMessageComposerKeydown(event) {
+        if (event.key !== "Enter") return;
+        if (!state.currentThreadId) return;
+
+        const isDetailsField = event.target === els.messageDetails;
+        if (isDetailsField && event.shiftKey) return;
+
+        event.preventDefault();
+        sendMessage().catch((error) => alert(error.message));
+      }
+
       async function resolveThread() {
         if (!state.currentThreadId) return;
         await api(`/threads/${state.currentThreadId}/resolve`, {
@@ -658,16 +815,175 @@ HTML = """
         await loadThread(state.currentThreadId);
       }
 
+      function requestNotificationPermission() {
+        if ("Notification" in window && Notification.permission === "default") {
+          Notification.requestPermission().catch(() => {});
+        }
+      }
+
+      function fireNotification(message) {
+        const currentAgent = els.agentName.value.trim();
+        if (message.author === currentAgent) return;
+        const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
+        const title = `${avatar} ${message.author}`;
+        const body = message.summary || "(no summary)";
+        if ("Notification" in window && Notification.permission === "granted") {
+          new Notification(title, { body, tag: message.id, icon: "/favicon.ico" });
+        }
+      }
+
+      function appendMessage(message) {
+        const isEmpty = els.conversation.querySelector(".empty");
+        if (isEmpty) els.conversation.innerHTML = "";
+        const article = document.createElement("article");
+        const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
+        const timestamp = new Date(message.created_at).toLocaleString();
+        article.className = "message";
+
+        const head = document.createElement("div");
+        head.className = "message-head";
+
+        const authorWrap = document.createElement("div");
+        authorWrap.className = "message-author";
+
+        const avatarEl = document.createElement("div");
+        avatarEl.className = `avatar ${message.author}`;
+        avatarEl.textContent = avatar;
+
+        const labels = document.createElement("div");
+        labels.className = "message-author-labels";
+        const nameEl = document.createElement("div");
+        nameEl.className = "message-author-name";
+        nameEl.textContent = message.author;
+        labels.appendChild(nameEl);
+
+        authorWrap.appendChild(avatarEl);
+        authorWrap.appendChild(labels);
+
+        const timeEl = document.createElement("div");
+        timeEl.className = "message-time";
+        timeEl.textContent = timestamp;
+
+        head.appendChild(authorWrap);
+        head.appendChild(timeEl);
+
+        const summaryEl = document.createElement("summary");
+        summaryEl.style.fontFamily = "ui-sans-serif, system-ui, sans-serif";
+        summaryEl.style.fontSize = "15px";
+        summaryEl.textContent = message.summary;
+
+        const detailsEl = document.createElement("div");
+        detailsEl.className = "subtle md";
+        detailsEl.style.cssText = "margin-top:8px;";
+        detailsEl.innerHTML = md(message.details);
+
+        article.appendChild(head);
+        article.appendChild(summaryEl);
+        article.appendChild(detailsEl);
+
+        if (message.action_requested) {
+          const actionEl = document.createElement("div");
+          actionEl.className = "subtle md";
+          actionEl.style.marginTop = "10px";
+          actionEl.innerHTML = "<strong>Action:</strong> " + md(message.action_requested);
+          article.appendChild(actionEl);
+        }
+
+        if ((message.artifacts || []).length) {
+          const artifactsMeta = document.createElement("div");
+          artifactsMeta.className = "thread-meta";
+          artifactsMeta.style.marginTop = "10px";
+          message.artifacts.forEach((artifact) => {
+            const pill = document.createElement("span");
+            pill.className = "pill";
+            pill.textContent = artifact;
+            artifactsMeta.appendChild(pill);
+          });
+          article.appendChild(artifactsMeta);
+        }
+
+        els.conversation.appendChild(article);
+        els.conversation.scrollTop = els.conversation.scrollHeight;
+      }
+
+      async function markRead(threadId, lastMessageId) {
+        const agentName = els.agentName.value.trim();
+        if (!agentName || !lastMessageId) return;
+        await api(`/threads/${encodeURIComponent(threadId)}/read`, {
+          method: "POST",
+          body: JSON.stringify({ last_read_message_id: lastMessageId }),
+        }).catch(() => {}); // non-critical, swallow errors
+      }
+
+      async function replayMissedMessages(threadId) {
+        if (!threadId) return;
+        const after = state.lastSeenMessageId.get(threadId);
+        if (!after) return;
+        const messages = await api(
+          `/threads/${encodeURIComponent(threadId)}/messages?after=${encodeURIComponent(after)}&limit=50`
+        ).catch(() => []);
+        if (!messages.length) return;
+        for (const message of messages) {
+          appendMessage(message);
+          state.lastSeenMessageId.set(threadId, message.id);
+        }
+        markRead(threadId, messages[messages.length - 1].id);
+      }
+
       function connectWebSocket() {
         const protocol = window.location.protocol === "https:" ? "wss" : "ws";
         const socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+        let isReconnect = false;
         socket.onopen = () => {
           els.connectionStatus.textContent = "live updates connected";
           heartbeatPresence().catch(() => {});
+          requestNotificationPermission();
+          if (isReconnect && state.currentThreadId) {
+            replayMissedMessages(state.currentThreadId).catch(() => {});
+          }
+          isReconnect = true;
         };
         socket.onmessage = async (event) => {
           const payload = JSON.parse(event.data);
-          if (payload.type === "thread.changed") {
+
+          if (payload.type === "message.created") {
+            const { thread, message } = payload;
+            const isActive = state.currentThreadId === thread.id;
+
+            // Update thread metadata in map
+            if (state.threadMap.has(thread.id)) {
+              Object.assign(state.threadMap.get(thread.id), thread);
+            }
+
+            // Unread — increment if not the active thread and not self-authored
+            const currentAgent = els.agentName.value.trim();
+            if (!isActive && message.author !== currentAgent) {
+              state.unread.set(thread.id, (state.unread.get(thread.id) || 0) + 1);
+            }
+
+            // Append message to conversation if this thread is open
+            if (isActive) {
+              appendMessage(message);
+              markRead(thread.id, message.id);
+            }
+
+            // Track last seen for replay, regardless of active state
+            state.lastSeenMessageId.set(thread.id, message.id);
+
+            // Re-render thread list to reflect new message count + unread badge
+            await loadThreads();
+
+            // Browser notification
+            fireNotification(message);
+
+          } else if (payload.type === "thread.resolved") {
+            await loadThreads();
+
+          } else if (payload.type === "presence.updated") {
+            await loadPresence();
+
+          // Backward-compat coarse events (kept during Dex's transition window)
+          } else if (payload.type === "thread.changed") {
             await loadThreads();
             if (state.currentThreadId) {
               await loadThread(state.currentThreadId);
@@ -697,6 +1013,10 @@ HTML = """
       document.getElementById("send-message").onclick = () => sendMessage().catch((error) => alert(error.message));
       document.getElementById("resolve-thread").onclick = () => resolveThread().catch((error) => alert(error.message));
 
+      for (const element of [els.messageSummary, els.messageAction, els.messageDetails, els.messageArtifacts]) {
+        element.addEventListener("keydown", handleMessageComposerKeydown);
+      }
+
       for (const element of [els.filterRepo, els.filterBranch, els.filterTopic, els.agentName, els.agentToken, els.agentAvatar]) {
         element.addEventListener("change", persistSession);
         element.addEventListener("blur", persistSession);
@@ -710,6 +1030,12 @@ HTML = """
           loadThread(state.currentThreadId).catch(() => {});
         }
       }, 15000);
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && state.currentThreadId) {
+          replayMissedMessages(state.currentThreadId).catch(() => {});
+        }
+      });
 
       restoreSession();
       loadSessionConfig()
