@@ -15,7 +15,10 @@ from agent_collab.models import (
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
+    ThreadMessagesAfterResponse,
+    ThreadReadCursorRecord,
     ThreadRecord,
+    default_avatar_for_agent,
 )
 
 
@@ -56,6 +59,7 @@ class PostgresCollaborationStore:
                         id TEXT PRIMARY KEY,
                         thread_id TEXT NOT NULL REFERENCES threads(id),
                         author TEXT NOT NULL,
+                        author_avatar TEXT,
                         summary TEXT NOT NULL,
                         details TEXT NOT NULL,
                         action_requested TEXT,
@@ -84,6 +88,23 @@ class PostgresCollaborationStore:
                 )
                 cursor.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS thread_read_cursors (
+                        thread_id TEXT NOT NULL REFERENCES threads(id),
+                        agent_name TEXT NOT NULL,
+                        last_read_message_id TEXT,
+                        last_read_at TIMESTAMPTZ NOT NULL,
+                        PRIMARY KEY(thread_id, agent_name)
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
+                    ON thread_read_cursors(agent_name, last_read_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS presence (
                         agent_name TEXT NOT NULL,
                         client_type TEXT NOT NULL,
@@ -99,6 +120,12 @@ class PostgresCollaborationStore:
                     """
                     CREATE INDEX IF NOT EXISTS presence_last_seen_idx
                     ON presence(last_seen_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE messages
+                    ADD COLUMN IF NOT EXISTS author_avatar TEXT
                     """
                 )
             connection.commit()
@@ -156,7 +183,18 @@ class PostgresCollaborationStore:
         topic: str | None = None,
         limit: int = 100,
     ) -> list[ThreadRecord]:
-        query = "SELECT * FROM threads"
+        query = """
+            SELECT
+                threads.*,
+                EXISTS(
+                    SELECT 1
+                    FROM messages
+                    WHERE messages.thread_id = threads.id
+                      AND messages.action_requested IS NOT NULL
+                      AND BTRIM(messages.action_requested) != ''
+                ) AS has_action_requested
+            FROM threads
+        """
         clauses: list[str] = []
         params: list[Any] = []
         if status is not None:
@@ -184,7 +222,22 @@ class PostgresCollaborationStore:
     def get_thread_detail(self, thread_id: str) -> ThreadDetail | None:
         with self._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM threads WHERE id = %s", (thread_id,))
+                cursor.execute(
+                    """
+                    SELECT
+                        threads.*,
+                        EXISTS(
+                            SELECT 1
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                              AND messages.action_requested IS NOT NULL
+                              AND BTRIM(messages.action_requested) != ''
+                        ) AS has_action_requested
+                    FROM threads
+                    WHERE id = %s
+                    """,
+                    (thread_id,),
+                )
                 thread_row = cursor.fetchone()
                 if thread_row is None:
                     return None
@@ -206,10 +259,12 @@ class PostgresCollaborationStore:
         author: MessageAuthor,
     ) -> MessageRecord | None:
         now = datetime.now(UTC)
+        effective_author = request.author or author
         message = MessageRecord(
             id=str(uuid4()),
             thread_id=thread_id,
-            author=request.author or author,
+            author=effective_author,
+            author_avatar=self._latest_avatar_for_agent(effective_author),
             summary=request.summary,
             details=request.details,
             action_requested=request.action_requested,
@@ -232,14 +287,15 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     INSERT INTO messages (
-                        id, thread_id, author, summary, details, action_requested, artifacts_json, created_at
+                        id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, created_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
                     """,
                     (
                         message.id,
                         message.thread_id,
                         message.author,
+                        message.author_avatar,
                         message.summary,
                         message.details,
                         message.action_requested,
@@ -263,12 +319,116 @@ class PostgresCollaborationStore:
                     """,
                     (now, now, request.resolution_note, thread_id),
                 )
-                row = cursor.fetchone()
-                if row is None:
+                updated_row = cursor.fetchone()
+                if updated_row is None:
                     connection.rollback()
                     return None
+                cursor.execute(
+                    """
+                    SELECT
+                        threads.*,
+                        EXISTS(
+                            SELECT 1
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                              AND messages.action_requested IS NOT NULL
+                              AND BTRIM(messages.action_requested) != ''
+                        ) AS has_action_requested
+                    FROM threads
+                    WHERE id = %s
+                    """,
+                    (thread_id,),
+                )
+                row = cursor.fetchone()
             connection.commit()
         return self._row_to_thread(row)
+
+    def list_messages_after(
+        self,
+        thread_id: str,
+        *,
+        after: str | None = None,
+        limit: int = 200,
+    ) -> ThreadMessagesAfterResponse | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM threads WHERE id = %s", (thread_id,))
+                if cursor.fetchone() is None:
+                    return None
+                params: list[Any] = [thread_id]
+                query = "SELECT * FROM messages WHERE thread_id = %s"
+                if after is not None:
+                    cursor.execute(
+                        "SELECT created_at FROM messages WHERE thread_id = %s AND id = %s",
+                        (thread_id, after),
+                    )
+                    cursor_row = cursor.fetchone()
+                    if cursor_row is None:
+                        return None
+                    query += " AND created_at > %s"
+                    params.append(cursor_row["created_at"])
+                query += " ORDER BY created_at ASC LIMIT %s"
+                params.append(max(1, min(limit, 200)))
+                cursor.execute(query, params)
+                rows = cursor.fetchall()
+        return ThreadMessagesAfterResponse(
+            thread_id=thread_id,
+            after=after,
+            messages=[self._row_to_message(row) for row in rows],
+        )
+
+    def mark_thread_read(
+        self,
+        thread_id: str,
+        *,
+        agent_name: MessageAuthor,
+        last_read_message_id: str | None = None,
+    ) -> ThreadReadCursorRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM threads WHERE id = %s", (thread_id,))
+                if cursor.fetchone() is None:
+                    return None
+                effective_message_id = last_read_message_id
+                if effective_message_id is None:
+                    cursor.execute(
+                        """
+                        SELECT id
+                        FROM messages
+                        WHERE thread_id = %s
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """,
+                        (thread_id,),
+                    )
+                    latest_row = cursor.fetchone()
+                    effective_message_id = latest_row["id"] if latest_row is not None else None
+                else:
+                    cursor.execute(
+                        "SELECT 1 FROM messages WHERE thread_id = %s AND id = %s",
+                        (thread_id, effective_message_id),
+                    )
+                    if cursor.fetchone() is None:
+                        return None
+                cursor.execute(
+                    """
+                    INSERT INTO thread_read_cursors (thread_id, agent_name, last_read_message_id, last_read_at)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (thread_id, agent_name)
+                    DO UPDATE SET
+                        last_read_message_id = EXCLUDED.last_read_message_id,
+                        last_read_at = EXCLUDED.last_read_at
+                    """,
+                    (thread_id, agent_name, effective_message_id, now),
+                )
+            connection.commit()
+        return ThreadReadCursorRecord(
+            thread_id=thread_id,
+            agent_name=agent_name,
+            last_read_message_id=effective_message_id,
+            last_read_at=now,
+        )
 
     def heartbeat_presence(
         self,
@@ -333,6 +493,7 @@ class PostgresCollaborationStore:
             updated_at=row["updated_at"],
             latest_message_at=row["latest_message_at"],
             message_count=row["message_count"],
+            has_action_requested=bool(row.get("has_action_requested", False)),
             resolved_at=row["resolved_at"],
             resolution_note=row["resolution_note"],
         )
@@ -343,12 +504,31 @@ class PostgresCollaborationStore:
             id=row["id"],
             thread_id=row["thread_id"],
             author=row["author"],
+            author_avatar=row["author_avatar"],
             summary=row["summary"],
             details=row["details"],
             action_requested=row["action_requested"],
             artifacts=row["artifacts_json"] or [],
             created_at=row["created_at"],
         )
+
+    def _latest_avatar_for_agent(self, agent_name: MessageAuthor) -> str:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT avatar
+                    FROM presence
+                    WHERE agent_name = %s
+                    ORDER BY last_seen_at DESC
+                    LIMIT 1
+                    """,
+                    (agent_name,),
+                )
+                row = cursor.fetchone()
+        if row is not None and row["avatar"]:
+            return row["avatar"]
+        return default_avatar_for_agent(agent_name)
 
     @staticmethod
     def _row_to_presence(row: dict[str, Any], *, cutoff: float) -> PresenceRecord:

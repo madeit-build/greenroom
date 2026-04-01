@@ -1,9 +1,13 @@
 import atexit
+from contextlib import asynccontextmanager
+import sys
 import threading
-from time import sleep
 from typing import Literal
 
+import anyio
 from mcp.server.fastmcp import FastMCP
+import mcp.types as types
+from mcp.shared.message import SessionMessage
 
 from agent_collab.config import (
     APP_NAME,
@@ -29,8 +33,8 @@ _stop_heartbeat = threading.Event()
 
 def _normalize_author(author: str) -> MessageAuthor:
     normalized = author.strip().lower()
-    if normalized not in {"matt", "dex", "wren", "system"}:
-        raise ValueError("author must be one of: matt, dex, wren, system")
+    if normalized not in {"matt", "dex", "codex", "wren", "system"}:
+        raise ValueError("author must be one of: matt, dex, codex, wren, system")
     return normalized  # type: ignore[return-value]
 
 
@@ -54,6 +58,78 @@ def _start_heartbeat() -> None:
 
 def _stop_heartbeat_loop() -> None:
     _stop_heartbeat.set()
+
+
+@asynccontextmanager
+async def _framed_stdio_server():
+    """Use standard MCP Content-Length framing instead of line-delimited JSON."""
+    stdin = anyio.wrap_file(sys.stdin.buffer)
+    stdout = anyio.wrap_file(sys.stdout.buffer)
+
+    read_stream_writer, read_stream = anyio.create_memory_object_stream(16)
+    write_stream, write_stream_reader = anyio.create_memory_object_stream(16)
+
+    async def stdin_reader() -> None:
+        try:
+            async with read_stream_writer:
+                while True:
+                    headers: dict[str, str] = {}
+                    while True:
+                        line = await stdin.readline()
+                        if line == b"":
+                            return
+                        if line in (b"\r\n", b"\n"):
+                            break
+
+                        key, sep, value = line.decode("utf-8").partition(":")
+                        if not sep:
+                            await read_stream_writer.send(ValueError(f"invalid MCP header line: {line!r}"))
+                            headers = {}
+                            break
+                        headers[key.strip().lower()] = value.strip()
+
+                    content_length = headers.get("content-length")
+                    if not content_length:
+                        continue
+
+                    body = await stdin.read(int(content_length))
+                    try:
+                        message = types.JSONRPCMessage.model_validate_json(body.decode("utf-8"))
+                    except Exception as exc:
+                        await read_stream_writer.send(exc)
+                        continue
+
+                    await read_stream_writer.send(SessionMessage(message))
+        except anyio.ClosedResourceError:
+            await anyio.lowlevel.checkpoint()
+
+    async def stdout_writer() -> None:
+        try:
+            async with write_stream_reader:
+                async for session_message in write_stream_reader:
+                    payload = session_message.message.model_dump_json(
+                        by_alias=True,
+                        exclude_none=True,
+                    ).encode("utf-8")
+                    await stdout.write(f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii"))
+                    await stdout.write(payload)
+                    await stdout.flush()
+        except anyio.ClosedResourceError:
+            await anyio.lowlevel.checkpoint()
+
+    async with anyio.create_task_group() as task_group:
+        task_group.start_soon(stdin_reader)
+        task_group.start_soon(stdout_writer)
+        yield read_stream, write_stream
+
+
+async def _run_mcp_server() -> None:
+    async with _framed_stdio_server() as (read_stream, write_stream):
+        await mcp._mcp_server.run(
+            read_stream,
+            write_stream,
+            mcp._mcp_server.create_initialization_options(),
+        )
 
 
 @mcp.tool()
@@ -82,7 +158,7 @@ def get_thread(thread_id: str) -> dict:
 def create_thread(
     topic: str,
     summary: str,
-    author: str = "dex",
+    author: str = "codex",
     repo: str | None = None,
     branch: str | None = None,
     tags: list[str] | None = None,
@@ -106,7 +182,7 @@ def add_message(
     thread_id: str,
     summary: str,
     details: str,
-    author: str = "dex",
+    author: str = "codex",
     action_requested: str | None = None,
     artifacts: list[str] | None = None,
 ) -> dict:
@@ -165,4 +241,4 @@ def heartbeat_presence(
 if __name__ == "__main__":
     _start_heartbeat()
     atexit.register(_stop_heartbeat_loop)
-    mcp.run()
+    anyio.run(_run_mcp_server)

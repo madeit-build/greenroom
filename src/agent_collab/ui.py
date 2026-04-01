@@ -5,6 +5,8 @@ HTML = """
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>agent-collab</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
     <style>
       :root {
         --paper: #f6f0e3;
@@ -155,6 +157,25 @@ HTML = """
         max-height: calc(100vh - 370px);
         overflow: auto;
       }
+      .thread-section {
+        display: grid;
+        gap: 10px;
+      }
+      .thread-section + .thread-section {
+        margin-top: 12px;
+      }
+      .thread-section-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 0 4px;
+      }
+      .thread-section-count {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 12px;
+        color: var(--ink-soft);
+      }
       .thread-card {
         width: 100%;
         text-align: left;
@@ -167,6 +188,74 @@ HTML = """
       .thread-card.active {
         background: var(--accent-soft);
         border-color: rgba(140, 106, 17, 0.35);
+      }
+      .thread-card-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .thread-card-title {
+        min-width: 0;
+      }
+      .thread-card-title h3 {
+        margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .thread-card-signals {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .signal-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: var(--accent);
+        box-shadow: 0 0 0 3px rgba(140, 106, 17, 0.14);
+      }
+      .thread-status-line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .thread-status-copy {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .thread-status-copy .eyebrow {
+        font-size: 10px;
+      }
+      .thread-recency {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 12px;
+        color: var(--ink-soft);
+        white-space: nowrap;
+      }
+      .thread-action-pill {
+        background: rgba(140, 106, 17, 0.16);
+        border-color: rgba(140, 106, 17, 0.28);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .unread-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: white;
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1;
       }
       .thread-meta {
         margin-top: 8px;
@@ -198,12 +287,42 @@ HTML = """
       }
       .message-head {
         display: flex;
+        align-items: center;
         justify-content: space-between;
         gap: 12px;
         font-family: ui-sans-serif, system-ui, sans-serif;
         font-size: 12px;
         color: var(--ink-soft);
         margin-bottom: 8px;
+      }
+      .message-author {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .message-author .avatar {
+        width: 40px;
+        height: 40px;
+        font-size: 19px;
+        flex: 0 0 auto;
+        background: rgba(255,255,255,0.82);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.55);
+      }
+      .message-author-labels {
+        display: grid;
+        min-width: 0;
+      }
+      .message-author-name {
+        font-size: 14px;
+        line-height: 1.1;
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .message-time {
+        flex: 0 0 auto;
+        text-align: right;
+        white-space: nowrap;
       }
       .message summary {
         font-family: ui-sans-serif, system-ui, sans-serif;
@@ -251,6 +370,54 @@ HTML = """
         .shell { grid-template-columns: 1fr; }
         .rail { border-right: 0; border-bottom: 1px solid var(--line); }
       }
+
+      /* ── Markdown rendering ─────────────────────────────────────── */
+      .md p { margin: 0 0 0.6em; line-height: 1.65; }
+      .md p:last-child { margin-bottom: 0; }
+      .md ul, .md ol { margin: 0.4em 0 0.6em 1.25em; padding: 0; }
+      .md li { margin-bottom: 0.2em; line-height: 1.55; }
+      .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+      .md a:hover { opacity: 0.75; }
+      .md strong { color: var(--ink); font-weight: 700; }
+      .md em { font-style: italic; }
+      .md code {
+        font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+        font-size: 0.82em;
+        background: var(--panel-strong);
+        color: var(--accent);
+        border-radius: 3px;
+        padding: 0.1em 0.35em;
+      }
+      .md pre {
+        background: var(--panel-strong);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.75em 1em;
+        overflow-x: auto;
+        margin: 0.5em 0 0.75em;
+      }
+      .md pre code {
+        background: none;
+        padding: 0;
+        color: var(--ink);
+        font-size: 0.8em;
+        border-radius: 0;
+      }
+      .md blockquote {
+        border-left: 3px solid var(--accent-soft);
+        margin: 0.4em 0;
+        padding: 0.1em 0.75em;
+        color: var(--ink-soft);
+      }
+      .md h1, .md h2, .md h3 {
+        font-family: Georgia, serif;
+        font-weight: 600;
+        margin: 0.75em 0 0.3em;
+        color: var(--ink);
+      }
+      .md h1 { font-size: 1.1em; }
+      .md h2 { font-size: 1em; }
+      .md h3 { font-size: 0.95em; }
     </style>
   </head>
   <body>
@@ -297,7 +464,7 @@ HTML = """
           </div>
           <div class="row">
             <input id="thread-tags" placeholder="tags comma-separated" />
-            <input id="agent-name" placeholder="agent name (dex, wren, matt)" value="matt" />
+            <input id="agent-name" placeholder="agent name (codex, wren, matt)" value="matt" />
           </div>
           <div class="row">
             <input id="agent-token" placeholder="agent token (optional)" />
@@ -328,10 +495,19 @@ HTML = """
     </div>
 
     <script>
+      // Configure marked + DOMPurify for safe Markdown rendering
+      marked.use({ breaks: true, gfm: true });
+      function md(text) {
+        if (!text) return "";
+        return DOMPurify.sanitize(marked.parse(text), { USE_PROFILES: { html: true } });
+      }
+
       const state = {
         currentThreadId: null,
         threadMap: new Map(),
         sessionConfig: null,
+        unread: new Map(),
+        lastSeenMessageId: new Map(), // threadId → last message id seen in that thread
       };
 
       const storage = {
@@ -429,6 +605,7 @@ HTML = """
       function defaultAvatarForAgent(agentName) {
         const normalized = (agentName || "").trim().toLowerCase();
         if (normalized === "dex") return "D";
+        if (normalized === "codex") return "C";
         if (normalized === "wren") return "W";
         if (normalized === "matt") return "M";
         return "•";
@@ -497,30 +674,121 @@ HTML = """
         return params.toString() ? `?${params.toString()}` : "";
       }
 
-      function renderThreadList(threads) {
-        state.threadMap = new Map(threads.map((thread) => [thread.id, thread]));
-        els.threadList.innerHTML = "";
+      function isRecentlyUpdated(thread) {
+        const source = thread.latest_message_at || thread.updated_at;
+        if (!source) return false;
+        return Date.now() - new Date(source).getTime() <= 1000 * 60 * 60 * 6;
+      }
+
+      function buildThreadSection(title, threads, { emptyCopy = "" } = {}) {
+        const section = document.createElement("section");
+        section.className = "thread-section";
+
+        const header = document.createElement("div");
+        header.className = "thread-section-title";
+        header.innerHTML = `
+          <div class="eyebrow">${title}</div>
+          <div class="thread-section-count">${threads.length}</div>
+        `;
+        section.appendChild(header);
+
+        if (!threads.length && emptyCopy) {
+          const empty = document.createElement("div");
+          empty.className = "subtle";
+          empty.style.padding = "0 4px";
+          empty.textContent = emptyCopy;
+          section.appendChild(empty);
+          return section;
+        }
+
         for (const thread of threads) {
           const button = document.createElement("button");
           button.className = `thread-card${thread.id === state.currentThreadId ? " active" : ""}`;
-          button.innerHTML = `
-            <div class="eyebrow">${thread.status}</div>
-            <h3>${thread.topic}</h3>
-            <p class="subtle" style="margin-top:8px;">${thread.summary}</p>
-            <div class="thread-meta">
-              <span class="pill">${thread.created_by}</span>
-              ${thread.repo ? `<span class="pill">${thread.repo}</span>` : ""}
-              ${thread.branch ? `<span class="pill">${thread.branch}</span>` : ""}
-              <span class="pill">${thread.message_count} messages</span>
+          const unreadCount = state.unread.get(thread.id) || 0;
+          const recentlyUpdated = isRecentlyUpdated(thread);
+          const updatedLabel = relativeTime(thread.latest_message_at || thread.updated_at);
+
+          const statusLine = document.createElement("div");
+          statusLine.className = "thread-status-line";
+          statusLine.innerHTML = `
+            <div class="thread-status-copy">
+              <span class="eyebrow">${thread.status}</span>
+              ${thread.has_action_requested && thread.status === "open" ? '<span class="pill thread-action-pill">action</span>' : ""}
             </div>
+            <div class="thread-recency">${updatedLabel}</div>
           `;
+
+          const headerRow = document.createElement("div");
+          headerRow.className = "thread-card-header";
+
+          const titleWrap = document.createElement("div");
+          titleWrap.className = "thread-card-title";
+          const heading = document.createElement("h3");
+          heading.textContent = thread.topic;
+          titleWrap.appendChild(heading);
+
+          const signals = document.createElement("div");
+          signals.className = "thread-card-signals";
+          if (recentlyUpdated || unreadCount) {
+            const dot = document.createElement("span");
+            dot.className = "signal-dot";
+            signals.appendChild(dot);
+          }
+          if (unreadCount) {
+            const badge = document.createElement("span");
+            badge.className = "unread-badge";
+            badge.textContent = String(unreadCount);
+            signals.appendChild(badge);
+          }
+
+          headerRow.appendChild(titleWrap);
+          headerRow.appendChild(signals);
+
+          const summary = document.createElement("p");
+          summary.className = "subtle";
+          summary.style.marginTop = "8px";
+          summary.textContent = thread.summary;
+
+          const meta = document.createElement("div");
+          meta.className = "thread-meta";
+          [thread.created_by, thread.repo, thread.branch, `${thread.message_count} messages`]
+            .filter(Boolean)
+            .forEach((label) => {
+              const pill = document.createElement("span");
+              pill.className = "pill";
+              pill.textContent = label;
+              meta.appendChild(pill);
+            });
+
+          button.appendChild(statusLine);
+          button.appendChild(headerRow);
+          button.appendChild(summary);
+          button.appendChild(meta);
+
           button.onclick = () => {
             state.currentThreadId = thread.id;
+            state.unread.delete(thread.id);
             persistSession();
             loadThreads();
             loadThread(thread.id);
           };
-          els.threadList.appendChild(button);
+          section.appendChild(button);
+        }
+
+        return section;
+      }
+
+      function renderThreadList(threads) {
+        state.threadMap = new Map(threads.map((thread) => [thread.id, thread]));
+        els.threadList.innerHTML = "";
+        const openThreads = threads.filter((thread) => thread.status === "open");
+        const resolvedThreads = threads.filter((thread) => thread.status === "resolved");
+
+        els.threadList.appendChild(
+          buildThreadSection("Open Threads", openThreads, { emptyCopy: "No open threads match these filters." })
+        );
+        if (resolvedThreads.length) {
+          els.threadList.appendChild(buildThreadSection("Resolved Threads", resolvedThreads));
         }
       }
 
@@ -550,6 +818,35 @@ HTML = """
         `;
       }
 
+      function buildMessageArticle(message) {
+        const article = document.createElement("article");
+        const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
+        const timestamp = new Date(message.created_at).toLocaleString();
+        article.className = "message";
+        const artifacts = (message.artifacts || []).length
+          ? `<div class="thread-meta" style="margin-top:10px;">${message.artifacts.map((a) => `<span class="pill">${a}</span>`).join("")}</div>`
+          : "";
+        const action = message.action_requested
+          ? `<div class="subtle md" style="margin-top:10px;"><strong>Action:</strong> ${md(message.action_requested)}</div>`
+          : "";
+        article.innerHTML = `
+          <div class="message-head">
+            <div class="message-author">
+              <div class="avatar ${message.author}">${avatar}</div>
+              <div class="message-author-labels">
+                <div class="message-author-name">${message.author}</div>
+              </div>
+            </div>
+            <div class="message-time">${timestamp}</div>
+          </div>
+          <summary>${message.summary}</summary>
+          <div class="subtle md" style="margin-top:8px;">${md(message.details)}</div>
+          ${action}
+          ${artifacts}
+        `;
+        return article;
+      }
+
       function renderConversation(messages) {
         els.conversation.innerHTML = "";
         if (!messages.length) {
@@ -564,19 +861,7 @@ HTML = """
           return;
         }
         for (const message of messages) {
-          const article = document.createElement("article");
-          article.className = "message";
-          article.innerHTML = `
-            <div class="message-head">
-              <span>${message.author}</span>
-              <span>${new Date(message.created_at).toLocaleString()}</span>
-            </div>
-            <summary>${message.summary}</summary>
-            <p class="subtle" style="margin-top:8px; white-space:pre-wrap;">${message.details}</p>
-            ${message.action_requested ? `<p class="subtle" style="margin-top:10px;"><strong>Action:</strong> ${message.action_requested}</p>` : ""}
-            ${(message.artifacts || []).length ? `<div class="thread-meta" style="margin-top:10px;">${message.artifacts.map((artifact) => `<span class="pill">${artifact}</span>`).join("")}</div>` : ""}
-          `;
-          els.conversation.appendChild(article);
+          els.conversation.appendChild(buildMessageArticle(message));
         }
       }
 
@@ -608,6 +893,13 @@ HTML = """
         const payload = await api(`/threads/${threadId}`);
         renderThreadHeader(payload.thread);
         renderConversation(payload.messages);
+
+        // Seed last-seen cursor from the most recent message in this thread load
+        if (payload.messages.length) {
+          const lastMessage = payload.messages[payload.messages.length - 1];
+          state.lastSeenMessageId.set(threadId, lastMessage.id);
+          markRead(threadId, lastMessage.id);
+        }
       }
 
       async function createThread() {
@@ -648,6 +940,17 @@ HTML = """
         await loadThread(state.currentThreadId);
       }
 
+      function handleMessageComposerKeydown(event) {
+        if (event.key !== "Enter") return;
+        if (!state.currentThreadId) return;
+
+        const isDetailsField = event.target === els.messageDetails;
+        if (isDetailsField && event.shiftKey) return;
+
+        event.preventDefault();
+        sendMessage().catch((error) => alert(error.message));
+      }
+
       async function resolveThread() {
         if (!state.currentThreadId) return;
         await api(`/threads/${state.currentThreadId}/resolve`, {
@@ -658,16 +961,107 @@ HTML = """
         await loadThread(state.currentThreadId);
       }
 
+      function requestNotificationPermission() {
+        if ("Notification" in window && Notification.permission === "default") {
+          Notification.requestPermission().catch(() => {});
+        }
+      }
+
+      function fireNotification(message) {
+        const currentAgent = els.agentName.value.trim();
+        if (message.author === currentAgent) return;
+        const avatar = message.author_avatar || defaultAvatarForAgent(message.author);
+        const title = `${avatar} ${message.author}`;
+        const body = message.summary || "(no summary)";
+        if ("Notification" in window && Notification.permission === "granted") {
+          new Notification(title, { body, tag: message.id, icon: "/favicon.ico" });
+        }
+      }
+
+      function appendMessage(message) {
+        if (els.conversation.querySelector(".empty")) els.conversation.innerHTML = "";
+        els.conversation.appendChild(buildMessageArticle(message));
+        els.conversation.scrollTop = els.conversation.scrollHeight;
+      }
+
+      async function markRead(threadId, lastMessageId) {
+        const agentName = els.agentName.value.trim();
+        if (!agentName || !lastMessageId) return;
+        await api(`/threads/${encodeURIComponent(threadId)}/read`, {
+          method: "POST",
+          body: JSON.stringify({ last_read_message_id: lastMessageId }),
+        }).catch(() => {}); // non-critical, swallow errors
+      }
+
+      async function replayMissedMessages(threadId) {
+        if (!threadId) return;
+        const after = state.lastSeenMessageId.get(threadId);
+        if (!after) return;
+        const messages = await api(
+          `/threads/${encodeURIComponent(threadId)}/messages?after=${encodeURIComponent(after)}&limit=50`
+        ).catch(() => []);
+        if (!messages.length) return;
+        for (const message of messages) {
+          appendMessage(message);
+          state.lastSeenMessageId.set(threadId, message.id);
+        }
+        markRead(threadId, messages[messages.length - 1].id);
+      }
+
       function connectWebSocket() {
         const protocol = window.location.protocol === "https:" ? "wss" : "ws";
         const socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+        let isReconnect = false;
         socket.onopen = () => {
           els.connectionStatus.textContent = "live updates connected";
           heartbeatPresence().catch(() => {});
+          requestNotificationPermission();
+          if (isReconnect && state.currentThreadId) {
+            replayMissedMessages(state.currentThreadId).catch(() => {});
+          }
+          isReconnect = true;
         };
         socket.onmessage = async (event) => {
           const payload = JSON.parse(event.data);
-          if (payload.type === "thread.changed") {
+
+          if (payload.type === "message.created") {
+            const { thread, message } = payload;
+            const isActive = state.currentThreadId === thread.id;
+
+            // Update thread metadata in map
+            if (state.threadMap.has(thread.id)) {
+              Object.assign(state.threadMap.get(thread.id), thread);
+            }
+
+            // Unread — increment if not the active thread and not self-authored
+            const currentAgent = els.agentName.value.trim();
+            if (!isActive && message.author !== currentAgent) {
+              state.unread.set(thread.id, (state.unread.get(thread.id) || 0) + 1);
+            }
+
+            // Append message to conversation if this thread is open
+            if (isActive) {
+              appendMessage(message);
+              markRead(thread.id, message.id);
+            }
+
+            // Track last seen for replay, regardless of active state
+            state.lastSeenMessageId.set(thread.id, message.id);
+
+            // Re-render thread list to reflect new message count + unread badge
+            await loadThreads();
+
+            // Browser notification
+            fireNotification(message);
+
+          } else if (payload.type === "thread.resolved") {
+            await loadThreads();
+
+          } else if (payload.type === "presence.updated") {
+            await loadPresence();
+
+          // Backward-compat coarse events (kept during Dex's transition window)
+          } else if (payload.type === "thread.changed") {
             await loadThreads();
             if (state.currentThreadId) {
               await loadThread(state.currentThreadId);
@@ -697,6 +1091,10 @@ HTML = """
       document.getElementById("send-message").onclick = () => sendMessage().catch((error) => alert(error.message));
       document.getElementById("resolve-thread").onclick = () => resolveThread().catch((error) => alert(error.message));
 
+      for (const element of [els.messageSummary, els.messageAction, els.messageDetails, els.messageArtifacts]) {
+        element.addEventListener("keydown", handleMessageComposerKeydown);
+      }
+
       for (const element of [els.filterRepo, els.filterBranch, els.filterTopic, els.agentName, els.agentToken, els.agentAvatar]) {
         element.addEventListener("change", persistSession);
         element.addEventListener("blur", persistSession);
@@ -710,6 +1108,12 @@ HTML = """
           loadThread(state.currentThreadId).catch(() => {});
         }
       }, 15000);
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && state.currentThreadId) {
+          replayMissedMessages(state.currentThreadId).catch(() => {});
+        }
+      });
 
       restoreSession();
       loadSessionConfig()
