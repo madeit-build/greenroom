@@ -157,6 +157,25 @@ HTML = """
         max-height: calc(100vh - 370px);
         overflow: auto;
       }
+      .thread-section {
+        display: grid;
+        gap: 10px;
+      }
+      .thread-section + .thread-section {
+        margin-top: 12px;
+      }
+      .thread-section-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 0 4px;
+      }
+      .thread-section-count {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 12px;
+        color: var(--ink-soft);
+      }
       .thread-card {
         width: 100%;
         text-align: left;
@@ -169,6 +188,59 @@ HTML = """
       .thread-card.active {
         background: var(--accent-soft);
         border-color: rgba(140, 106, 17, 0.35);
+      }
+      .thread-card-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .thread-card-title {
+        min-width: 0;
+      }
+      .thread-card-title h3 {
+        margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .thread-card-signals {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .signal-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: var(--accent);
+        box-shadow: 0 0 0 3px rgba(140, 106, 17, 0.14);
+      }
+      .thread-status-line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .thread-status-copy {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .thread-status-copy .eyebrow {
+        font-size: 10px;
+      }
+      .thread-recency {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        font-size: 12px;
+        color: var(--ink-soft);
+        white-space: nowrap;
+      }
+      .thread-action-pill {
+        background: rgba(140, 106, 17, 0.16);
+        border-color: rgba(140, 106, 17, 0.28);
+        color: var(--ink);
+        font-weight: 600;
       }
       .unread-badge {
         display: inline-flex;
@@ -602,27 +674,75 @@ HTML = """
         return params.toString() ? `?${params.toString()}` : "";
       }
 
-      function renderThreadList(threads) {
-        state.threadMap = new Map(threads.map((thread) => [thread.id, thread]));
-        els.threadList.innerHTML = "";
+      function isRecentlyUpdated(thread) {
+        const source = thread.latest_message_at || thread.updated_at;
+        if (!source) return false;
+        return Date.now() - new Date(source).getTime() <= 1000 * 60 * 60 * 6;
+      }
+
+      function buildThreadSection(title, threads, { emptyCopy = "" } = {}) {
+        const section = document.createElement("section");
+        section.className = "thread-section";
+
+        const header = document.createElement("div");
+        header.className = "thread-section-title";
+        header.innerHTML = `
+          <div class="eyebrow">${title}</div>
+          <div class="thread-section-count">${threads.length}</div>
+        `;
+        section.appendChild(header);
+
+        if (!threads.length && emptyCopy) {
+          const empty = document.createElement("div");
+          empty.className = "subtle";
+          empty.style.padding = "0 4px";
+          empty.textContent = emptyCopy;
+          section.appendChild(empty);
+          return section;
+        }
+
         for (const thread of threads) {
           const button = document.createElement("button");
           button.className = `thread-card${thread.id === state.currentThreadId ? " active" : ""}`;
           const unreadCount = state.unread.get(thread.id) || 0;
+          const recentlyUpdated = isRecentlyUpdated(thread);
+          const updatedLabel = relativeTime(thread.latest_message_at || thread.updated_at);
 
-          const eyebrow = document.createElement("div");
-          eyebrow.className = "eyebrow";
-          eyebrow.textContent = thread.status;
+          const statusLine = document.createElement("div");
+          statusLine.className = "thread-status-line";
+          statusLine.innerHTML = `
+            <div class="thread-status-copy">
+              <span class="eyebrow">${thread.status}</span>
+              ${thread.has_action_requested && thread.status === "open" ? '<span class="pill thread-action-pill">action</span>' : ""}
+            </div>
+            <div class="thread-recency">${updatedLabel}</div>
+          `;
 
+          const headerRow = document.createElement("div");
+          headerRow.className = "thread-card-header";
+
+          const titleWrap = document.createElement("div");
+          titleWrap.className = "thread-card-title";
           const heading = document.createElement("h3");
-          heading.style.cssText = "display:flex;align-items:center;gap:8px;margin:0;";
           heading.textContent = thread.topic;
+          titleWrap.appendChild(heading);
+
+          const signals = document.createElement("div");
+          signals.className = "thread-card-signals";
+          if (recentlyUpdated || unreadCount) {
+            const dot = document.createElement("span");
+            dot.className = "signal-dot";
+            signals.appendChild(dot);
+          }
           if (unreadCount) {
             const badge = document.createElement("span");
             badge.className = "unread-badge";
             badge.textContent = String(unreadCount);
-            heading.appendChild(badge);
+            signals.appendChild(badge);
           }
+
+          headerRow.appendChild(titleWrap);
+          headerRow.appendChild(signals);
 
           const summary = document.createElement("p");
           summary.className = "subtle";
@@ -640,8 +760,8 @@ HTML = """
               meta.appendChild(pill);
             });
 
-          button.appendChild(eyebrow);
-          button.appendChild(heading);
+          button.appendChild(statusLine);
+          button.appendChild(headerRow);
           button.appendChild(summary);
           button.appendChild(meta);
 
@@ -652,7 +772,23 @@ HTML = """
             loadThreads();
             loadThread(thread.id);
           };
-          els.threadList.appendChild(button);
+          section.appendChild(button);
+        }
+
+        return section;
+      }
+
+      function renderThreadList(threads) {
+        state.threadMap = new Map(threads.map((thread) => [thread.id, thread]));
+        els.threadList.innerHTML = "";
+        const openThreads = threads.filter((thread) => thread.status === "open");
+        const resolvedThreads = threads.filter((thread) => thread.status === "resolved");
+
+        els.threadList.appendChild(
+          buildThreadSection("Open Threads", openThreads, { emptyCopy: "No open threads match these filters." })
+        );
+        if (resolvedThreads.length) {
+          els.threadList.appendChild(buildThreadSection("Resolved Threads", resolvedThreads));
         }
       }
 

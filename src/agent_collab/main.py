@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -13,6 +13,8 @@ from agent_collab.models import (
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
+    ThreadMessagesAfterResponse,
+    ThreadReadCursorRecord,
     ThreadRecord,
 )
 from agent_collab.postgres_store import PostgresCollaborationStore
@@ -41,7 +43,47 @@ async def broadcast_presence_change() -> None:
     await _broadcast({"type": "presence.changed"})
 
 
-async def _broadcast(payload: dict[str, str]) -> None:
+async def broadcast_message_created(thread: ThreadRecord, message: MessageRecord) -> None:
+    await _broadcast(
+        {
+            "type": "message.created",
+            "thread": {
+                "id": thread.id,
+                "status": thread.status,
+                "latest_message_at": thread.latest_message_at.isoformat() if thread.latest_message_at else None,
+                "message_count": thread.message_count,
+                "has_action_requested": thread.has_action_requested,
+            },
+            "message": message.model_dump(mode="json"),
+        }
+    )
+    await broadcast_thread_change()
+
+
+async def broadcast_thread_resolved(thread: ThreadRecord) -> None:
+    await _broadcast(
+        {
+            "type": "thread.resolved",
+            "thread": {
+                "id": thread.id,
+                "status": thread.status,
+                "resolved_at": thread.resolved_at.isoformat() if thread.resolved_at else None,
+                "resolution_note": thread.resolution_note,
+                "latest_message_at": thread.latest_message_at.isoformat() if thread.latest_message_at else None,
+                "message_count": thread.message_count,
+                "has_action_requested": thread.has_action_requested,
+            },
+        }
+    )
+    await broadcast_thread_change()
+
+
+async def broadcast_presence_updated(presence: PresenceRecord) -> None:
+    await _broadcast({"type": "presence.updated", "presence": presence.model_dump(mode="json")})
+    await broadcast_presence_change()
+
+
+async def _broadcast(payload: dict[str, Any]) -> None:
     stale_connections: list[WebSocket] = []
     for connection in connections:
         try:
@@ -82,7 +124,7 @@ async def heartbeat_presence(
     agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> PresenceRecord:
     presence = store.heartbeat_presence(agent_name=agent_name, request=request)
-    await broadcast_presence_change()
+    await broadcast_presence_updated(presence)
     return presence
 
 
@@ -115,6 +157,18 @@ def get_thread(thread_id: str) -> ThreadDetail:
     return detail
 
 
+@app.get("/threads/{thread_id}/messages", response_model=ThreadMessagesAfterResponse)
+def get_thread_messages(
+    thread_id: str,
+    after: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=200),
+) -> ThreadMessagesAfterResponse:
+    result = store.list_messages_after(thread_id, after=after, limit=limit)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Thread or cursor not found.")
+    return result
+
+
 @app.post("/threads/{thread_id}/messages", response_model=MessageRecord)
 async def add_message(
     thread_id: str,
@@ -124,7 +178,10 @@ async def add_message(
     message = store.add_message(thread_id, request, author=agent_name)
     if message is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    await broadcast_thread_change()
+    detail = store.get_thread_detail(thread_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    await broadcast_message_created(detail.thread, message)
     return message
 
 
@@ -137,8 +194,20 @@ async def resolve_thread(
     thread = store.resolve_thread(thread_id, request)
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    await broadcast_thread_change()
+    await broadcast_thread_resolved(thread)
     return thread
+
+
+@app.post("/threads/{thread_id}/read", response_model=ThreadReadCursorRecord)
+def mark_thread_read(
+    thread_id: str,
+    agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    last_read_message_id: str | None = Query(default=None),
+) -> ThreadReadCursorRecord:
+    cursor = store.mark_thread_read(thread_id, agent_name=agent_name, last_read_message_id=last_read_message_id)
+    if cursor is None:
+        raise HTTPException(status_code=404, detail="Thread or message not found.")
+    return cursor
 
 
 @app.websocket("/ws")

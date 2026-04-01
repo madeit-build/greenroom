@@ -4,3 +4,6 @@
 __pycache__/
 *.pyc
 data/
+docs/wip-notes.md
+node_modules/
+.DS_Store

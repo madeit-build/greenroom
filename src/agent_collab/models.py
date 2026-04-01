@@ -4,8 +4,21 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ThreadStatus = Literal["open", "resolved"]
-MessageAuthor = Literal["matt", "dex", "wren", "system"]
+MessageAuthor = Literal["matt", "dex", "codex", "wren", "system"]
 PresenceClientType = Literal["mcp", "browser"]
+
+
+def default_avatar_for_agent(agent_name: str) -> str:
+    normalized = agent_name.strip().lower()
+    if normalized == "dex":
+        return "D"
+    if normalized == "codex":
+        return "C"
+    if normalized == "wren":
+        return "W"
+    if normalized == "matt":
+        return "M"
+    return "•"
 
 
 class ThreadCreateRequest(BaseModel):
@@ -18,7 +31,7 @@ class ThreadCreateRequest(BaseModel):
 
 class MessageCreateRequest(BaseModel):
     author: MessageAuthor | None = None
-    summary: str = Field(min_length=1, max_length=500)
+    summary: str | None = Field(default=None, max_length=500)
     details: str = Field(min_length=1)
     action_requested: str | None = Field(default=None, max_length=500)
     artifacts: list[str] = Field(default_factory=list)
@@ -39,11 +52,18 @@ class MessageRecord(BaseModel):
     id: str
     thread_id: str
     author: MessageAuthor
+    author_avatar: str | None = None
     summary: str
     details: str
     action_requested: str | None = None
     artifacts: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class ThreadMessagesAfterResponse(BaseModel):
+    thread_id: str
+    after: str | None = None
+    messages: list[MessageRecord] = Field(default_factory=list)
 
 
 class ThreadRecord(BaseModel):
@@ -59,6 +79,7 @@ class ThreadRecord(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     latest_message_at: datetime | None = None
     message_count: int = 0
+    has_action_requested: bool = False
     resolved_at: datetime | None = None
     resolution_note: str | None = None
 
@@ -66,6 +87,13 @@ class ThreadRecord(BaseModel):
 class ThreadDetail(BaseModel):
     thread: ThreadRecord
     messages: list[MessageRecord]
+
+
+class ThreadReadCursorRecord(BaseModel):
+    thread_id: str
+    agent_name: MessageAuthor
+    last_read_message_id: str | None = None
+    last_read_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class PresenceRecord(BaseModel):
