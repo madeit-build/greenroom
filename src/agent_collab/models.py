@@ -27,6 +27,8 @@ class ThreadCreateRequest(BaseModel):
     repo: str | None = Field(default=None, max_length=200)
     branch: str | None = Field(default=None, max_length=200)
     tags: list[str] = Field(default_factory=list)
+    parent_thread_id: str | None = Field(default=None, max_length=64)
+    source_message_id: str | None = Field(default=None, max_length=64)
 
 
 class MessageCreateRequest(BaseModel):
@@ -80,6 +82,8 @@ class ThreadRecord(BaseModel):
     latest_message_at: datetime | None = None
     message_count: int = 0
     has_action_requested: bool = False
+    parent_thread_id: str | None = None
+    source_message_id: str | None = None
     resolved_at: datetime | None = None
     resolution_note: str | None = None
 

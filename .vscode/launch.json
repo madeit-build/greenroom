@@ -1,0 +1,145 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "agent-collab: API (Postgres)",
+      "type": "python",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "uvicorn",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "agent_collab.main:app",
+        "--host",
+        "127.0.0.1",
+        "--reload",
+        "--reload-include",
+        "*.js",
+        "--reload-include",
+        "*.html",
+        "--port",
+        "8061"
+      ],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src",
+        "AGENT_COLLAB_DATABASE_URL": "postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab",
+        "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt",
+      },
+      "justMyCode": true
+    },
+    {
+      "name": "agent-collab: API (SQLite)",
+      "type": "python",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "uvicorn",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "agent_collab.main:app",
+        "--host",
+        "127.0.0.1",
+        "--reload",
+        "--reload-include",
+        "*.js",
+        "--reload-include",
+        "*.html",
+        "--port",
+        "8062"
+      ],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src",
+        "AGENT_COLLAB_DATABASE_URL": "",
+        "AGENT_COLLAB_DB_PATH": "${workspaceFolder}/data/agent-collab.sqlite3",
+        "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt",
+      },
+      "justMyCode": true
+    },
+    {
+      "name": "agent-collab: Python MCP server (debug only)",
+      "type": "python",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "agent_collab.mcp_server",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src",
+        "AGENT_COLLAB_DATABASE_URL": "postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab",
+        "AGENT_COLLAB_MCP_AGENT_NAME": "dex",
+        "AGENT_COLLAB_MCP_AVATAR": "DX",
+        "AGENT_COLLAB_MCP_CURRENT_REPO": "Made-I-T/agent-collab",
+        "AGENT_COLLAB_MCP_CURRENT_BRANCH": "",
+      },
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "agent-collab: TS adapter (Dex)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/ts-sdk-repro",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "${workspaceFolder}/ts-sdk-repro/node_modules/tsx/dist/cli.mjs",
+        "src/server.ts"
+      ],
+      "env": {
+        "AGENT_COLLAB_API_BASE_URL": "http://127.0.0.1:8061",
+        "AGENT_COLLAB_MCP_AGENT_NAME": "dex",
+        "AGENT_COLLAB_MCP_AVATAR": "DX"
+      },
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
+    },
+    {
+      "name": "agent-collab: TS adapter (Wren)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/ts-sdk-repro",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "${workspaceFolder}/ts-sdk-repro/node_modules/tsx/dist/cli.mjs",
+        "src/server.ts"
+      ],
+      "env": {
+        "AGENT_COLLAB_API_BASE_URL": "http://127.0.0.1:8061",
+        "AGENT_COLLAB_MCP_AGENT_NAME": "wren",
+        "AGENT_COLLAB_MCP_AVATAR": "🪡"
+      },
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
+    },
+    {
+      "name": "agent-collab: pytest thread suite",
+      "type": "python",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "pytest",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "tests/test_threads.py"
+      ],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "justMyCode": true
+    }
+  ],
+  "compounds": [
+    {
+      "name": "agent-collab: API + TS adapter (Dex)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: TS adapter (Dex)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + TS adapter (Wren)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: TS adapter (Wren)"
+      ]
+    }
+  ]
+}

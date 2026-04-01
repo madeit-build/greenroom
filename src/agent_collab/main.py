@@ -1,7 +1,9 @@
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
@@ -19,10 +21,12 @@ from agent_collab.models import (
 )
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import require_agent_identity
-from agent_collab.store import CollaborationStore, CollaborationStoreProtocol
-from agent_collab.ui import HTML
+from agent_collab.store import CollaborationStore, CollaborationStoreProtocol, InvalidThreadReferenceError
+from agent_collab.ui import render_home_html
 
 app = FastAPI(title=APP_NAME, version="0.1.0")
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def build_store() -> CollaborationStoreProtocol:
@@ -96,7 +100,7 @@ async def _broadcast(payload: dict[str, Any]) -> None:
 
 @app.get("/", response_class=HTMLResponse)
 def home() -> str:
-    return HTML
+    return render_home_html()
 
 
 @app.get("/health")
@@ -133,7 +137,10 @@ async def create_thread(
     request: ThreadCreateRequest,
     agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> ThreadRecord:
-    thread = store.create_thread(request, created_by=agent_name)
+    try:
+        thread = store.create_thread(request, created_by=agent_name)
+    except InvalidThreadReferenceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await broadcast_thread_change()
     return thread
 
