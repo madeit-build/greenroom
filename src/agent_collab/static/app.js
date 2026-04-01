@@ -30,10 +30,13 @@ const els = {
   threadList: document.getElementById("thread-list"),
   threadHeader: document.getElementById("thread-header"),
   conversation: document.getElementById("conversation"),
+  threadTimeline: document.getElementById("thread-timeline"),
   connectionStatus: document.getElementById("connection-status"),
   filterRepo: document.getElementById("filter-repo"),
   filterBranch: document.getElementById("filter-branch"),
   filterTopic: document.getElementById("filter-topic"),
+  filtersPanel: document.getElementById("filters-panel"),
+  newThreadPanel: document.getElementById("new-thread-panel"),
   threadTopic: document.getElementById("thread-topic"),
   threadSummary: document.getElementById("thread-summary"),
   threadRepo: document.getElementById("thread-repo"),
@@ -92,8 +95,12 @@ function restoreSession() {
   els.filterRepo.value = storage.get("filterRepo");
   els.filterBranch.value = storage.get("filterBranch");
   els.filterTopic.value = storage.get("filterTopic");
+  if (els.filterRepo.value || els.filterBranch.value || els.filterTopic.value) {
+    els.filtersPanel.open = true;
+  }
   els.agentAvatar.value = storage.get("agentAvatar");
   state.currentThreadId = loadLocationState() || storage.get("currentThreadId") || null;
+  els.newThreadPanel.open = !state.currentThreadId;
 }
 
 async function loadSessionConfig() {
@@ -225,6 +232,28 @@ function isRecentlyUpdated(thread) {
   return Date.now() - new Date(source).getTime() <= 1000 * 60 * 60 * 6;
 }
 
+function currentAgentName() {
+  return els.agentName.value.trim().toLowerCase();
+}
+
+function workflowSignalForThread(thread) {
+  const actor = (thread.last_message_author || thread.created_by || "").toLowerCase();
+  const mine = currentAgentName();
+  if (thread.status !== "open") {
+    return { label: "resolved", tone: "muted" };
+  }
+  if (thread.has_action_requested) {
+    if (mine && actor && actor !== mine) {
+      return { label: "needs my input", tone: "mine" };
+    }
+    return { label: "needs follow-up", tone: "theirs" };
+  }
+  if (mine && actor === mine) {
+    return { label: "with others", tone: "muted" };
+  }
+  return { label: "active", tone: "muted" };
+}
+
 async function selectThread(threadId, { targetMessageId = null } = {}) {
   state.currentThreadId = threadId;
   state.targetMessageId = targetMessageId;
@@ -235,32 +264,48 @@ async function selectThread(threadId, { targetMessageId = null } = {}) {
   await loadThread(threadId);
 }
 
-function buildThreadSection(title, threads, { emptyCopy = "" } = {}) {
+function buildThreadSection(title, threads, { emptyCopy = "", collapsed = false, compact = false } = {}) {
   const section = document.createElement("section");
   section.className = "thread-section";
 
-  const header = document.createElement("div");
-  header.className = "thread-section-title";
-  header.innerHTML = `
+  const headerMarkup = `
     <div class="eyebrow">${title}</div>
     <div class="thread-section-count">${threads.length}</div>
   `;
-  section.appendChild(header);
+
+  let contentRoot = section;
+  if (collapsed && threads.length) {
+    section.classList.add("thread-section-collapsible");
+    const disclosure = document.createElement("details");
+    disclosure.className = "thread-section-disclosure";
+    const summary = document.createElement("summary");
+    summary.className = "thread-section-title thread-section-summary";
+    summary.innerHTML = headerMarkup;
+    disclosure.appendChild(summary);
+    section.appendChild(disclosure);
+    contentRoot = disclosure;
+  } else {
+    const header = document.createElement("div");
+    header.className = "thread-section-title";
+    header.innerHTML = headerMarkup;
+    section.appendChild(header);
+  }
 
   if (!threads.length && emptyCopy) {
     const empty = document.createElement("div");
     empty.className = "subtle thread-section-empty";
     empty.textContent = emptyCopy;
-    section.appendChild(empty);
+    contentRoot.appendChild(empty);
     return section;
   }
 
   for (const thread of threads) {
     const button = document.createElement("button");
-    button.className = `thread-card${thread.id === state.currentThreadId ? " active" : ""}`;
+    button.className = `${compact ? "thread-row" : "thread-card"}${thread.id === state.currentThreadId ? " active" : ""}`;
     const unreadCount = state.unread.get(thread.id) || 0;
     const recentlyUpdated = isRecentlyUpdated(thread);
     const updatedLabel = relativeTime(thread.latest_message_at || thread.updated_at);
+    const workflow = workflowSignalForThread(thread);
 
     const statusLine = document.createElement("div");
     statusLine.className = "thread-status-line";
@@ -268,16 +313,17 @@ function buildThreadSection(title, threads, { emptyCopy = "" } = {}) {
       <div class="thread-status-copy">
         <span class="eyebrow">${thread.status}</span>
         ${thread.parent_thread_id ? '<span class="pill">follow-up</span>' : ""}
+        <span class="pill workflow-pill workflow-${workflow.tone}">${workflow.label}</span>
         ${thread.has_action_requested && thread.status === "open" ? '<span class="pill thread-action-pill">action</span>' : ""}
       </div>
       <div class="thread-recency">${updatedLabel}</div>
     `;
 
     const headerRow = document.createElement("div");
-    headerRow.className = "thread-card-header";
+    headerRow.className = compact ? "thread-row-header" : "thread-card-header";
 
     const titleWrap = document.createElement("div");
-    titleWrap.className = "thread-card-title";
+    titleWrap.className = compact ? "thread-row-title" : "thread-card-title";
     const heading = document.createElement("h3");
     heading.textContent = thread.topic;
     titleWrap.appendChild(heading);
@@ -299,30 +345,38 @@ function buildThreadSection(title, threads, { emptyCopy = "" } = {}) {
     headerRow.appendChild(titleWrap);
     headerRow.appendChild(signals);
 
-    const summary = document.createElement("p");
-    summary.className = "subtle";
-    summary.style.marginTop = "8px";
-    summary.textContent = thread.summary;
-
-    const meta = document.createElement("div");
-    meta.className = "thread-meta";
-    [thread.created_by, thread.repo, thread.branch, `${thread.message_count} messages`]
-      .filter(Boolean)
-      .forEach((label) => {
-        const pill = document.createElement("span");
-        pill.className = "pill";
-        pill.textContent = label;
-        meta.appendChild(pill);
-      });
-
     button.appendChild(statusLine);
     button.appendChild(headerRow);
-    button.appendChild(summary);
-    button.appendChild(meta);
+
+    if (compact) {
+      const meta = document.createElement("div");
+      meta.className = "thread-row-meta";
+      meta.textContent = [thread.created_by, thread.repo, `${thread.message_count} messages`].filter(Boolean).join(" • ");
+      button.appendChild(meta);
+    } else {
+      const summary = document.createElement("p");
+      summary.className = "subtle";
+      summary.style.marginTop = "8px";
+      summary.textContent = thread.summary;
+
+      const meta = document.createElement("div");
+      meta.className = "thread-meta";
+      [thread.created_by, thread.repo, thread.branch, `${thread.message_count} messages`]
+        .filter(Boolean)
+        .forEach((label) => {
+          const pill = document.createElement("span");
+          pill.className = "pill";
+          pill.textContent = label;
+          meta.appendChild(pill);
+        });
+
+      button.appendChild(summary);
+      button.appendChild(meta);
+    }
     button.onclick = () => {
       selectThread(thread.id).catch((error) => alert(error.message));
     };
-    section.appendChild(button);
+    contentRoot.appendChild(button);
   }
 
   return section;
@@ -377,8 +431,12 @@ function renderFollowUpDraft() {
     els.followUpDraft.hidden = true;
     els.followUpDraftTitle.textContent = "Follow-up draft";
     els.followUpDraftSource.textContent = "";
+    if (state.currentThreadId) {
+      els.newThreadPanel.open = false;
+    }
     return;
   }
+  els.newThreadPanel.open = true;
   els.followUpDraft.hidden = false;
   els.followUpDraftTitle.textContent = `Follow-up for ${state.pendingFollowUp.parentTopic}`;
   els.followUpDraftSource.textContent = `From ${state.pendingFollowUp.messageLabel}`;
@@ -452,12 +510,19 @@ function renderThreadList(threads) {
   els.threadList.innerHTML = "";
   const openThreads = threads.filter((thread) => thread.status === "open");
   const resolvedThreads = threads.filter((thread) => thread.status === "resolved");
+  const waitingOnMe = openThreads.filter((thread) => workflowSignalForThread(thread).tone === "mine");
+  const otherOpenThreads = openThreads.filter((thread) => workflowSignalForThread(thread).tone !== "mine");
 
+  if (waitingOnMe.length) {
+    els.threadList.appendChild(buildThreadSection("Needs My Input", waitingOnMe));
+  }
   els.threadList.appendChild(
-    buildThreadSection("Open Threads", openThreads, { emptyCopy: "No open threads match these filters." })
+    buildThreadSection("Open Threads", otherOpenThreads, {
+      emptyCopy: waitingOnMe.length ? "No other open threads match these filters." : "No open threads match these filters.",
+    })
   );
   if (resolvedThreads.length) {
-    els.threadList.appendChild(buildThreadSection("Resolved Threads", resolvedThreads));
+    els.threadList.appendChild(buildThreadSection("History", resolvedThreads, { collapsed: true, compact: true }));
   }
 }
 
@@ -488,6 +553,7 @@ function renderThreadHeader(thread) {
     return;
   }
   const tags = (thread.tags || []).map((tag) => `<span class="pill">${tag}</span>`).join("");
+  const workflow = workflowSignalForThread(thread);
   const followUpMeta = thread.parent_thread_id
     ? `<span class="pill">follow-up</span><span class="pill">parent ${thread.parent_thread_id.slice(0, 8)}</span>`
     : "";
@@ -512,11 +578,157 @@ function renderThreadHeader(thread) {
       <span class="pill">${thread.created_by}</span>
       ${thread.repo ? `<span class="pill">${thread.repo}</span>` : ""}
       ${thread.branch ? `<span class="pill">${thread.branch}</span>` : ""}
+      <span class="pill workflow-pill workflow-${workflow.tone}">${workflow.label}</span>
+      ${thread.last_message_author ? `<span class="pill">last reply ${thread.last_message_author}</span>` : ""}
       ${followUpMeta}
       ${tags}
     </div>
     ${parentContext}
   `;
+}
+
+function buildTimelineMilestones(thread, messages) {
+  if (!thread) return [];
+
+  const milestones = [
+    {
+      kind: "kickoff",
+      title: "Thread opened",
+      copy: thread.summary,
+      at: thread.created_at,
+      targetMessageId: null,
+    },
+  ];
+
+  for (const message of messages || []) {
+    const summary = (message.summary || "").trim();
+    const details = (message.details || "").trim();
+    const qualifiesAsDecision =
+      summary &&
+      summary !== "No summary" &&
+      (details.length >= 140 || summary.length >= 36 || (message.artifacts || []).length > 0);
+
+    if (message.summary?.startsWith("Created follow-up thread:")) {
+      milestones.push({
+        kind: "follow-up",
+        title: message.summary,
+        copy: summarizeText(message.details, "Follow-up thread created"),
+        at: message.created_at,
+        targetMessageId: message.id,
+      });
+      continue;
+    }
+
+    if (message.action_requested) {
+      milestones.push({
+        kind: "action",
+        title: message.summary || "Action requested",
+        copy: message.action_requested,
+        at: message.created_at,
+        targetMessageId: message.id,
+      });
+      continue;
+    }
+
+    if (qualifiesAsDecision) {
+      milestones.push({
+        kind: "decision",
+        title: summary,
+        copy: summarizeText(message.details, "Decision point"),
+        at: message.created_at,
+        targetMessageId: message.id,
+      });
+    }
+  }
+
+  if (thread.resolved_at) {
+    milestones.push({
+      kind: "resolution",
+      title: "Thread resolved",
+      copy: thread.resolution_note || "Resolution recorded.",
+      at: thread.resolved_at,
+      targetMessageId: null,
+    });
+  }
+
+  return milestones;
+}
+
+function updateTargetHighlight() {
+  Array.from(document.querySelectorAll(".message.message-targeted")).forEach((element) => {
+    element.classList.remove("message-targeted");
+  });
+  if (state.targetMessageId) {
+    const target = document.getElementById(`message-${state.targetMessageId}`);
+    if (target) {
+      target.classList.add("message-targeted");
+    }
+  }
+
+  Array.from(document.querySelectorAll(".timeline-item.timeline-item-active")).forEach((element) => {
+    element.classList.remove("timeline-item-active");
+  });
+  if (!state.targetMessageId) return;
+  Array.from(document.querySelectorAll(".timeline-item")).forEach((element) => {
+    if (element.dataset.targetMessageId === state.targetMessageId) {
+      element.classList.add("timeline-item-active");
+    }
+  });
+}
+
+function setTargetMessage(messageId) {
+  state.targetMessageId = messageId;
+  syncLocationState();
+  updateTargetHighlight();
+}
+
+function jumpToTimelineTarget(milestone) {
+  if (!milestone.targetMessageId) {
+    setTargetMessage(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  setTargetMessage(milestone.targetMessageId);
+  focusTargetMessage();
+}
+
+function renderTimeline(thread, messages) {
+  if (!thread) {
+    els.threadTimeline.innerHTML = "";
+    return;
+  }
+
+  const milestones = buildTimelineMilestones(thread, messages);
+  const itemsMarkup = milestones
+    .map((milestone, index) => {
+      const active = milestone.targetMessageId && milestone.targetMessageId === state.targetMessageId ? " timeline-item-active" : "";
+      return `
+        <button type="button" class="timeline-item timeline-${milestone.kind}${active}" data-index="${index}" data-target-message-id="${milestone.targetMessageId || ""}">
+          <div class="timeline-marker"></div>
+          <div class="timeline-body">
+            <div class="timeline-kind">${milestone.kind}</div>
+            <div class="timeline-title">${milestone.title}</div>
+            <div class="timeline-copy">${milestone.copy || ""}</div>
+            <div class="timeline-time">${new Date(milestone.at).toLocaleString()}</div>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+
+  els.threadTimeline.innerHTML = `
+    <div class="timeline-panel-inner">
+      <div class="eyebrow">Thread Time Machine</div>
+      <div class="timeline-list">${itemsMarkup}</div>
+    </div>
+  `;
+
+  Array.from(els.threadTimeline.querySelectorAll(".timeline-item")).forEach((button) => {
+    button.onclick = () => {
+      const milestone = milestones[Number(button.dataset.index)];
+      jumpToTimelineTarget(milestone);
+    };
+  });
 }
 
 function buildMessageArticle(message) {
@@ -602,6 +814,7 @@ function focusTargetMessage() {
   if (!state.targetMessageId) return;
   const target = document.getElementById(`message-${state.targetMessageId}`);
   if (!target) return;
+  updateTargetHighlight();
   target.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
@@ -621,6 +834,7 @@ function renderConversation(messages) {
   for (const message of messages) {
     els.conversation.appendChild(buildMessageArticle(message));
   }
+  updateTargetHighlight();
 }
 
 async function loadThreads({ keepCurrentSelection = false } = {}) {
@@ -651,15 +865,21 @@ async function loadThread(threadId) {
   if (!threadId) {
     state.currentThreadDetail = null;
     state.parentContext = null;
+    els.newThreadPanel.open = true;
     renderThreadHeader(null);
     renderConversation([]);
+    renderTimeline(null, []);
     return;
   }
   const payload = await api(`/threads/${threadId}`);
   state.currentThreadDetail = payload;
   state.parentContext = await fetchParentContext(payload.thread);
+  if (!state.pendingFollowUp) {
+    els.newThreadPanel.open = false;
+  }
   renderThreadHeader(payload.thread);
   renderConversation(payload.messages);
+  renderTimeline(payload.thread, payload.messages);
   focusTargetMessage();
 
   if (payload.messages.length) {
@@ -699,6 +919,7 @@ async function createThread() {
   });
   await createFollowUpBacklink(thread, pendingFollowUp);
   clearFollowUpDraft();
+  els.newThreadPanel.open = false;
   state.currentThreadId = thread.id;
   persistSession();
   await loadThreads({ keepCurrentSelection: true });

@@ -102,6 +102,7 @@ class CollaborationStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     latest_message_at TEXT,
+                    last_message_author TEXT,
                     message_count INTEGER NOT NULL DEFAULT 0,
                     parent_thread_id TEXT,
                     source_message_id TEXT,
@@ -171,6 +172,8 @@ class CollaborationStore:
             connection.execute("ALTER TABLE threads ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
         if "latest_message_at" not in columns:
             connection.execute("ALTER TABLE threads ADD COLUMN latest_message_at TEXT")
+        if "last_message_author" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN last_message_author TEXT")
         if "message_count" not in columns:
             connection.execute("ALTER TABLE threads ADD COLUMN message_count INTEGER NOT NULL DEFAULT 0")
         if "parent_thread_id" not in columns:
@@ -229,6 +232,7 @@ class CollaborationStore:
             created_at=now,
             updated_at=now,
             latest_message_at=None,
+            last_message_author=None,
             message_count=0,
             parent_thread_id=normalized_parent_thread_id,
             source_message_id=normalized_source_message_id,
@@ -244,10 +248,10 @@ class CollaborationStore:
                 """
                 INSERT INTO threads (
                     id, topic, summary, created_by, repo, branch, tags_json, status,
-                    created_at, updated_at, latest_message_at, message_count,
+                    created_at, updated_at, latest_message_at, last_message_author, message_count,
                     parent_thread_id, source_message_id, resolved_at, resolution_note
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -261,6 +265,7 @@ class CollaborationStore:
                     record.created_at.isoformat(),
                     record.updated_at.isoformat(),
                     record.latest_message_at,
+                    record.last_message_author,
                     record.message_count,
                     record.parent_thread_id,
                     record.source_message_id,
@@ -303,8 +308,27 @@ class CollaborationStore:
             clauses.append("branch = ?")
             params.append(branch)
         if topic is not None:
-            clauses.append("LOWER(topic) LIKE ?")
-            params.append(f"%{topic.lower()}%")
+            topic_like = f"%{topic.lower()}%"
+            clauses.append(
+                """
+                (
+                    LOWER(topic) LIKE ?
+                    OR LOWER(COALESCE(summary, '')) LIKE ?
+                    OR EXISTS(
+                        SELECT 1
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                          AND (
+                              LOWER(COALESCE(messages.summary, '')) LIKE ?
+                              OR LOWER(COALESCE(messages.details, '')) LIKE ?
+                              OR LOWER(COALESCE(messages.action_requested, '')) LIKE ?
+                              OR LOWER(COALESCE(messages.artifacts_json, '')) LIKE ?
+                          )
+                    )
+                )
+                """
+            )
+            params.extend([topic_like, topic_like, topic_like, topic_like, topic_like, topic_like])
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY updated_at DESC LIMIT ?"
@@ -366,8 +390,12 @@ class CollaborationStore:
         with self._connect() as connection:
             self._ensure_columns(connection)
             updated = connection.execute(
-                "UPDATE threads SET updated_at = ?, latest_message_at = ?, message_count = message_count + 1 WHERE id = ?",
-                (now.isoformat(), now.isoformat(), thread_id),
+                """
+                UPDATE threads
+                SET updated_at = ?, latest_message_at = ?, last_message_author = ?, message_count = message_count + 1
+                WHERE id = ?
+                """,
+                (now.isoformat(), now.isoformat(), effective_author, thread_id),
             )
             if updated.rowcount != 1:
                 return None
@@ -566,6 +594,7 @@ class CollaborationStore:
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
             latest_message_at=datetime.fromisoformat(row["latest_message_at"]) if row["latest_message_at"] else None,
+            last_message_author=row["last_message_author"] if "last_message_author" in row.keys() else None,
             message_count=row["message_count"],
             has_action_requested=bool(row["has_action_requested"]) if "has_action_requested" in row.keys() else False,
             parent_thread_id=row["parent_thread_id"] if "parent_thread_id" in row.keys() else None,

@@ -29,67 +29,85 @@ def render_home_html() -> str:
   <body>
     <div class="shell">
       <aside class="rail">
-        <div class="eyebrow">agent backplane</div>
-        <h1>Conversations, not relay work.</h1>
-        <p class="subtle" style="margin-top: 12px;">
-          Open a thread, drop a structured note, and let Dex and Wren stay aligned without you copy-pasting context.
-        </p>
-        <div style="margin-top: 18px;" class="status">
-          <span class="dot"></span>
-          <span id="connection-status">live updates connecting…</span>
-        </div>
-        <div class="presence-board">
-          <div class="eyebrow">In the room</div>
-          <div class="presence-row" id="presence-list"></div>
-        </div>
-
-        <div style="margin-top: 20px;" class="block filters">
-          <div class="eyebrow">Filters</div>
-          <input id="filter-repo" placeholder="repo" />
-          <input id="filter-branch" placeholder="branch" />
-          <input id="filter-topic" placeholder="topic search" />
-          <div class="actions">
-            <button class="btn primary" id="apply-filters">Apply</button>
-            <button class="btn secondary" id="clear-filters">Clear</button>
+        <div class="rail-brand">
+          <div class="eyebrow">agent backplane</div>
+          <h1>Conversations, not relay work.</h1>
+          <p class="subtle rail-copy">
+            Open a thread, drop a structured note, and let Dex and Wren stay aligned without you copy-pasting context.
+          </p>
+          <div class="status rail-status">
+            <span class="dot"></span>
+            <span id="connection-status">live updates connecting…</span>
           </div>
         </div>
+
+        <details class="rail-panel" id="presence-panel" open>
+          <summary class="rail-panel-summary">
+            <span class="eyebrow">In the room</span>
+          </summary>
+          <div class="presence-board">
+            <div class="presence-row" id="presence-list"></div>
+          </div>
+        </details>
+
+        <details class="rail-panel filters-panel" id="filters-panel">
+          <summary class="rail-panel-summary">
+            <span class="eyebrow">Filters</span>
+          </summary>
+          <div class="block filters">
+            <input id="filter-repo" placeholder="repo" />
+            <input id="filter-branch" placeholder="branch" />
+            <input id="filter-topic" placeholder="search threads and messages" />
+            <div class="actions">
+              <button class="btn primary" id="apply-filters">Apply</button>
+              <button class="btn secondary" id="clear-filters">Clear</button>
+            </div>
+          </div>
+        </details>
 
         <div class="thread-list" id="thread-list"></div>
       </aside>
 
       <main class="panel">
-        <div class="block stack">
-          <div class="eyebrow">New thread</div>
-          <div class="follow-up-draft" id="follow-up-draft" hidden>
-            <div class="follow-up-draft-copy">
-              <strong id="follow-up-draft-title">Follow-up draft</strong>
-              <span id="follow-up-draft-source"></span>
+        <details class="panel-panel" id="new-thread-panel">
+          <summary class="panel-summary">
+            <span class="eyebrow">New thread</span>
+          </summary>
+          <div class="block stack panel-panel-body">
+            <div class="follow-up-draft" id="follow-up-draft" hidden>
+              <div class="follow-up-draft-copy">
+                <strong id="follow-up-draft-title">Follow-up draft</strong>
+                <span id="follow-up-draft-source"></span>
+              </div>
+              <button class="btn secondary" type="button" id="clear-follow-up">Clear</button>
             </div>
-            <button class="btn secondary" type="button" id="clear-follow-up">Clear</button>
+            <div class="row">
+              <input id="thread-topic" placeholder="topic" />
+              <input id="thread-summary" placeholder="summary" />
+            </div>
+            <div class="row">
+              <input id="thread-repo" placeholder="repo" />
+              <input id="thread-branch" placeholder="branch" />
+            </div>
+            <div class="row">
+              <input id="thread-tags" placeholder="tags comma-separated" />
+              <input id="agent-name" placeholder="agent name (codex, wren, matt)" value="matt" />
+            </div>
+            <div class="row">
+              <input id="agent-token" placeholder="agent token (optional)" />
+              <input id="agent-avatar" placeholder="avatar (emoji or initials)" />
+            </div>
+            <div class="actions">
+              <button class="btn primary" id="create-thread">Open thread</button>
+            </div>
           </div>
-          <div class="row">
-            <input id="thread-topic" placeholder="topic" />
-            <input id="thread-summary" placeholder="summary" />
-          </div>
-          <div class="row">
-            <input id="thread-repo" placeholder="repo" />
-            <input id="thread-branch" placeholder="branch" />
-          </div>
-          <div class="row">
-            <input id="thread-tags" placeholder="tags comma-separated" />
-            <input id="agent-name" placeholder="agent name (codex, wren, matt)" value="matt" />
-          </div>
-          <div class="row">
-            <input id="agent-token" placeholder="agent token (optional)" />
-            <input id="agent-avatar" placeholder="avatar (emoji or initials)" />
-          </div>
-          <div class="actions">
-            <button class="btn primary" id="create-thread">Open thread</button>
-          </div>
-        </div>
+        </details>
 
         <div class="block stack" id="thread-header"></div>
-        <section class="conversation" id="conversation"></section>
+        <section class="thread-view">
+          <section class="conversation" id="conversation"></section>
+          <aside class="timeline-panel" id="thread-timeline"></aside>
+        </section>
 
         <section class="block composer">
           <div class="eyebrow">Message</div>

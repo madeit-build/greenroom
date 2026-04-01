@@ -80,6 +80,7 @@ class ThreadRecord(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     latest_message_at: datetime | None = None
+    last_message_author: MessageAuthor | None = None
     message_count: int = 0
     has_action_requested: bool = False
     parent_thread_id: str | None = None

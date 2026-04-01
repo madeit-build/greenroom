@@ -69,6 +69,7 @@ def test_thread_lifecycle(tmp_path: Path) -> None:
     assert detail_payload["thread"]["topic"] == "Bulk upload API contract"
     assert detail_payload["thread"]["message_count"] == 1
     assert detail_payload["thread"]["has_action_requested"] is True
+    assert detail_payload["thread"]["last_message_author"] == "codex"
     assert len(detail_payload["messages"]) == 1
     assert detail_payload["messages"][0]["author"] == "codex"
     assert detail_payload["messages"][0]["author_avatar"] == "DX"
@@ -124,6 +125,7 @@ def test_thread_replay_and_read_cursor(tmp_path: Path) -> None:
     list_response = client.get("/threads")
     assert list_response.status_code == 200
     assert list_response.json()[0]["has_action_requested"] is False
+    assert list_response.json()[0]["last_message_author"] == "dex"
 
     mark_read_response = client.post(
         f"/threads/{thread_id}/read",
@@ -134,6 +136,54 @@ def test_thread_replay_and_read_cursor(tmp_path: Path) -> None:
     assert mark_read_response.json()["thread_id"] == thread_id
     assert mark_read_response.json()["agent_name"] == "dex"
     assert mark_read_response.json()["last_read_message_id"] == second_message.json()["id"]
+
+
+def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    matching_thread = client.post(
+        "/threads",
+        json={
+            "topic": "Wear logging UX",
+            "summary": "Need to align drawer behavior.",
+        },
+        headers=headers,
+    ).json()
+    non_matching_thread = client.post(
+        "/threads",
+        json={
+            "topic": "Archive cleanup",
+            "summary": "Separate maintenance work.",
+        },
+        headers=headers,
+    ).json()
+
+    message_response = client.post(
+        f"/threads/{matching_thread['id']}/messages",
+        json={
+            "summary": "Spotify token wiring",
+            "details": "The deploy flow should carry spotify variables through the backend runtime.",
+            "action_requested": "Confirm env names.",
+            "artifacts": ["infra/spotify.tfvars"],
+        },
+        headers=headers,
+    )
+    assert message_response.status_code == 200
+
+    client.post(
+        f"/threads/{non_matching_thread['id']}/messages",
+        json={
+            "summary": "No match here",
+            "details": "This thread should stay out of the search results entirely.",
+        },
+        headers=headers,
+    )
+
+    filtered_response = client.get("/threads", params={"topic": "spotify"})
+    assert filtered_response.status_code == 200
+    payload = filtered_response.json()
+    assert [thread["id"] for thread in payload] == [matching_thread["id"]]
 
 
 def test_follow_up_thread_linkage_round_trips(tmp_path: Path) -> None:
@@ -263,6 +313,7 @@ def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     assert typed_payload["type"] == "message.created"
     assert typed_payload["thread"]["id"] == thread_id
     assert typed_payload["thread"]["has_action_requested"] is False
+    assert typed_payload["thread"]["last_message_author"] == "dex"
     assert typed_payload["message"]["summary"] == "Schema draft"
     assert changed_payload == {"type": "thread.changed"}
 

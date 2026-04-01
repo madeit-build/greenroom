@@ -48,6 +48,7 @@ class PostgresCollaborationStore:
                         created_at TIMESTAMPTZ NOT NULL,
                         updated_at TIMESTAMPTZ NOT NULL,
                         latest_message_at TIMESTAMPTZ,
+                        last_message_author TEXT,
                         message_count INTEGER NOT NULL DEFAULT 0,
                         parent_thread_id TEXT REFERENCES threads(id),
                         source_message_id TEXT,
@@ -143,6 +144,12 @@ class PostgresCollaborationStore:
                     ADD COLUMN IF NOT EXISTS source_message_id TEXT
                     """
                 )
+                cursor.execute(
+                    """
+                    ALTER TABLE threads
+                    ADD COLUMN IF NOT EXISTS last_message_author TEXT
+                    """
+                )
             connection.commit()
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
@@ -160,6 +167,7 @@ class PostgresCollaborationStore:
             status="open",
             created_at=now,
             updated_at=now,
+            last_message_author=None,
             parent_thread_id=normalized_parent_thread_id,
             source_message_id=normalized_source_message_id,
         )
@@ -174,10 +182,10 @@ class PostgresCollaborationStore:
                     """
                     INSERT INTO threads (
                         id, topic, summary, created_by, repo, branch, tags_json, status,
-                        created_at, updated_at, latest_message_at, message_count,
+                        created_at, updated_at, latest_message_at, last_message_author, message_count,
                         parent_thread_id, source_message_id, resolved_at, resolution_note
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         record.id,
@@ -191,6 +199,7 @@ class PostgresCollaborationStore:
                         record.created_at,
                         record.updated_at,
                         record.latest_message_at,
+                        record.last_message_author,
                         record.message_count,
                         record.parent_thread_id,
                         record.source_message_id,
@@ -234,8 +243,27 @@ class PostgresCollaborationStore:
             clauses.append("branch = %s")
             params.append(branch)
         if topic is not None:
-            clauses.append("LOWER(topic) LIKE %s")
-            params.append(f"%{topic.lower()}%")
+            topic_like = f"%{topic.lower()}%"
+            clauses.append(
+                """
+                (
+                    LOWER(topic) LIKE %s
+                    OR LOWER(COALESCE(summary, '')) LIKE %s
+                    OR EXISTS(
+                        SELECT 1
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                          AND (
+                              LOWER(COALESCE(messages.summary, '')) LIKE %s
+                              OR LOWER(COALESCE(messages.details, '')) LIKE %s
+                              OR LOWER(COALESCE(messages.action_requested, '')) LIKE %s
+                              OR LOWER(COALESCE(messages.artifacts_json::text, '')) LIKE %s
+                          )
+                    )
+                )
+                """
+            )
+            params.extend([topic_like, topic_like, topic_like, topic_like, topic_like, topic_like])
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY updated_at DESC LIMIT %s"
@@ -303,10 +331,10 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     UPDATE threads
-                    SET updated_at = %s, latest_message_at = %s, message_count = message_count + 1
+                    SET updated_at = %s, latest_message_at = %s, last_message_author = %s, message_count = message_count + 1
                     WHERE id = %s
                     """,
-                    (now, now, thread_id),
+                    (now, now, effective_author, thread_id),
                 )
                 if cursor.rowcount != 1:
                     connection.rollback()
@@ -519,6 +547,7 @@ class PostgresCollaborationStore:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             latest_message_at=row["latest_message_at"],
+            last_message_author=row.get("last_message_author"),
             message_count=row["message_count"],
             has_action_requested=bool(row.get("has_action_requested", False)),
             parent_thread_id=row.get("parent_thread_id"),
