@@ -1,0 +1,163 @@
+<script setup lang="ts">
+import ContextDrawer from "@/components/ContextDrawer.vue";
+import GlobalRail from "@/components/GlobalRail.vue";
+import NewThreadModal from "@/components/NewThreadModal.vue";
+import ThreadInboxPane from "@/components/ThreadInboxPane.vue";
+import ThreadWorkspace from "@/components/ThreadWorkspace.vue";
+import { useAgentCollabWorkspace } from "@/composables/useAgentCollabWorkspace";
+
+const workspace = useAgentCollabWorkspace();
+
+const {
+  branchFilter,
+  closeNewThreadModal,
+  connectionStatus,
+  createThread,
+  currentThread,
+  currentThreadContext,
+  currentThreadDetail,
+  currentThreadId,
+  currentView,
+  defaultAvatarForAgent,
+  drawerArtifacts,
+  drawerOpen,
+  drawerTab,
+  filteredThreads,
+  filtersExpanded,
+  followUpContext,
+  jumpToMilestone,
+  loadThreads,
+  messageForm,
+  newThreadForm,
+  openFollowUp,
+  openNewThreadModal,
+  relativeTime,
+  repoFilter,
+  resetMessageForm,
+  resolveThread,
+  searchQuery,
+  selectThread,
+  sendMessage,
+  showNewThreadModal,
+  targetMessageId,
+  themePreference,
+  timelineMilestones,
+  toggleTheme,
+  topPresence,
+  unread,
+  workflowSignal,
+} = workspace;
+</script>
+
+<template>
+  <div class="app-shell" :class="{ 'drawer-open': drawerOpen }">
+    <GlobalRail
+      :current-view="currentView"
+      @change-view="currentView = $event"
+    />
+
+    <ThreadInboxPane
+      :current-view="currentView"
+      :search-query="searchQuery"
+      :repo-filter="repoFilter"
+      :branch-filter="branchFilter"
+      :filters-expanded="filtersExpanded"
+      :threads="filteredThreads"
+      :current-thread-id="currentThreadId"
+      :unread="unread"
+      :relative-time="relativeTime"
+      :workflow-signal="workflowSignal"
+      :has-active-filters="Boolean(searchQuery || repoFilter || branchFilter)"
+      :default-avatar-for-agent="defaultAvatarForAgent"
+      @update:search-query="searchQuery = $event"
+      @update:repo-filter="repoFilter = $event"
+      @update:branch-filter="branchFilter = $event"
+      @update:filters-expanded="filtersExpanded = $event"
+      @clear-filters="
+        searchQuery = '';
+        repoFilter = '';
+        branchFilter = '';
+        loadThreads();
+      "
+      @reload="loadThreads()"
+      @select-thread="selectThread($event)"
+    />
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-brand">
+          <div class="topbar-eyebrow">Engineering Team</div>
+          <div class="app-name">agent-collab</div>
+          <div class="app-purpose">Durable async workspace for humans and agents.</div>
+          <div class="topbar-status">{{ connectionStatus }}</div>
+        </div>
+        <div class="topbar-actions">
+          <div class="presence-cluster">
+            <div
+              v-for="member in topPresence"
+              :key="member.agent_name"
+              class="presence-chip"
+              :title="`${member.agent_name} • ${member.status}`"
+            >
+              {{ member.avatar || defaultAvatarForAgent(member.agent_name) }}
+            </div>
+          </div>
+          <button class="secondary-button" @click="toggleTheme()">
+            {{
+              themePreference === "system"
+                ? "System"
+                : themePreference === "dark"
+                  ? "Dark"
+                  : "Light"
+            }}
+          </button>
+          <button class="primary-button" @click="openNewThreadModal()">New Thread</button>
+        </div>
+      </header>
+
+      <ThreadWorkspace
+        :current-thread="currentThread"
+        :current-thread-context="currentThreadContext"
+        :thread-detail="currentThreadDetail"
+        :message-form="messageForm"
+        :target-message-id="targetMessageId"
+        :default-avatar-for-agent="defaultAvatarForAgent"
+        :relative-time="relativeTime"
+        :workflow-signal="workflowSignal"
+        @open-drawer-map="
+          drawerTab = 'map';
+          drawerOpen = true;
+        "
+        @resolve="resolveThread()"
+        @send="sendMessage()"
+        @clear-message="resetMessageForm()"
+        @follow-up="openFollowUp($event)"
+        @update:message-form="messageForm = $event"
+      />
+    </main>
+
+    <ContextDrawer
+      :open="drawerOpen"
+      :active-tab="drawerTab"
+      :milestones="timelineMilestones"
+      :artifacts="drawerArtifacts"
+      :target-message-id="targetMessageId"
+      :relative-time="relativeTime"
+      @close="drawerOpen = false"
+      @set-tab="
+        drawerTab = $event;
+        drawerOpen = true;
+      "
+      @jump="jumpToMilestone($event)"
+    />
+
+    <NewThreadModal
+      :open="showNewThreadModal"
+      :form="newThreadForm"
+      :follow-up-context="followUpContext"
+      @close="closeNewThreadModal()"
+      @create="createThread()"
+      @update:form="newThreadForm = $event"
+    />
+  </div>
+</template>

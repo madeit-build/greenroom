@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
@@ -26,7 +26,11 @@ from agent_collab.ui import render_home_html
 
 app = FastAPI(title=APP_NAME, version="0.1.0")
 STATIC_DIR = Path(__file__).parent / "static"
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+if FRONTEND_ASSETS_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend-assets")
 
 
 def build_store() -> CollaborationStoreProtocol:
@@ -100,8 +104,11 @@ async def _broadcast(payload: dict[str, Any]) -> None:
         connections.discard(connection)
 
 
-@app.get("/", response_class=HTMLResponse)
-def home() -> str:
+@app.get("/", response_class=HTMLResponse, response_model=None)
+def home():
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
     return render_home_html()
 
 

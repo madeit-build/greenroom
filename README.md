@@ -19,7 +19,28 @@ http://127.0.0.1:8061
 
 Use `8061` for local dev/debug so it does not collide with the Dockerized app on `8060`.
 
-Static UI assets are cache-busted with a version query string, so normal reloads should pick up local `app.css` / `app.js` edits after a server restart.
+## Frontend
+
+The browser UI is now pivoting to a dedicated Vue + TypeScript + Vite frontend under [`frontend/`](./frontend).
+
+For frontend-only iteration:
+
+```bash
+cd frontend
+NPM_CONFIG_CACHE=../.cache/npm npm install
+NPM_CONFIG_CACHE=../.cache/npm npm run dev
+```
+
+This starts Vite on `127.0.0.1:5173` and proxies API/WebSocket traffic to the local FastAPI app on `127.0.0.1:8061`.
+
+To build the frontend for the FastAPI-served path:
+
+```bash
+cd frontend
+NPM_CONFIG_CACHE=../.cache/npm npm run build
+```
+
+When `frontend/dist/` exists, FastAPI serves that built app at `/`. If it does not exist, the older embedded fallback UI is still returned.
 
 ## VS Code Debugging
 
@@ -29,6 +50,7 @@ Useful profiles:
 
 - `agent-collab: API (Postgres)` runs the FastAPI app against local Postgres on `127.0.0.1:8061` with `--reload`
 - `agent-collab: API (SQLite)` runs the FastAPI app against the local SQLite fallback
+- start the Vue frontend separately with `npm run dev` inside [`frontend/`](./frontend) while using the API profiles above
 - `agent-collab: TS adapter (Dex)` and `agent-collab: TS adapter (Wren)` run the canonical TypeScript MCP adapter against the local API on `127.0.0.1:8061`
 - `agent-collab: pytest thread suite` runs `tests/test_threads.py`
 - compounds:

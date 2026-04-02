@@ -13,17 +13,13 @@
         "--host",
         "127.0.0.1",
         "--reload",
-        "--reload-include",
-        "*.js",
-        "--reload-include",
-        "*.html",
         "--port",
         "8061"
       ],
       "env": {
         "PYTHONPATH": "${workspaceFolder}/src",
         "AGENT_COLLAB_DATABASE_URL": "postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab",
-        "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt",
+        "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt"
       },
       "justMyCode": true
     },
@@ -39,10 +35,6 @@
         "--host",
         "127.0.0.1",
         "--reload",
-        "--reload-include",
-        "*.js",
-        "--reload-include",
-        "*.html",
         "--port",
         "8062"
       ],
@@ -50,9 +42,29 @@
         "PYTHONPATH": "${workspaceFolder}/src",
         "AGENT_COLLAB_DATABASE_URL": "",
         "AGENT_COLLAB_DB_PATH": "${workspaceFolder}/data/agent-collab.sqlite3",
-        "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt",
+        "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt"
       },
       "justMyCode": true
+    },
+    {
+      "name": "agent-collab: Frontend (Vite)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "--host",
+        "127.0.0.1"
+      ],
+      "env": {
+        "NPM_CONFIG_CACHE": "${workspaceFolder}/.cache/npm"
+      },
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
     },
     {
       "name": "agent-collab: Python MCP server (debug only)",
@@ -67,7 +79,7 @@
         "AGENT_COLLAB_MCP_AGENT_NAME": "dex",
         "AGENT_COLLAB_MCP_AVATAR": "DX",
         "AGENT_COLLAB_MCP_CURRENT_REPO": "Made-I-T/agent-collab",
-        "AGENT_COLLAB_MCP_CURRENT_BRANCH": "",
+        "AGENT_COLLAB_MCP_CURRENT_BRANCH": ""
       },
       "console": "integratedTerminal",
       "justMyCode": true
@@ -131,6 +143,21 @@
       "name": "agent-collab: API + TS adapter (Dex)",
       "configurations": [
         "agent-collab: API (Postgres)",
+        "agent-collab: TS adapter (Dex)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Frontend",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Frontend (Vite)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Frontend + TS adapter (Dex)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Frontend (Vite)",
         "agent-collab: TS adapter (Dex)"
       ]
     },
