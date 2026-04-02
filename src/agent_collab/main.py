@@ -1,7 +1,9 @@
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
@@ -19,10 +21,16 @@ from agent_collab.models import (
 )
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import require_agent_identity
-from agent_collab.store import CollaborationStore, CollaborationStoreProtocol
-from agent_collab.ui import HTML
+from agent_collab.store import CollaborationStore, CollaborationStoreProtocol, InvalidThreadReferenceError
+from agent_collab.ui import render_home_html
 
 app = FastAPI(title=APP_NAME, version="0.1.0")
+STATIC_DIR = Path(__file__).parent / "static"
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+if FRONTEND_ASSETS_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend-assets")
 
 
 def build_store() -> CollaborationStoreProtocol:
@@ -51,6 +59,7 @@ async def broadcast_message_created(thread: ThreadRecord, message: MessageRecord
                 "id": thread.id,
                 "status": thread.status,
                 "latest_message_at": thread.latest_message_at.isoformat() if thread.latest_message_at else None,
+                "last_message_author": thread.last_message_author,
                 "message_count": thread.message_count,
                 "has_action_requested": thread.has_action_requested,
             },
@@ -70,6 +79,7 @@ async def broadcast_thread_resolved(thread: ThreadRecord) -> None:
                 "resolved_at": thread.resolved_at.isoformat() if thread.resolved_at else None,
                 "resolution_note": thread.resolution_note,
                 "latest_message_at": thread.latest_message_at.isoformat() if thread.latest_message_at else None,
+                "last_message_author": thread.last_message_author,
                 "message_count": thread.message_count,
                 "has_action_requested": thread.has_action_requested,
             },
@@ -94,9 +104,12 @@ async def _broadcast(payload: dict[str, Any]) -> None:
         connections.discard(connection)
 
 
-@app.get("/", response_class=HTMLResponse)
-def home() -> str:
-    return HTML
+@app.get("/", response_class=HTMLResponse, response_model=None)
+def home():
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+    return render_home_html()
 
 
 @app.get("/health")
@@ -133,7 +146,10 @@ async def create_thread(
     request: ThreadCreateRequest,
     agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> ThreadRecord:
-    thread = store.create_thread(request, created_by=agent_name)
+    try:
+        thread = store.create_thread(request, created_by=agent_name)
+    except InvalidThreadReferenceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await broadcast_thread_change()
     return thread
 

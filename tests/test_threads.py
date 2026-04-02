@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from agent_collab.mcp_server import _normalize_author
 from agent_collab.main import app
 from agent_collab.store import CollaborationStore
+from agent_collab.ui import render_home_html
 
 
 def build_client(tmp_path: Path) -> TestClient:
@@ -68,6 +69,7 @@ def test_thread_lifecycle(tmp_path: Path) -> None:
     assert detail_payload["thread"]["topic"] == "Bulk upload API contract"
     assert detail_payload["thread"]["message_count"] == 1
     assert detail_payload["thread"]["has_action_requested"] is True
+    assert detail_payload["thread"]["last_message_author"] == "codex"
     assert len(detail_payload["messages"]) == 1
     assert detail_payload["messages"][0]["author"] == "codex"
     assert detail_payload["messages"][0]["author_avatar"] == "DX"
@@ -123,6 +125,7 @@ def test_thread_replay_and_read_cursor(tmp_path: Path) -> None:
     list_response = client.get("/threads")
     assert list_response.status_code == 200
     assert list_response.json()[0]["has_action_requested"] is False
+    assert list_response.json()[0]["last_message_author"] == "dex"
 
     mark_read_response = client.post(
         f"/threads/{thread_id}/read",
@@ -133,6 +136,149 @@ def test_thread_replay_and_read_cursor(tmp_path: Path) -> None:
     assert mark_read_response.json()["thread_id"] == thread_id
     assert mark_read_response.json()["agent_name"] == "dex"
     assert mark_read_response.json()["last_read_message_id"] == second_message.json()["id"]
+
+
+def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    matching_thread = client.post(
+        "/threads",
+        json={
+            "topic": "Wear logging UX",
+            "summary": "Need to align drawer behavior.",
+        },
+        headers=headers,
+    ).json()
+    non_matching_thread = client.post(
+        "/threads",
+        json={
+            "topic": "Archive cleanup",
+            "summary": "Separate maintenance work.",
+        },
+        headers=headers,
+    ).json()
+
+    message_response = client.post(
+        f"/threads/{matching_thread['id']}/messages",
+        json={
+            "summary": "Spotify token wiring",
+            "details": "The deploy flow should carry spotify variables through the backend runtime.",
+            "action_requested": "Confirm env names.",
+            "artifacts": ["infra/spotify.tfvars"],
+        },
+        headers=headers,
+    )
+    assert message_response.status_code == 200
+
+    client.post(
+        f"/threads/{non_matching_thread['id']}/messages",
+        json={
+            "summary": "No match here",
+            "details": "This thread should stay out of the search results entirely.",
+        },
+        headers=headers,
+    )
+
+    filtered_response = client.get("/threads", params={"topic": "spotify"})
+    assert filtered_response.status_code == 200
+    payload = filtered_response.json()
+    assert [thread["id"] for thread in payload] == [matching_thread["id"]]
+
+
+def test_follow_up_thread_linkage_round_trips(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    parent_response = client.post(
+        "/threads",
+        json={
+            "topic": "Push notifications",
+            "summary": "Need a bounded follow-up for client-specific bridge paths.",
+            "repo": "Made-I-T/agent-collab",
+            "branch": "feat/agent-awareness",
+            "tags": ["notifications", "phase-3"],
+        },
+        headers=headers,
+    )
+    parent_thread_id = parent_response.json()["id"]
+
+    message_response = client.post(
+        f"/threads/{parent_thread_id}/messages",
+        json={
+            "summary": "Bridge paths",
+            "details": "Split client-specific bridge shims into their own follow-up thread.",
+        },
+        headers=headers,
+    )
+    source_message_id = message_response.json()["id"]
+
+    follow_up_response = client.post(
+        "/threads",
+        json={
+            "topic": "Client-specific bridge paths",
+            "summary": "Track follow-up ideas without reopening the original thread.",
+            "repo": "Made-I-T/agent-collab",
+            "branch": "feat/agent-awareness",
+            "tags": ["notifications", "follow-up"],
+            "parent_thread_id": parent_thread_id,
+            "source_message_id": source_message_id,
+        },
+        headers=headers,
+    )
+
+    assert follow_up_response.status_code == 200
+    follow_up_thread = follow_up_response.json()
+    assert follow_up_thread["parent_thread_id"] == parent_thread_id
+    assert follow_up_thread["source_message_id"] == source_message_id
+
+    detail_response = client.get(f"/threads/{follow_up_thread['id']}")
+    assert detail_response.status_code == 200
+    assert detail_response.json()["thread"]["parent_thread_id"] == parent_thread_id
+    assert detail_response.json()["thread"]["source_message_id"] == source_message_id
+
+
+def test_follow_up_thread_requires_valid_parent_and_source_linkage(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    missing_parent_response = client.post(
+        "/threads",
+        json={
+            "topic": "Invalid linkage",
+            "summary": "This should fail.",
+            "source_message_id": "message-only",
+        },
+        headers=headers,
+    )
+    assert missing_parent_response.status_code == 400
+    assert missing_parent_response.json()["detail"] == "source_message_id requires parent_thread_id."
+
+    parent_response = client.post(
+        "/threads",
+        json={
+            "topic": "Parent",
+            "summary": "Need one valid parent thread.",
+        },
+        headers=headers,
+    )
+    parent_thread_id = parent_response.json()["id"]
+
+    wrong_parent_response = client.post(
+        "/threads",
+        json={
+            "topic": "Bad message linkage",
+            "summary": "This should also fail.",
+            "parent_thread_id": parent_thread_id,
+            "source_message_id": "missing-message",
+        },
+        headers=headers,
+    )
+    assert wrong_parent_response.status_code == 400
+    assert (
+        wrong_parent_response.json()["detail"]
+        == "source_message_id does not reference a message in parent_thread_id."
+    )
 
 
 def test_websocket_emits_typed_events(tmp_path: Path) -> None:
@@ -167,6 +313,7 @@ def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     assert typed_payload["type"] == "message.created"
     assert typed_payload["thread"]["id"] == thread_id
     assert typed_payload["thread"]["has_action_requested"] is False
+    assert typed_payload["thread"]["last_message_author"] == "dex"
     assert typed_payload["message"]["summary"] == "Schema draft"
     assert changed_payload == {"type": "thread.changed"}
 
@@ -197,6 +344,13 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
         "auth_token_required": False,
         "app_name": "agent-collab",
     }
+
+
+def test_home_html_cache_busts_static_assets() -> None:
+    html = render_home_html()
+
+    assert '<link rel="stylesheet" href="/static/app.css?v=' in html
+    assert '<script type="module" src="/static/app.js?v=' in html
 
 
 def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:

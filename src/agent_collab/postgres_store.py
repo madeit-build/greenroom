@@ -20,6 +20,7 @@ from agent_collab.models import (
     ThreadRecord,
     default_avatar_for_agent,
 )
+from agent_collab.store import InvalidThreadReferenceError
 
 
 class PostgresCollaborationStore:
@@ -47,7 +48,10 @@ class PostgresCollaborationStore:
                         created_at TIMESTAMPTZ NOT NULL,
                         updated_at TIMESTAMPTZ NOT NULL,
                         latest_message_at TIMESTAMPTZ,
+                        last_message_author TEXT,
                         message_count INTEGER NOT NULL DEFAULT 0,
+                        parent_thread_id TEXT REFERENCES threads(id),
+                        source_message_id TEXT,
                         resolved_at TIMESTAMPTZ,
                         resolution_note TEXT
                     )
@@ -128,10 +132,30 @@ class PostgresCollaborationStore:
                     ADD COLUMN IF NOT EXISTS author_avatar TEXT
                     """
                 )
+                cursor.execute(
+                    """
+                    ALTER TABLE threads
+                    ADD COLUMN IF NOT EXISTS parent_thread_id TEXT REFERENCES threads(id)
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE threads
+                    ADD COLUMN IF NOT EXISTS source_message_id TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE threads
+                    ADD COLUMN IF NOT EXISTS last_message_author TEXT
+                    """
+                )
             connection.commit()
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
+        normalized_parent_thread_id = request.parent_thread_id or None
+        normalized_source_message_id = request.source_message_id or None
         record = ThreadRecord(
             id=str(uuid4()),
             topic=request.topic,
@@ -143,16 +167,25 @@ class PostgresCollaborationStore:
             status="open",
             created_at=now,
             updated_at=now,
+            last_message_author=None,
+            parent_thread_id=normalized_parent_thread_id,
+            source_message_id=normalized_source_message_id,
         )
         with self._connect() as connection:
             with connection.cursor() as cursor:
+                self._validate_thread_references(
+                    cursor,
+                    parent_thread_id=normalized_parent_thread_id,
+                    source_message_id=normalized_source_message_id,
+                )
                 cursor.execute(
                     """
                     INSERT INTO threads (
                         id, topic, summary, created_by, repo, branch, tags_json, status,
-                        created_at, updated_at, latest_message_at, message_count, resolved_at, resolution_note
+                        created_at, updated_at, latest_message_at, last_message_author, message_count,
+                        parent_thread_id, source_message_id, resolved_at, resolution_note
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         record.id,
@@ -166,7 +199,10 @@ class PostgresCollaborationStore:
                         record.created_at,
                         record.updated_at,
                         record.latest_message_at,
+                        record.last_message_author,
                         record.message_count,
+                        record.parent_thread_id,
+                        record.source_message_id,
                         record.resolved_at,
                         record.resolution_note,
                     ),
@@ -207,8 +243,27 @@ class PostgresCollaborationStore:
             clauses.append("branch = %s")
             params.append(branch)
         if topic is not None:
-            clauses.append("LOWER(topic) LIKE %s")
-            params.append(f"%{topic.lower()}%")
+            topic_like = f"%{topic.lower()}%"
+            clauses.append(
+                """
+                (
+                    LOWER(topic) LIKE %s
+                    OR LOWER(COALESCE(summary, '')) LIKE %s
+                    OR EXISTS(
+                        SELECT 1
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                          AND (
+                              LOWER(COALESCE(messages.summary, '')) LIKE %s
+                              OR LOWER(COALESCE(messages.details, '')) LIKE %s
+                              OR LOWER(COALESCE(messages.action_requested, '')) LIKE %s
+                              OR LOWER(COALESCE(messages.artifacts_json::text, '')) LIKE %s
+                          )
+                    )
+                )
+                """
+            )
+            params.extend([topic_like, topic_like, topic_like, topic_like, topic_like, topic_like])
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY updated_at DESC LIMIT %s"
@@ -276,10 +331,10 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     UPDATE threads
-                    SET updated_at = %s, latest_message_at = %s, message_count = message_count + 1
+                    SET updated_at = %s, latest_message_at = %s, last_message_author = %s, message_count = message_count + 1
                     WHERE id = %s
                     """,
-                    (now, now, thread_id),
+                    (now, now, effective_author, thread_id),
                 )
                 if cursor.rowcount != 1:
                     connection.rollback()
@@ -492,8 +547,11 @@ class PostgresCollaborationStore:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             latest_message_at=row["latest_message_at"],
+            last_message_author=row.get("last_message_author"),
             message_count=row["message_count"],
             has_action_requested=bool(row.get("has_action_requested", False)),
+            parent_thread_id=row.get("parent_thread_id"),
+            source_message_id=row.get("source_message_id"),
             resolved_at=row["resolved_at"],
             resolution_note=row["resolution_note"],
         )
@@ -529,6 +587,31 @@ class PostgresCollaborationStore:
         if row is not None and row["avatar"]:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
+
+    @staticmethod
+    def _validate_thread_references(
+        cursor: psycopg.Cursor[Any],
+        *,
+        parent_thread_id: str | None,
+        source_message_id: str | None,
+    ) -> None:
+        if source_message_id and not parent_thread_id:
+            raise InvalidThreadReferenceError("source_message_id requires parent_thread_id.")
+        if not parent_thread_id:
+            return
+        cursor.execute("SELECT id FROM threads WHERE id = %s", (parent_thread_id,))
+        if cursor.fetchone() is None:
+            raise InvalidThreadReferenceError("parent_thread_id does not reference an existing thread.")
+        if not source_message_id:
+            return
+        cursor.execute(
+            "SELECT id FROM messages WHERE id = %s AND thread_id = %s",
+            (source_message_id, parent_thread_id),
+        )
+        if cursor.fetchone() is None:
+            raise InvalidThreadReferenceError(
+                "source_message_id does not reference a message in parent_thread_id."
+            )
 
     @staticmethod
     def _row_to_presence(row: dict[str, Any], *, cutoff: float) -> PresenceRecord:

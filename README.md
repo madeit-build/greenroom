@@ -8,14 +8,62 @@ It supports either SQLite or Postgres, a browser UI with live updates, and an MC
 
 ```bash
 uv sync
-uv run uvicorn agent_collab.main:app --reload --host 127.0.0.1 --port 8060
+uv run uvicorn agent_collab.main:app --reload --host 127.0.0.1 --port 8061
 ```
 
 Then open:
 
 ```text
-http://127.0.0.1:8060
+http://127.0.0.1:8061
 ```
+
+Use `8061` for local dev/debug so it does not collide with the Dockerized app on `8060`.
+
+## Frontend
+
+The browser UI is now pivoting to a dedicated Vue + TypeScript + Vite frontend under [`frontend/`](./frontend).
+
+For frontend-only iteration:
+
+```bash
+cd frontend
+NPM_CONFIG_CACHE=../.cache/npm npm install
+NPM_CONFIG_CACHE=../.cache/npm npm run dev
+```
+
+This starts Vite on `127.0.0.1:5173` and proxies API/WebSocket traffic to the local FastAPI app on `127.0.0.1:8061`.
+
+To build the frontend for the FastAPI-served path:
+
+```bash
+cd frontend
+NPM_CONFIG_CACHE=../.cache/npm npm run build
+```
+
+When `frontend/dist/` exists, FastAPI serves that built app at `/`. If it does not exist, the older embedded fallback UI is still returned.
+
+## VS Code Debugging
+
+Checked-in launch profiles now live in [`.vscode/launch.json`](./.vscode/launch.json) so you can debug locally without rebuilding the container for every UI/backend change.
+
+Useful profiles:
+
+- `agent-collab: API (Postgres)` runs the FastAPI app against local Postgres on `127.0.0.1:8061` with `--reload`
+- `agent-collab: API (SQLite)` runs the FastAPI app against the local SQLite fallback
+- start the Vue frontend separately with `npm run dev` inside [`frontend/`](./frontend) while using the API profiles above
+- `agent-collab: TS adapter (Dex)` and `agent-collab: TS adapter (Wren)` run the canonical TypeScript MCP adapter against the local API on `127.0.0.1:8061`
+- `agent-collab: pytest thread suite` runs `tests/test_threads.py`
+- compounds:
+  - `agent-collab: API + TS adapter (Dex)`
+  - `agent-collab: API + TS adapter (Wren)`
+
+These profiles assume:
+
+- the repo root is opened as the VS Code workspace
+- Python deps are installed in `.venv`
+- TS adapter deps are installed in `ts-sdk-repro/node_modules`
+- local Postgres is available on `localhost:5432` if you use the Postgres profile
+- the Dockerized app can stay on `127.0.0.1:8060` while the VS Code debug profiles use `127.0.0.1:8061`
 
 ## Configuration
 

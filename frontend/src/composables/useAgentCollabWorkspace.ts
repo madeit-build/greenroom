@@ -1,0 +1,676 @@
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+
+import type {
+  DrawerArtifact,
+  DrawerTab,
+  FollowUpContext,
+  MessageForm,
+  MessageRecord,
+  NewThreadForm,
+  PresenceRecord,
+  SessionConfig,
+  ThemePreference,
+  ThreadDetail,
+  ThreadContextLink,
+  ThreadRecord,
+  TimelineMilestone,
+  ViewMode,
+  WorkflowTone,
+} from "@/types";
+
+function storageKey(key: string): string {
+  return `agent-collab:${key}`;
+}
+
+function storeValue(key: string, value: string): void {
+  window.localStorage.setItem(storageKey(key), value);
+}
+
+function loadStoredValue(key: string, fallback = ""): string {
+  return window.localStorage.getItem(storageKey(key)) ?? fallback;
+}
+
+export function defaultAvatarForAgent(name: string): string {
+  const normalized = name.trim().toLowerCase();
+  if (normalized === "dex") return "DX";
+  if (normalized === "wren") return "🪡";
+  if (normalized === "matt") return "M";
+  if (normalized === "codex") return "CX";
+  return normalized ? normalized.slice(0, 2).toUpperCase() : "•";
+}
+
+export function relativeTime(dateString: string | null): string {
+  if (!dateString) return "";
+  const delta = Date.now() - new Date(dateString).getTime();
+  const minutes = Math.max(0, Math.floor(delta / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function normalizedTags(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function normalizedArtifacts(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function useAgentCollabWorkspace() {
+  const sessionConfig = ref<SessionConfig | null>(null);
+  const threads = ref<ThreadRecord[]>([]);
+  const presence = ref<PresenceRecord[]>([]);
+  const currentThreadId = ref<string | null>(null);
+  const currentThreadDetail = ref<ThreadDetail | null>(null);
+  const parentThreadDetail = ref<ThreadDetail | null>(null);
+  const searchQuery = ref("");
+  const repoFilter = ref("");
+  const branchFilter = ref("");
+  const filtersExpanded = ref(false);
+  const currentView = ref<ViewMode>("needs-input");
+  const drawerOpen = ref(false);
+  const drawerTab = ref<DrawerTab>("map");
+  const showNewThreadModal = ref(false);
+  const followUpContext = ref<FollowUpContext | null>(null);
+  const targetMessageId = ref<string | null>(null);
+  const connectionStatus = ref("live updates connecting…");
+  const themePreference = ref<ThemePreference>("system");
+  const unread = ref<Record<string, number>>({});
+  const agentName = ref("matt");
+  const agentToken = ref("");
+  const agentAvatar = ref("M");
+
+  const newThreadForm = ref<NewThreadForm>({
+    topic: "",
+    summary: "",
+    repo: "",
+    branch: "",
+    tags: "",
+    initialSummary: "",
+    initialDetails: "",
+    initialAction: "",
+    initialArtifacts: "",
+  });
+
+  const messageForm = ref<MessageForm>({
+    summary: "",
+    details: "",
+    action: "",
+    artifacts: "",
+  });
+
+  let heartbeatTimer: number | null = null;
+  let socket: WebSocket | null = null;
+
+  function currentAgentName(): string {
+    return agentName.value.trim().toLowerCase();
+  }
+
+  function workflowSignal(thread: ThreadRecord): { label: string; tone: WorkflowTone } {
+    const actor = (thread.last_message_author || thread.created_by || "").toLowerCase();
+    const mine = currentAgentName();
+    if (thread.status !== "open") {
+      return { label: "resolved", tone: "muted" };
+    }
+    if (thread.has_action_requested) {
+      if (mine && actor && actor !== mine) {
+        return { label: "needs my input", tone: "mine" };
+      }
+      return { label: "needs follow-up", tone: "theirs" };
+    }
+    if (mine && actor === mine) {
+      return { label: "with others", tone: "muted" };
+    }
+    return { label: "active", tone: "muted" };
+  }
+
+  function buildThreadUrl(threadId: string, messageId: string | null = null): string {
+    const url = new URL(window.location.origin);
+    url.searchParams.set("thread", threadId);
+    if (messageId) {
+      url.searchParams.set("message", messageId);
+    }
+    return `${url.pathname}${url.search}`;
+  }
+
+  function syncLocationState(): void {
+    const url = new URL(window.location.href);
+    if (currentThreadId.value) {
+      url.searchParams.set("thread", currentThreadId.value);
+    } else {
+      url.searchParams.delete("thread");
+    }
+    if (targetMessageId.value) {
+      url.searchParams.set("message", targetMessageId.value);
+    } else {
+      url.searchParams.delete("message");
+    }
+    window.history.replaceState({}, "", url);
+  }
+
+  function restoreLocationState(): void {
+    const url = new URL(window.location.href);
+    currentThreadId.value = url.searchParams.get("thread");
+    targetMessageId.value = url.searchParams.get("message");
+  }
+
+  async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers || {});
+    headers.set("Content-Type", "application/json");
+    if (agentName.value.trim()) headers.set("X-Agent-Name", agentName.value.trim());
+    if (agentToken.value.trim()) headers.set("X-Agent-Token", agentToken.value.trim());
+    const response = await fetch(path, { ...init, headers });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error((payload as { detail?: string }).detail || `Request failed with ${response.status}`);
+    }
+    return (await response.json()) as T;
+  }
+
+  function persistSession(): void {
+    storeValue("agentName", agentName.value.trim());
+    storeValue("agentToken", agentToken.value.trim());
+    storeValue("agentAvatar", agentAvatar.value.trim());
+    storeValue("searchQuery", searchQuery.value.trim());
+    storeValue("repoFilter", repoFilter.value.trim());
+    storeValue("branchFilter", branchFilter.value.trim());
+    storeValue("currentView", currentView.value);
+    storeValue("themePreference", themePreference.value);
+  }
+
+  function restoreSession(): void {
+    agentName.value = loadStoredValue("agentName", "matt");
+    agentToken.value = loadStoredValue("agentToken");
+    agentAvatar.value = loadStoredValue("agentAvatar", defaultAvatarForAgent(agentName.value));
+    searchQuery.value = loadStoredValue("searchQuery");
+    repoFilter.value = loadStoredValue("repoFilter");
+    branchFilter.value = loadStoredValue("branchFilter");
+    currentView.value = (loadStoredValue("currentView", "needs-input") as ViewMode) || "needs-input";
+    themePreference.value = (loadStoredValue("themePreference", "system") as ThemePreference) || "system";
+    filtersExpanded.value = Boolean(searchQuery.value || repoFilter.value || branchFilter.value);
+  }
+
+  function applyTheme(): void {
+    document.documentElement.dataset.theme = themePreference.value;
+  }
+
+  async function loadSessionConfig(): Promise<void> {
+    sessionConfig.value = await api<SessionConfig>("/session/config", { method: "GET" });
+    document.title = sessionConfig.value.app_name;
+    if (!loadStoredValue("agentName")) {
+      agentName.value = sessionConfig.value.default_agent_name || "matt";
+    }
+    if (!loadStoredValue("agentAvatar")) {
+      agentAvatar.value = defaultAvatarForAgent(agentName.value);
+    }
+  }
+
+  function threadQueryString(): string {
+    const params = new URLSearchParams();
+    if (searchQuery.value.trim()) params.set("topic", searchQuery.value.trim());
+    if (repoFilter.value.trim()) params.set("repo", repoFilter.value.trim());
+    if (branchFilter.value.trim()) params.set("branch", branchFilter.value.trim());
+    params.set("limit", "200");
+    return `?${params.toString()}`;
+  }
+
+  async function loadThreads(opts: { maintainSelection?: boolean } = {}): Promise<void> {
+    threads.value = await api<ThreadRecord[]>(`/threads${threadQueryString()}`, { method: "GET" });
+    if (!opts.maintainSelection) {
+      const preferred = currentThreadId.value && threads.value.some((thread) => thread.id === currentThreadId.value)
+        ? currentThreadId.value
+        : filteredThreads.value[0]?.id ?? null;
+      currentThreadId.value = preferred;
+    }
+    if (currentThreadId.value && !threads.value.some((thread) => thread.id === currentThreadId.value)) {
+      currentThreadId.value = filteredThreads.value[0]?.id ?? null;
+    }
+  }
+
+  async function loadPresence(): Promise<void> {
+    presence.value = await api<PresenceRecord[]>("/presence", { method: "GET" });
+  }
+
+  async function heartbeatPresence(): Promise<void> {
+    if (!agentName.value.trim()) return;
+    await api<PresenceRecord>("/presence/heartbeat", {
+      method: "POST",
+      body: JSON.stringify({
+        client_type: "browser",
+        current_repo: repoFilter.value.trim() || currentThread.value?.repo || null,
+        current_branch: branchFilter.value.trim() || currentThread.value?.branch || null,
+        avatar: agentAvatar.value.trim() || defaultAvatarForAgent(agentName.value),
+      }),
+    });
+  }
+
+  async function loadThread(threadId: string | null): Promise<void> {
+    if (!threadId) {
+      currentThreadDetail.value = null;
+      parentThreadDetail.value = null;
+      return;
+    }
+    currentThreadDetail.value = await api<ThreadDetail>(`/threads/${threadId}`, { method: "GET" });
+    parentThreadDetail.value = currentThreadDetail.value.thread.parent_thread_id
+      ? await api<ThreadDetail>(`/threads/${currentThreadDetail.value.thread.parent_thread_id}`, { method: "GET" })
+      : null;
+    unread.value[threadId] = 0;
+    const lastMessage = currentThreadDetail.value.messages.at(-1);
+    if (lastMessage) {
+      await api(`/threads/${threadId}/read?last_read_message_id=${encodeURIComponent(lastMessage.id)}`, { method: "POST" });
+    }
+    await nextTick();
+    focusTargetMessage();
+  }
+
+  async function selectThread(threadId: string, messageId: string | null = null): Promise<void> {
+    currentThreadId.value = threadId;
+    targetMessageId.value = messageId;
+    syncLocationState();
+    await loadThread(threadId);
+  }
+
+  function resetMessageForm(): void {
+    messageForm.value = { summary: "", details: "", action: "", artifacts: "" };
+  }
+
+  function resetNewThreadForm(): void {
+    newThreadForm.value = {
+      topic: "",
+      summary: "",
+      repo: repoFilter.value.trim() || "",
+      branch: branchFilter.value.trim() || "",
+      tags: "",
+      initialSummary: "",
+      initialDetails: "",
+      initialAction: "",
+      initialArtifacts: "",
+    };
+  }
+
+  function openNewThreadModal(): void {
+    followUpContext.value = null;
+    resetNewThreadForm();
+    showNewThreadModal.value = true;
+  }
+
+  function closeNewThreadModal(): void {
+    showNewThreadModal.value = false;
+    followUpContext.value = null;
+  }
+
+  function openFollowUp(message: MessageRecord): void {
+    if (!currentThread.value) return;
+    followUpContext.value = {
+      parentThreadId: currentThread.value.id,
+      parentTopic: currentThread.value.topic,
+      sourceMessageId: message.id,
+      sourceMessageLabel: message.summary || "source message",
+    };
+    resetNewThreadForm();
+    newThreadForm.value.topic = `Follow-up: ${message.summary || currentThread.value.topic}`;
+    newThreadForm.value.summary = `Split from ${currentThread.value.topic}`;
+    newThreadForm.value.repo = currentThread.value.repo || "";
+    newThreadForm.value.branch = currentThread.value.branch || "";
+    newThreadForm.value.tags = currentThread.value.tags.join(", ");
+    newThreadForm.value.initialSummary = message.summary || "Follow-up";
+    newThreadForm.value.initialDetails = message.details || "";
+    newThreadForm.value.initialAction = message.action_requested || "";
+    showNewThreadModal.value = true;
+  }
+
+  async function postFollowUpBacklink(newThread: ThreadRecord): Promise<void> {
+    if (!followUpContext.value) return;
+    await api(`/threads/${followUpContext.value.parentThreadId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        summary: `Created follow-up thread: ${newThread.topic}`,
+        details: `Opened follow-up thread [${newThread.topic}](${buildThreadUrl(newThread.id)}) from this message context.`,
+        artifacts: [],
+      }),
+    });
+  }
+
+  async function createThread(): Promise<void> {
+    const created = await api<ThreadRecord>("/threads", {
+      method: "POST",
+      body: JSON.stringify({
+        topic: newThreadForm.value.topic.trim(),
+        summary: newThreadForm.value.summary.trim(),
+        repo: newThreadForm.value.repo.trim() || null,
+        branch: newThreadForm.value.branch.trim() || null,
+        tags: normalizedTags(newThreadForm.value.tags),
+        parent_thread_id: followUpContext.value?.parentThreadId || null,
+        source_message_id: followUpContext.value?.sourceMessageId || null,
+      }),
+    });
+
+    if (
+      newThreadForm.value.initialSummary.trim() ||
+      newThreadForm.value.initialDetails.trim() ||
+      newThreadForm.value.initialAction.trim() ||
+      newThreadForm.value.initialArtifacts.trim()
+    ) {
+      await api(`/threads/${created.id}/messages`, {
+        method: "POST",
+        body: JSON.stringify({
+          summary: newThreadForm.value.initialSummary.trim() || "Kickoff",
+          details: newThreadForm.value.initialDetails.trim() || null,
+          action_requested: newThreadForm.value.initialAction.trim() || null,
+          artifacts: normalizedArtifacts(newThreadForm.value.initialArtifacts),
+        }),
+      });
+    }
+
+    await postFollowUpBacklink(created);
+    closeNewThreadModal();
+    resetNewThreadForm();
+    await loadThreads();
+    await selectThread(created.id);
+  }
+
+  async function sendMessage(): Promise<void> {
+    if (!currentThreadId.value) return;
+    await api(`/threads/${currentThreadId.value}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        summary: messageForm.value.summary.trim() || null,
+        details: messageForm.value.details.trim() || null,
+        action_requested: messageForm.value.action.trim() || null,
+        artifacts: normalizedArtifacts(messageForm.value.artifacts),
+      }),
+    });
+    resetMessageForm();
+    await loadThreads({ maintainSelection: true });
+    await loadThread(currentThreadId.value);
+  }
+
+  async function resolveThread(): Promise<void> {
+    if (!currentThreadId.value) return;
+    await api(`/threads/${currentThreadId.value}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({
+        resolution_note: messageForm.value.details.trim() || "Resolved from workspace.",
+      }),
+    });
+    await loadThreads({ maintainSelection: true });
+    await loadThread(currentThreadId.value);
+  }
+
+  function focusTargetMessage(): void {
+    if (!targetMessageId.value) return;
+    const target = document.getElementById(`message-${targetMessageId.value}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function jumpToMilestone(milestone: TimelineMilestone): void {
+    drawerTab.value = "map";
+    drawerOpen.value = true;
+    targetMessageId.value = milestone.targetMessageId;
+    syncLocationState();
+    nextTick(() => focusTargetMessage());
+  }
+
+  function toggleTheme(): void {
+    themePreference.value = themePreference.value === "system"
+      ? "dark"
+      : themePreference.value === "dark"
+        ? "light"
+        : "system";
+    applyTheme();
+    persistSession();
+  }
+
+  function connectWebSocket(): void {
+    socket?.close();
+    const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+    socket.onopen = () => {
+      connectionStatus.value = "live updates connected";
+      socket?.send("ready");
+    };
+    socket.onclose = () => {
+      connectionStatus.value = "live updates reconnecting…";
+      window.setTimeout(connectWebSocket, 1500);
+    };
+    socket.onmessage = async ({ data }) => {
+      const payload = JSON.parse(data) as { type: string; thread?: { id: string }; message?: { id: string } };
+      if (payload.type === "presence.updated" || payload.type === "presence.changed") {
+        await loadPresence();
+        return;
+      }
+      if (!payload.thread?.id) {
+        await loadThreads({ maintainSelection: true });
+        return;
+      }
+      if (payload.thread.id !== currentThreadId.value) {
+        unread.value[payload.thread.id] = (unread.value[payload.thread.id] || 0) + 1;
+      }
+      await loadThreads({ maintainSelection: true });
+      if (payload.thread.id === currentThreadId.value) {
+        if (payload.message?.id) {
+          targetMessageId.value = payload.message.id;
+        }
+        await loadThread(currentThreadId.value);
+      }
+    };
+  }
+
+  const currentThread = computed(() => currentThreadDetail.value?.thread ?? null);
+
+  const currentThreadContext = computed<ThreadContextLink>(() => {
+    const thread = currentThread.value;
+    if (!thread?.parent_thread_id) {
+      return { parentThread: null, sourceMessage: null };
+    }
+
+    const parentThread = parentThreadDetail.value?.thread
+      ?? threads.value.find((candidate) => candidate.id === thread.parent_thread_id)
+      ?? null;
+    const sourceMessage = parentThreadDetail.value?.messages.find((message) => message.id === thread.source_message_id) ?? null;
+
+    return { parentThread, sourceMessage };
+  });
+
+  const filteredThreads = computed(() => {
+    const ordered = [...threads.value].sort((left, right) => {
+      const leftDate = new Date(left.latest_message_at || left.updated_at).getTime();
+      const rightDate = new Date(right.latest_message_at || right.updated_at).getTime();
+      return rightDate - leftDate;
+    });
+
+    switch (currentView.value) {
+      case "needs-input":
+        return ordered.filter((thread) => thread.status === "open" && workflowSignal(thread).tone === "mine");
+      case "pending":
+        return ordered.filter((thread) => thread.status === "open" && thread.has_action_requested);
+      case "resolved":
+      case "archive":
+        return ordered.filter((thread) => thread.status === "resolved");
+      case "recent":
+      default:
+        return ordered.filter((thread) => thread.status === "open");
+    }
+  });
+
+  const topPresence = computed(() => presence.value.slice(0, 4));
+
+  const drawerArtifacts = computed<DrawerArtifact[]>(() => {
+    const seen = new Set<string>();
+    const artifacts: DrawerArtifact[] = [];
+    for (const message of currentThreadDetail.value?.messages || []) {
+      for (const artifact of message.artifacts || []) {
+        const key = `${artifact}:${message.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        artifacts.push({ value: artifact, author: message.author, createdAt: message.created_at });
+      }
+    }
+    return artifacts;
+  });
+
+  const timelineMilestones = computed<TimelineMilestone[]>(() => {
+    const thread = currentThread.value;
+    if (!thread) return [];
+    const milestones: TimelineMilestone[] = [
+      { kind: "kickoff", title: "Thread opened", copy: thread.summary, at: thread.created_at, targetMessageId: null },
+    ];
+
+    for (const message of currentThreadDetail.value?.messages || []) {
+      const summary = (message.summary || "").trim();
+      const details = (message.details || "").trim();
+
+      if (summary.startsWith("Created follow-up thread:")) {
+        milestones.push({
+          kind: "follow-up",
+          title: summary,
+          copy: details || "Follow-up thread created.",
+          at: message.created_at,
+          targetMessageId: message.id,
+        });
+        continue;
+      }
+
+      if (message.action_requested) {
+        milestones.push({
+          kind: "action",
+          title: summary || "Action requested",
+          copy: message.action_requested,
+          at: message.created_at,
+          targetMessageId: message.id,
+        });
+        continue;
+      }
+
+      if (summary && summary !== "No summary" && (details.length >= 140 || summary.length >= 36 || message.artifacts.length > 0)) {
+        milestones.push({
+          kind: "decision",
+          title: summary,
+          copy: details || "Decision point",
+          at: message.created_at,
+          targetMessageId: message.id,
+        });
+      }
+    }
+
+    if (thread.resolved_at) {
+      milestones.push({
+        kind: "resolution",
+        title: "Thread resolved",
+        copy: thread.resolution_note || "Resolution recorded.",
+        at: thread.resolved_at,
+        targetMessageId: null,
+      });
+    }
+
+    return milestones;
+  });
+
+  watch([agentName, agentToken, agentAvatar, searchQuery, repoFilter, branchFilter, currentView], () => {
+    persistSession();
+  });
+
+  watch(themePreference, () => {
+    applyTheme();
+    persistSession();
+  });
+
+  watch(currentThreadId, () => {
+    syncLocationState();
+  });
+
+  watch(currentView, () => {
+    if (currentView.value === "archive") {
+      drawerTab.value = "insights";
+    }
+  });
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape") return;
+    if (showNewThreadModal.value) {
+      closeNewThreadModal();
+      return;
+    }
+    if (drawerOpen.value) {
+      drawerOpen.value = false;
+    }
+  }
+
+  onMounted(async () => {
+    restoreSession();
+    restoreLocationState();
+    applyTheme();
+    await loadSessionConfig();
+    await Promise.all([loadPresence(), loadThreads()]);
+    if (currentThreadId.value) {
+      await loadThread(currentThreadId.value);
+    } else if (filteredThreads.value[0]) {
+      await selectThread(filteredThreads.value[0].id, targetMessageId.value);
+    }
+    await heartbeatPresence();
+    heartbeatTimer = window.setInterval(() => {
+      heartbeatPresence().catch(() => {});
+    }, 15000);
+    connectWebSocket();
+    window.addEventListener("keydown", handleWindowKeydown);
+  });
+
+  onBeforeUnmount(() => {
+    if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+    socket?.close();
+    window.removeEventListener("keydown", handleWindowKeydown);
+  });
+
+  return {
+    agentAvatar,
+    agentName,
+    branchFilter,
+    closeNewThreadModal,
+    connectionStatus,
+    createThread,
+    currentThread,
+    currentThreadContext,
+    currentThreadDetail,
+    currentThreadId,
+    currentView,
+    defaultAvatarForAgent,
+    drawerArtifacts,
+    drawerOpen,
+    drawerTab,
+    filteredThreads,
+    filtersExpanded,
+    followUpContext,
+    jumpToMilestone,
+    loadThreads,
+    messageForm,
+    newThreadForm,
+    openFollowUp,
+    openNewThreadModal,
+    presence,
+    relativeTime,
+    repoFilter,
+    resetMessageForm,
+    resolveThread,
+    searchQuery,
+    selectThread,
+    sendMessage,
+    showNewThreadModal,
+    targetMessageId,
+    themePreference,
+    timelineMilestones,
+    toggleTheme,
+    topPresence,
+    unread,
+    workflowSignal,
+  };
+}
