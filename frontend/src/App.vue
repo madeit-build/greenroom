@@ -19,6 +19,8 @@ const {
   currentThreadId,
   currentView,
   defaultAvatarForAgent,
+  decisionLens,
+  decisionLensOptions,
   drawerArtifacts,
   drawerOpen,
   drawerTab,
@@ -27,6 +29,8 @@ const {
   followUpContext,
   jumpToMilestone,
   loadThreads,
+  lensEmptyCopy,
+  lensMessages,
   messageForm,
   newThreadForm,
   openFollowUp,
@@ -119,6 +123,7 @@ const {
         :current-thread="currentThread"
         :current-thread-context="currentThreadContext"
         :thread-detail="currentThreadDetail"
+        :lens-messages="lensMessages"
         :message-form="messageForm"
         :target-message-id="targetMessageId"
         :default-avatar-for-agent="defaultAvatarForAgent"
@@ -139,6 +144,9 @@ const {
     <ContextDrawer
       :open="drawerOpen"
       :active-tab="drawerTab"
+      :decision-lens="decisionLens"
+      :decision-lens-options="decisionLensOptions"
+      :lens-empty-copy="lensEmptyCopy"
       :milestones="timelineMilestones"
       :artifacts="drawerArtifacts"
       :target-message-id="targetMessageId"
@@ -148,6 +156,7 @@ const {
         drawerTab = $event;
         drawerOpen = true;
       "
+      @set-lens="decisionLens = $event"
       @jump="jumpToMilestone($event)"
     />
 

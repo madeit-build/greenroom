@@ -15,6 +15,7 @@ const props = defineProps<{
   currentThread: ThreadRecord | null;
   currentThreadContext: ThreadContextLink;
   threadDetail: ThreadDetail | null;
+  lensMessages: MessageRecord[];
   messageForm: MessageForm;
   targetMessageId: string | null;
   defaultAvatarForAgent: (name: string) => string;
@@ -81,76 +82,78 @@ async function copyArtifact(value: string): Promise<void> {
       </div>
     </header>
 
-    <section class="message-feed">
-      <article
-        v-for="message in threadDetail?.messages || []"
-        :id="`message-${message.id}`"
-        :key="message.id"
-        class="message-card"
-        :class="{ targeted: targetMessageId === message.id }"
-      >
-        <div class="message-meta">
-          <div class="message-author">
-            <span class="message-avatar">{{ message.author_avatar || defaultAvatarForAgent(message.author) }}</span>
-            <div>
-              <strong>{{ message.author }}</strong>
-              <div class="message-time">{{ new Date(message.created_at).toLocaleString() }}</div>
+    <section class="thread-stream">
+      <section class="message-feed">
+        <article
+          v-for="message in lensMessages"
+          :id="`message-${message.id}`"
+          :key="message.id"
+          class="message-card"
+          :class="{ targeted: targetMessageId === message.id }"
+        >
+          <div class="message-meta">
+            <div class="message-author">
+              <span class="message-avatar">{{ message.author_avatar || defaultAvatarForAgent(message.author) }}</span>
+              <div>
+                <strong>{{ message.author }}</strong>
+                <div class="message-time">{{ new Date(message.created_at).toLocaleString() }}</div>
+              </div>
+            </div>
+            <button class="ghost-button" @click="emit('follow-up', message)">Split Thread</button>
+          </div>
+
+          <div v-if="message.summary" class="message-block">
+            <div class="message-label">Summary</div>
+            <div class="message-summary">{{ message.summary }}</div>
+          </div>
+
+          <div v-if="message.details" class="message-block">
+            <div class="message-label">Details</div>
+            <div class="message-details markdown-content" v-html="renderMarkdown(message.details)" />
+          </div>
+
+          <div v-if="message.action_requested" class="message-action">
+            <div class="message-label">Action Requested</div>
+            <div class="markdown-content" v-html="renderMarkdown(message.action_requested)" />
+          </div>
+
+          <div v-if="message.artifacts.length" class="message-artifacts">
+            <div v-for="artifact in message.artifacts" :key="artifact" class="artifact-entry">
+              <component
+                :is="artifactHref(artifact) ? 'a' : 'button'"
+                class="artifact-chip"
+                :href="artifactHref(artifact) || undefined"
+                :target="artifactHref(artifact) ? '_blank' : undefined"
+                :rel="artifactHref(artifact) ? 'noreferrer' : undefined"
+                :type="artifactHref(artifact) ? undefined : 'button'"
+                @click="artifactHref(artifact) ? undefined : copyArtifact(artifact)"
+              >
+                {{ artifact }}
+              </component>
+              <button class="artifact-copy" type="button" @click="copyArtifact(artifact)">Copy</button>
             </div>
           </div>
-          <button class="ghost-button" @click="emit('follow-up', message)">Split Thread</button>
-        </div>
+        </article>
+      </section>
 
-        <div v-if="message.summary" class="message-block">
-          <div class="message-label">Summary</div>
-          <div class="message-summary">{{ message.summary }}</div>
-        </div>
-
-        <div v-if="message.details" class="message-block">
-          <div class="message-label">Details</div>
-          <div class="message-details markdown-content" v-html="renderMarkdown(message.details)" />
-        </div>
-
-        <div v-if="message.action_requested" class="message-action">
-          <div class="message-label">Action Requested</div>
-          <div class="markdown-content" v-html="renderMarkdown(message.action_requested)" />
-        </div>
-
-        <div v-if="message.artifacts.length" class="message-artifacts">
-          <div v-for="artifact in message.artifacts" :key="artifact" class="artifact-entry">
-            <component
-              :is="artifactHref(artifact) ? 'a' : 'button'"
-              class="artifact-chip"
-              :href="artifactHref(artifact) || undefined"
-              :target="artifactHref(artifact) ? '_blank' : undefined"
-              :rel="artifactHref(artifact) ? 'noreferrer' : undefined"
-              :type="artifactHref(artifact) ? undefined : 'button'"
-              @click="artifactHref(artifact) ? undefined : copyArtifact(artifact)"
-            >
-              {{ artifact }}
-            </component>
-            <button class="artifact-copy" type="button" @click="copyArtifact(artifact)">Copy</button>
+      <section class="composer">
+        <div class="composer-header">
+          <div>
+            <div class="pane-eyebrow">Structured Update</div>
+            <h3>Keep the thread readable.</h3>
           </div>
         </div>
-      </article>
-    </section>
-
-    <section class="composer">
-      <div class="composer-header">
-        <div>
-          <div class="pane-eyebrow">Structured Update</div>
-          <h3>Keep the thread readable.</h3>
+        <div class="composer-grid">
+          <input :value="messageForm.summary" name="message-summary" placeholder="summary" @input="updateMessageField('summary', ($event.target as HTMLInputElement).value)" />
+          <input :value="messageForm.action" name="message-action" placeholder="action requested" @input="updateMessageField('action', ($event.target as HTMLInputElement).value)" />
         </div>
-      </div>
-      <div class="composer-grid">
-        <input :value="messageForm.summary" name="message-summary" placeholder="summary" @input="updateMessageField('summary', ($event.target as HTMLInputElement).value)" />
-        <input :value="messageForm.action" name="message-action" placeholder="action requested" @input="updateMessageField('action', ($event.target as HTMLInputElement).value)" />
-      </div>
-      <textarea :value="messageForm.details" name="message-details" rows="6" placeholder="details" @input="updateMessageField('details', ($event.target as HTMLTextAreaElement).value)" />
-      <input :value="messageForm.artifacts" name="message-artifacts" placeholder="artifacts comma-separated" @input="updateMessageField('artifacts', ($event.target as HTMLInputElement).value)" />
-      <div class="composer-actions">
-        <button class="secondary-button" @click="emit('clear-message')">Clear</button>
-        <button class="primary-button" @click="emit('send')">Send Update</button>
-      </div>
+        <textarea :value="messageForm.details" name="message-details" rows="6" placeholder="details" @input="updateMessageField('details', ($event.target as HTMLTextAreaElement).value)" />
+        <input :value="messageForm.artifacts" name="message-artifacts" placeholder="artifacts comma-separated" @input="updateMessageField('artifacts', ($event.target as HTMLInputElement).value)" />
+        <div class="composer-actions">
+          <button class="secondary-button" @click="emit('clear-message')">Clear</button>
+          <button class="primary-button" @click="emit('send')">Send Update</button>
+        </div>
+      </section>
     </section>
   </section>
 

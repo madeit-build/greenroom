@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { IconFileStack, IconLayoutSidebarRightCollapse, IconTimeline, IconSparkles } from "@tabler/icons-vue";
+import { IconAdjustmentsHorizontal, IconFileStack, IconLayoutSidebarRightCollapse, IconTimeline, IconSparkles } from "@tabler/icons-vue";
 
-import type { DrawerArtifact, DrawerTab, TimelineMilestone } from "@/types";
+import type { DecisionLens, DecisionLensOption, DrawerArtifact, DrawerTab, TimelineMilestone } from "@/types";
 
 const props = defineProps<{
   open: boolean;
   activeTab: DrawerTab;
+  decisionLens: DecisionLens;
+  decisionLensOptions: DecisionLensOption[];
+  lensEmptyCopy: string;
   milestones: TimelineMilestone[];
   artifacts: DrawerArtifact[];
   targetMessageId: string | null;
@@ -15,6 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: "close"): void;
   (event: "set-tab", value: DrawerTab): void;
+  (event: "set-lens", value: DecisionLens): void;
   (event: "jump", milestone: TimelineMilestone): void;
 }>();
 
@@ -28,12 +32,14 @@ async function copyArtifact(value: string): Promise<void> {
 
 const drawerTabs: Array<{ key: DrawerTab; label: string; icon: object }> = [
   { key: "map", label: "Thread Map", icon: IconTimeline },
+  { key: "lenses", label: "Lenses", icon: IconAdjustmentsHorizontal },
   { key: "artifacts", label: "Artifacts", icon: IconFileStack },
   { key: "insights", label: "Insights", icon: IconSparkles },
 ];
 
 function tabTitle(tab: DrawerTab): string {
   if (tab === "map") return "Thread Map";
+  if (tab === "lenses") return "Decision Lenses";
   if (tab === "artifacts") return "Artifacts";
   return "Insights";
 }
@@ -42,18 +48,37 @@ function tabTitle(tab: DrawerTab): string {
 <template>
   <aside class="context-drawer" :class="{ open }">
     <div class="drawer-rail">
-      <button
-        v-for="tab in drawerTabs"
-        :key="tab.key"
-        class="drawer-rail-button"
-        :class="{ active: activeTab === tab.key }"
-        @click="emit('set-tab', tab.key)"
-      >
-        <span class="drawer-rail-icon">
-          <component :is="tab.icon" :size="18" :stroke="1.8" />
-        </span>
-        <span class="drawer-rail-label">{{ tab.label }}</span>
-      </button>
+      <div class="drawer-rail-group">
+        <button
+          v-for="tab in drawerTabs.slice(0, 1)"
+          :key="tab.key"
+          class="drawer-rail-button"
+          :class="{ active: activeTab === tab.key }"
+          @click="emit('set-tab', tab.key)"
+        >
+          <span class="drawer-rail-icon">
+            <component :is="tab.icon" :size="18" :stroke="1.8" />
+          </span>
+          <span class="drawer-rail-label">{{ tab.label }}</span>
+        </button>
+      </div>
+
+      <div class="drawer-rail-divider" />
+
+      <div class="drawer-rail-group">
+        <button
+          v-for="tab in drawerTabs.slice(1)"
+          :key="tab.key"
+          class="drawer-rail-button"
+          :class="{ active: activeTab === tab.key }"
+          @click="emit('set-tab', tab.key)"
+        >
+          <span class="drawer-rail-icon">
+            <component :is="tab.icon" :size="18" :stroke="1.8" />
+          </span>
+          <span class="drawer-rail-label">{{ tab.label }}</span>
+        </button>
+      </div>
     </div>
 
     <section v-if="open" class="drawer-panel">
@@ -83,6 +108,26 @@ function tabTitle(tab: DrawerTab): string {
           </button>
         </template>
 
+        <template v-else-if="activeTab === 'lenses'">
+          <div class="lens-drawer-copy">
+            <strong>Read the thread through the signal you care about.</strong>
+            <span>{{ lensEmptyCopy }}</span>
+          </div>
+          <div class="lens-drawer-list">
+            <button
+              v-for="lens in decisionLensOptions"
+              :key="lens.key"
+              class="lens-drawer-item"
+              :class="{ active: decisionLens === lens.key }"
+              type="button"
+              @click="emit('set-lens', lens.key)"
+            >
+              <span>{{ lens.label }}</span>
+              <span class="lens-drawer-count">{{ lens.count }}</span>
+            </button>
+          </div>
+        </template>
+
         <template v-else-if="activeTab === 'artifacts'">
           <div v-if="artifacts.length" class="artifact-list">
             <div v-for="artifact in artifacts" :key="`${artifact.value}-${artifact.createdAt}`" class="artifact-row">
@@ -97,8 +142,10 @@ function tabTitle(tab: DrawerTab): string {
               >
                 {{ artifact.value }}
               </component>
-              <span>{{ artifact.author }} · {{ relativeTime(artifact.createdAt) }}</span>
-              <button class="ghost-button artifact-copy-inline" type="button" @click="copyArtifact(artifact.value)">Copy</button>
+              <div class="artifact-row-meta">
+                <span>{{ artifact.author }} · {{ relativeTime(artifact.createdAt) }}</span>
+                <button class="ghost-button artifact-copy-inline" type="button" @click="copyArtifact(artifact.value)">Copy</button>
+              </div>
             </div>
           </div>
           <div v-else class="empty-state compact">
