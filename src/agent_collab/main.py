@@ -8,6 +8,8 @@ from fastapi.staticfiles import StaticFiles
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
+    AgentAttentionRecord,
+    AgentInboxItem,
     BridgeEventRecord,
     BridgeRuntimeConfigRecord,
     BridgeStatusRecord,
@@ -109,6 +111,14 @@ async def _broadcast(payload: dict[str, Any]) -> None:
         connections.discard(connection)
 
 
+def _require_matching_agent(path_agent_name: str, authenticated_agent_name: str) -> str:
+    normalized_path = path_agent_name.strip().lower()
+    normalized_authenticated = authenticated_agent_name.strip().lower()
+    if normalized_path != normalized_authenticated:
+        raise HTTPException(status_code=403, detail="Agent identity does not match inbox target.")
+    return normalized_path
+
+
 @app.get("/", response_class=HTMLResponse, response_model=None)
 def home():
     index_file = FRONTEND_DIST_DIR / "index.html"
@@ -155,6 +165,28 @@ def update_bridge_config(
     _: Annotated[str, Depends(require_agent_identity)],
 ) -> BridgeRuntimeConfigRecord:
     return save_bridge_config(BRIDGE_DATA_DIR, request)
+
+
+@app.get("/agents/{agent_name}/inbox", response_model=list[AgentInboxItem])
+def agent_inbox(
+    agent_name: str,
+    status: str = Query(default="pending", pattern="^(pending|acknowledged|cleared)$"),
+    limit: int = Query(default=40, ge=1, le=200),
+) -> list[AgentInboxItem]:
+    return store.list_agent_inbox(agent_name, status=status, limit=limit)
+
+
+@app.post("/agents/{agent_name}/inbox/{attention_id}/ack", response_model=AgentAttentionRecord)
+def acknowledge_agent_inbox_item(
+    agent_name: str,
+    attention_id: str,
+    authenticated_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> AgentAttentionRecord:
+    normalized_agent_name = _require_matching_agent(agent_name, authenticated_agent_name)
+    record = store.acknowledge_attention(normalized_agent_name, attention_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Attention item not found.")
+    return record
 
 
 @app.get("/presence", response_model=list[PresenceRecord])

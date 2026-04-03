@@ -69,6 +69,44 @@ type PresenceRecord = {
   status: "online" | "offline";
 };
 
+type AttentionStatus = "pending" | "acknowledged" | "cleared";
+
+type AgentAttentionRecord = {
+  id: string;
+  agent_name: string;
+  thread_id: string;
+  message_id: string;
+  reason: string;
+  status: AttentionStatus;
+  created_at: string;
+  acknowledged_at: string | null;
+  cleared_at: string | null;
+};
+
+type AgentInboxItem = {
+  attention: AgentAttentionRecord;
+  thread: ThreadRecord;
+  message: MessageRecord;
+};
+
+type AttentionHydration = {
+  agentName: string;
+  pendingCount: number;
+  generatedAt: string;
+  summary: string;
+  items: Array<{
+    attentionId: string;
+    threadId: string;
+    messageId: string;
+    reason: string;
+    topic: string;
+    author: string;
+    summary: string;
+    actionRequested: string | null;
+    createdAt: string;
+  }>;
+};
+
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 const server = new McpServer({
@@ -91,12 +129,47 @@ function authHeaders(): HeadersInit {
   return headers;
 }
 
+function firstTemplateParam(value: string | string[]): string {
+  return Array.isArray(value) ? (value[0] ?? "") : value;
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, init);
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}: ${await response.text()}`);
   }
   return (await response.json()) as T;
+}
+
+function summarizeInbox(items: AgentInboxItem[]): AttentionHydration {
+  const hydrationItems = items.map((item) => ({
+    attentionId: item.attention.id,
+    threadId: item.thread.id,
+    messageId: item.message.id,
+    reason: item.attention.reason,
+    topic: item.thread.topic,
+    author: item.message.author,
+    summary: item.message.summary,
+    actionRequested: item.message.action_requested,
+    createdAt: item.attention.created_at
+  }));
+
+  const summary =
+    hydrationItems.length === 0
+      ? `No pending attention items for ${AGENT_NAME}.`
+      : `You have ${hydrationItems.length} pending attention item${hydrationItems.length === 1 ? "" : "s"} in agent-collab. ` +
+        hydrationItems
+          .slice(0, 3)
+          .map((item, index) => `${index + 1}. [${item.reason}] ${item.topic} - ${item.summary}`)
+          .join(" ");
+
+  return {
+    agentName: AGENT_NAME,
+    pendingCount: hydrationItems.length,
+    generatedAt: new Date().toISOString(),
+    summary,
+    items: hydrationItems
+  };
 }
 
 async function sendHeartbeat(): Promise<void> {
@@ -463,6 +536,90 @@ server.registerTool(
 );
 
 server.registerTool(
+  "list_my_inbox",
+  {
+    title: "List My Inbox",
+    description: "List durable attention items for the current MCP agent.",
+    inputSchema: {
+      status: z.enum(["pending", "acknowledged", "cleared"]).optional(),
+      limit: z.number().int().min(1).max(200).optional()
+    }
+  },
+  async ({ status, limit }) => {
+    const params = new URLSearchParams();
+    params.set("status", status ?? "pending");
+    params.set("limit", String(limit ?? 40));
+    const items = await apiFetch<AgentInboxItem[]>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/inbox?${params.toString()}`
+    );
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(items)
+        }
+      ],
+      structuredContent: { items }
+    };
+  }
+);
+
+server.registerTool(
+  "acknowledge_inbox_item",
+  {
+    title: "Acknowledge Inbox Item",
+    description: "Acknowledge a durable attention item for the current MCP agent.",
+    inputSchema: {
+      attentionId: z.string().min(1)
+    }
+  },
+  async ({ attentionId }) => {
+    const record = await apiFetch<AgentAttentionRecord>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/inbox/${encodeURIComponent(attentionId)}/ack`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(record)
+        }
+      ],
+      structuredContent: record
+    };
+  }
+);
+
+server.registerTool(
+  "hydrate_attention",
+  {
+    title: "Hydrate Attention",
+    description: "Read the current agent's pending attention queue and return a compact turn-start summary.",
+    inputSchema: {
+      limit: z.number().int().min(1).max(50).optional()
+    }
+  },
+  async ({ limit }) => {
+    const items = await apiFetch<AgentInboxItem[]>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/inbox?status=pending&limit=${String(limit ?? 10)}`
+    );
+    const hydration = summarizeInbox(items);
+    return {
+      content: [
+        {
+          type: "text",
+          text: hydration.summary
+        }
+      ],
+      structuredContent: hydration
+    };
+  }
+);
+
+server.registerTool(
   "list_presence",
   {
     title: "List Presence",
@@ -519,13 +676,68 @@ server.registerResource(
     mimeType: "application/json"
   },
   async (uri, { threadId }) => {
-    const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(threadId)}`);
+    const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(firstTemplateParam(threadId))}`);
     return {
       contents: [
         {
           uri: uri.href,
           mimeType: "application/json",
           text: JSON.stringify(detail)
+        }
+      ]
+    };
+  }
+);
+
+server.registerResource(
+  "attention",
+  "attention://current",
+  {
+    title: "Attention",
+    description: "Compact pending-attention hydration for the current MCP agent.",
+    mimeType: "application/json"
+  },
+  async (uri) => {
+    const items = await apiFetch<AgentInboxItem[]>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/inbox?status=pending&limit=10`
+    );
+    const hydration = summarizeInbox(items);
+    return {
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(hydration)
+        }
+      ]
+    };
+  }
+);
+
+server.registerResource(
+  "inbox",
+  new ResourceTemplate("inbox://{status}", { list: undefined }),
+  {
+    title: "Inbox",
+    description: "Durable attention items for the current MCP agent.",
+    mimeType: "application/json"
+  },
+  async (uri, { status }) => {
+    const requestedStatus = firstTemplateParam(status);
+    const safeStatus = (requestedStatus === "acknowledged" || requestedStatus === "cleared") ? requestedStatus : "pending";
+    const items = await apiFetch<AgentInboxItem[]>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/inbox?status=${encodeURIComponent(safeStatus)}&limit=40`
+    );
+    return {
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify({
+            agentName: AGENT_NAME,
+            status: safeStatus,
+            items
+          })
         }
       ]
     };

@@ -7,6 +7,8 @@ from typing import Iterator, Protocol
 from uuid import uuid4
 
 from agent_collab.models import (
+    AgentAttentionRecord,
+    AgentInboxItem,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -21,7 +23,7 @@ from agent_collab.models import (
     ThreadRecord,
     default_avatar_for_agent,
 )
-from agent_collab.mentions import extract_explicit_mentions
+from agent_collab.mentions import build_attention_text, derive_attention_targets, extract_explicit_mentions
 
 
 class InvalidThreadReferenceError(ValueError):
@@ -62,6 +64,18 @@ class CollaborationStoreProtocol(Protocol):
         agent_name: MessageAuthor,
         last_read_message_id: str | None = None,
     ) -> ThreadReadCursorRecord | None: ...
+    def list_agent_inbox(
+        self,
+        agent_name: MessageAuthor,
+        *,
+        status: str = "pending",
+        limit: int = 50,
+    ) -> list[AgentInboxItem]: ...
+    def acknowledge_attention(
+        self,
+        agent_name: MessageAuthor,
+        attention_id: str,
+    ) -> AgentAttentionRecord | None: ...
     def heartbeat_presence(
         self,
         *,
@@ -158,6 +172,24 @@ class CollaborationStore:
 
                 CREATE INDEX IF NOT EXISTS presence_last_seen_idx
                 ON presence(last_seen_at DESC);
+
+                CREATE TABLE IF NOT EXISTS agent_attention_records (
+                    id TEXT PRIMARY KEY,
+                    agent_name TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    acknowledged_at TEXT,
+                    cleared_at TEXT,
+                    UNIQUE(agent_name, message_id),
+                    FOREIGN KEY(thread_id) REFERENCES threads(id),
+                    FOREIGN KEY(message_id) REFERENCES messages(id)
+                );
+
+                CREATE INDEX IF NOT EXISTS agent_attention_agent_status_idx
+                ON agent_attention_records(agent_name, status, created_at DESC);
                 """
             )
 
@@ -216,6 +248,35 @@ class CollaborationStore:
         }
         if "avatar" not in presence_columns:
             connection.execute("ALTER TABLE presence ADD COLUMN avatar TEXT")
+        attention_tables = {
+            row["name"]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if "agent_attention_records" not in attention_tables:
+            connection.execute(
+                """
+                CREATE TABLE agent_attention_records (
+                    id TEXT PRIMARY KEY,
+                    agent_name TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    acknowledged_at TEXT,
+                    cleared_at TEXT,
+                    UNIQUE(agent_name, message_id),
+                    FOREIGN KEY(thread_id) REFERENCES threads(id),
+                    FOREIGN KEY(message_id) REFERENCES messages(id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS agent_attention_agent_status_idx
+                ON agent_attention_records(agent_name, status, created_at DESC)
+                """
+            )
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -433,6 +494,11 @@ class CollaborationStore:
                     message.created_at.isoformat(),
                 ),
             )
+            self._create_attention_records(
+                connection,
+                message=message,
+                thread_id=thread_id,
+            )
         return message
 
     def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None:
@@ -449,6 +515,14 @@ class CollaborationStore:
             )
             if updated.rowcount != 1:
                 return None
+            connection.execute(
+                """
+                UPDATE agent_attention_records
+                SET status = 'cleared', cleared_at = ?
+                WHERE thread_id = ? AND status != 'cleared'
+                """,
+                (now.isoformat(), thread_id),
+            )
             row = connection.execute(
                 """
                 SELECT
@@ -547,6 +621,96 @@ class CollaborationStore:
             last_read_message_id=effective_message_id,
             last_read_at=now,
         )
+
+    def list_agent_inbox(
+        self,
+        agent_name: MessageAuthor,
+        *,
+        status: str = "pending",
+        limit: int = 50,
+    ) -> list[AgentInboxItem]:
+        normalized_agent_name = agent_name.strip().lower()
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            rows = connection.execute(
+                """
+                SELECT
+                    attention.id AS attention_id,
+                    attention.agent_name AS attention_agent_name,
+                    attention.thread_id AS attention_thread_id,
+                    attention.message_id AS attention_message_id,
+                    attention.reason AS attention_reason,
+                    attention.status AS attention_status,
+                    attention.created_at AS attention_created_at,
+                    attention.acknowledged_at AS attention_acknowledged_at,
+                    attention.cleared_at AS attention_cleared_at,
+                    threads.*,
+                    (
+                        SELECT COALESCE(messages.summary, '') || CHAR(10) || COALESCE(messages.details, '') || CHAR(10) || COALESCE(messages.action_requested, '')
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                        ORDER BY messages.created_at DESC
+                        LIMIT 1
+                    ) AS latest_message_text,
+                    EXISTS(
+                        SELECT 1
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                          AND messages.action_requested IS NOT NULL
+                          AND TRIM(messages.action_requested) != ''
+                    ) AS has_action_requested,
+                    messages.id AS message_row_id,
+                    messages.thread_id AS message_thread_id,
+                    messages.author AS message_author,
+                    messages.author_avatar AS message_author_avatar,
+                    messages.summary AS message_summary,
+                    messages.details AS message_details,
+                    messages.action_requested AS message_action_requested,
+                    messages.artifacts_json AS message_artifacts_json,
+                    messages.created_at AS message_created_at
+                FROM agent_attention_records attention
+                JOIN threads ON threads.id = attention.thread_id
+                JOIN messages ON messages.id = attention.message_id
+                WHERE attention.agent_name = ? AND attention.status = ?
+                ORDER BY attention.created_at DESC
+                LIMIT ?
+                """,
+                (normalized_agent_name, status, max(1, min(limit, 200))),
+            ).fetchall()
+        return [self._row_to_inbox_item(row) for row in rows]
+
+    def acknowledge_attention(
+        self,
+        agent_name: MessageAuthor,
+        attention_id: str,
+    ) -> AgentAttentionRecord | None:
+        normalized_agent_name = agent_name.strip().lower()
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            updated = connection.execute(
+                """
+                UPDATE agent_attention_records
+                SET status = 'acknowledged', acknowledged_at = ?
+                WHERE id = ? AND agent_name = ? AND status = 'pending'
+                """,
+                (now.isoformat(), attention_id, normalized_agent_name),
+            )
+            if updated.rowcount != 1:
+                row = connection.execute(
+                    """
+                    SELECT *
+                    FROM agent_attention_records
+                    WHERE id = ? AND agent_name = ?
+                    """,
+                    (attention_id, normalized_agent_name),
+                ).fetchone()
+                return self._row_to_attention(row) if row is not None else None
+            row = connection.execute(
+                "SELECT * FROM agent_attention_records WHERE id = ?",
+                (attention_id,),
+            ).fetchone()
+        return self._row_to_attention(row) if row is not None else None
 
     def heartbeat_presence(
         self,
@@ -652,6 +816,44 @@ class CollaborationStore:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
 
+    def _known_agents(self, connection: sqlite3.Connection) -> set[str]:
+        rows = connection.execute(
+            """
+            SELECT created_by AS agent_name FROM threads
+            UNION
+            SELECT author AS agent_name FROM messages
+            UNION
+            SELECT agent_name FROM presence
+            UNION
+            SELECT agent_name FROM thread_read_cursors
+            """
+        ).fetchall()
+        return {str(row["agent_name"]).strip().lower() for row in rows if row["agent_name"]}
+
+    def _create_attention_records(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        message: MessageRecord,
+        thread_id: str,
+    ) -> None:
+        attention_text = build_attention_text(message.summary, message.details, message.action_requested)
+        targets = derive_attention_targets(
+            attention_text,
+            author=message.author,
+            known_agents=self._known_agents(connection),
+        )
+        for target_agent, reason in targets:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO agent_attention_records (
+                    id, agent_name, thread_id, message_id, reason, status, created_at, acknowledged_at, cleared_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, NULL)
+                """,
+                (str(uuid4()), target_agent, thread_id, message.id, reason, message.created_at.isoformat()),
+            )
+
     @staticmethod
     def _validate_thread_references(
         connection: sqlite3.Connection,
@@ -693,3 +895,43 @@ class CollaborationStore:
             last_seen_at=last_seen_at,
             status=status,
         )
+
+    @staticmethod
+    def _row_to_attention(row: sqlite3.Row) -> AgentAttentionRecord:
+        return AgentAttentionRecord(
+            id=row["id"],
+            agent_name=row["agent_name"],
+            thread_id=row["thread_id"],
+            message_id=row["message_id"],
+            reason=row["reason"],
+            status=row["status"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            acknowledged_at=datetime.fromisoformat(row["acknowledged_at"]) if row["acknowledged_at"] else None,
+            cleared_at=datetime.fromisoformat(row["cleared_at"]) if row["cleared_at"] else None,
+        )
+
+    def _row_to_inbox_item(self, row: sqlite3.Row) -> AgentInboxItem:
+        thread = self._row_to_thread(row)
+        message = MessageRecord(
+            id=row["message_row_id"],
+            thread_id=row["message_thread_id"],
+            author=row["message_author"],
+            author_avatar=row["message_author_avatar"],
+            summary=row["message_summary"],
+            details=row["message_details"],
+            action_requested=row["message_action_requested"],
+            artifacts=json.loads(row["message_artifacts_json"]) if row["message_artifacts_json"] else [],
+            created_at=datetime.fromisoformat(row["message_created_at"]),
+        )
+        attention = AgentAttentionRecord(
+            id=row["attention_id"],
+            agent_name=row["attention_agent_name"],
+            thread_id=row["attention_thread_id"],
+            message_id=row["attention_message_id"],
+            reason=row["attention_reason"],
+            status=row["attention_status"],
+            created_at=datetime.fromisoformat(row["attention_created_at"]),
+            acknowledged_at=datetime.fromisoformat(row["attention_acknowledged_at"]) if row["attention_acknowledged_at"] else None,
+            cleared_at=datetime.fromisoformat(row["attention_cleared_at"]) if row["attention_cleared_at"] else None,
+        )
+        return AgentInboxItem(attention=attention, thread=thread, message=message)

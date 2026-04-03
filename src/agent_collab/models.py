@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
+AttentionStatus = Literal["pending", "acknowledged", "cleared"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -154,3 +155,21 @@ class BridgeStatusRecord(BaseModel):
     last_poke_delivery_status: str | None = None
     last_thread_url: str | None = None
     error: str | None = None
+
+
+class AgentAttentionRecord(BaseModel):
+    id: str
+    agent_name: str
+    thread_id: str
+    message_id: str
+    reason: str
+    status: AttentionStatus = "pending"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    acknowledged_at: datetime | None = None
+    cleared_at: datetime | None = None
+
+
+class AgentInboxItem(BaseModel):
+    attention: AgentAttentionRecord
+    thread: ThreadRecord
+    message: MessageRecord

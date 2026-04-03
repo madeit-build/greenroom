@@ -237,6 +237,69 @@ def heartbeat_presence(
     return presence.model_dump(mode="json")
 
 
+@mcp.tool()
+def list_my_inbox(
+    status: Literal["pending", "acknowledged", "cleared"] = "pending",
+    limit: int = 50,
+    agent_name: str = MCP_AGENT_NAME,
+) -> list[dict]:
+    """List durable attention items for the current agent."""
+    items = store.list_agent_inbox(_normalize_author(agent_name), status=status, limit=limit)
+    return [item.model_dump(mode="json") for item in items]
+
+
+@mcp.tool()
+def acknowledge_inbox_item(
+    attention_id: str,
+    agent_name: str = MCP_AGENT_NAME,
+) -> dict:
+    """Acknowledge one durable attention item for the current agent."""
+    record = store.acknowledge_attention(_normalize_author(agent_name), attention_id)
+    if record is None:
+        raise ValueError(f"attention item not found: {attention_id}")
+    return record.model_dump(mode="json")
+
+
+@mcp.tool()
+def hydrate_attention(
+    limit: int = 10,
+    agent_name: str = MCP_AGENT_NAME,
+) -> dict:
+    """Return a compact turn-start summary of pending attention for the current agent."""
+    items = store.list_agent_inbox(_normalize_author(agent_name), status="pending", limit=limit)
+    summarized = [
+        {
+            "attention_id": item.attention.id,
+            "thread_id": item.thread.id,
+            "message_id": item.message.id,
+            "reason": item.attention.reason,
+            "topic": item.thread.topic,
+            "author": item.message.author,
+            "summary": item.message.summary,
+            "action_requested": item.message.action_requested,
+            "created_at": item.attention.created_at.isoformat(),
+        }
+        for item in items
+    ]
+    if not summarized:
+        summary = f"No pending attention items for {_normalize_author(agent_name)}."
+    else:
+        summary = (
+            f"You have {len(summarized)} pending attention item"
+            f"{'' if len(summarized) == 1 else 's'} in agent-collab. "
+            + " ".join(
+                f"{index + 1}. [{item['reason']}] {item['topic']} - {item['summary']}"
+                for index, item in enumerate(summarized[:3])
+            )
+        )
+    return {
+        "agent_name": _normalize_author(agent_name),
+        "pending_count": len(summarized),
+        "summary": summary,
+        "items": summarized,
+    }
+
+
 if __name__ == "__main__":
     _start_heartbeat()
     atexit.register(_stop_heartbeat_loop)

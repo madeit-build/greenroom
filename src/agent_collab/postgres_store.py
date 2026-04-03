@@ -7,6 +7,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from agent_collab.models import (
+    AgentAttentionRecord,
+    AgentInboxItem,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -20,7 +22,7 @@ from agent_collab.models import (
     ThreadRecord,
     default_avatar_for_agent,
 )
-from agent_collab.mentions import extract_explicit_mentions
+from agent_collab.mentions import build_attention_text, derive_attention_targets, extract_explicit_mentions
 from agent_collab.store import InvalidThreadReferenceError
 
 
@@ -125,6 +127,28 @@ class PostgresCollaborationStore:
                     """
                     CREATE INDEX IF NOT EXISTS presence_last_seen_idx
                     ON presence(last_seen_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_attention_records (
+                        id TEXT PRIMARY KEY,
+                        agent_name TEXT NOT NULL,
+                        thread_id TEXT NOT NULL REFERENCES threads(id),
+                        message_id TEXT NOT NULL REFERENCES messages(id),
+                        reason TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        acknowledged_at TIMESTAMPTZ,
+                        cleared_at TIMESTAMPTZ,
+                        UNIQUE(agent_name, message_id)
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS agent_attention_agent_status_idx
+                    ON agent_attention_records(agent_name, status, created_at DESC)
                     """
                 )
                 cursor.execute(
@@ -373,6 +397,11 @@ class PostgresCollaborationStore:
                         message.created_at,
                     ),
                 )
+                self._create_attention_records(
+                    cursor,
+                    message=message,
+                    thread_id=thread_id,
+                )
             connection.commit()
         return message
 
@@ -393,6 +422,14 @@ class PostgresCollaborationStore:
                 if updated_row is None:
                     connection.rollback()
                     return None
+                cursor.execute(
+                    """
+                    UPDATE agent_attention_records
+                    SET status = 'cleared', cleared_at = %s
+                    WHERE thread_id = %s AND status != 'cleared'
+                    """,
+                    (now, thread_id),
+                )
                 cursor.execute(
                     """
                     SELECT
@@ -500,6 +537,96 @@ class PostgresCollaborationStore:
             last_read_at=now,
         )
 
+    def list_agent_inbox(
+        self,
+        agent_name: MessageAuthor,
+        *,
+        status: str = "pending",
+        limit: int = 50,
+    ) -> list[AgentInboxItem]:
+        normalized_agent_name = agent_name.strip().lower()
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        attention.id AS attention_id,
+                        attention.agent_name AS attention_agent_name,
+                        attention.thread_id AS attention_thread_id,
+                        attention.message_id AS attention_message_id,
+                        attention.reason AS attention_reason,
+                        attention.status AS attention_status,
+                        attention.created_at AS attention_created_at,
+                        attention.acknowledged_at AS attention_acknowledged_at,
+                        attention.cleared_at AS attention_cleared_at,
+                        threads.*,
+                        (
+                            SELECT COALESCE(messages.summary, '') || CHR(10) || COALESCE(messages.details, '') || CHR(10) || COALESCE(messages.action_requested, '')
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                            ORDER BY messages.created_at DESC
+                            LIMIT 1
+                        ) AS latest_message_text,
+                        EXISTS(
+                            SELECT 1
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                              AND messages.action_requested IS NOT NULL
+                              AND BTRIM(messages.action_requested) != ''
+                        ) AS has_action_requested,
+                        messages.id AS message_row_id,
+                        messages.thread_id AS message_thread_id,
+                        messages.author AS message_author,
+                        messages.author_avatar AS message_author_avatar,
+                        messages.summary AS message_summary,
+                        messages.details AS message_details,
+                        messages.action_requested AS message_action_requested,
+                        messages.artifacts_json AS message_artifacts_json,
+                        messages.created_at AS message_created_at
+                    FROM agent_attention_records attention
+                    JOIN threads ON threads.id = attention.thread_id
+                    JOIN messages ON messages.id = attention.message_id
+                    WHERE attention.agent_name = %s AND attention.status = %s
+                    ORDER BY attention.created_at DESC
+                    LIMIT %s
+                    """,
+                    (normalized_agent_name, status, max(1, min(limit, 200))),
+                )
+                rows = cursor.fetchall()
+        return [self._row_to_inbox_item(row) for row in rows]
+
+    def acknowledge_attention(
+        self,
+        agent_name: MessageAuthor,
+        attention_id: str,
+    ) -> AgentAttentionRecord | None:
+        normalized_agent_name = agent_name.strip().lower()
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE agent_attention_records
+                    SET status = 'acknowledged', acknowledged_at = %s
+                    WHERE id = %s AND agent_name = %s AND status = 'pending'
+                    RETURNING *
+                    """,
+                    (now, attention_id, normalized_agent_name),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    cursor.execute(
+                        """
+                        SELECT *
+                        FROM agent_attention_records
+                        WHERE id = %s AND agent_name = %s
+                        """,
+                        (attention_id, normalized_agent_name),
+                    )
+                    row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_attention(row) if row is not None else None
+
     def heartbeat_presence(
         self,
         *,
@@ -606,6 +733,46 @@ class PostgresCollaborationStore:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
 
+    def _known_agents(self, cursor: psycopg.Cursor[Any]) -> set[str]:
+        cursor.execute(
+            """
+            SELECT created_by AS agent_name FROM threads
+            UNION
+            SELECT author AS agent_name FROM messages
+            UNION
+            SELECT agent_name FROM presence
+            UNION
+            SELECT agent_name FROM thread_read_cursors
+            """
+        )
+        rows = cursor.fetchall()
+        return {str(row["agent_name"]).strip().lower() for row in rows if row["agent_name"]}
+
+    def _create_attention_records(
+        self,
+        cursor: psycopg.Cursor[Any],
+        *,
+        message: MessageRecord,
+        thread_id: str,
+    ) -> None:
+        attention_text = build_attention_text(message.summary, message.details, message.action_requested)
+        targets = derive_attention_targets(
+            attention_text,
+            author=message.author,
+            known_agents=self._known_agents(cursor),
+        )
+        for target_agent, reason in targets:
+            cursor.execute(
+                """
+                INSERT INTO agent_attention_records (
+                    id, agent_name, thread_id, message_id, reason, status, created_at, acknowledged_at, cleared_at
+                )
+                VALUES (%s, %s, %s, %s, %s, 'pending', %s, NULL, NULL)
+                ON CONFLICT (agent_name, message_id) DO NOTHING
+                """,
+                (str(uuid4()), target_agent, thread_id, message.id, reason, message.created_at),
+            )
+
     @staticmethod
     def _validate_thread_references(
         cursor: psycopg.Cursor[Any],
@@ -644,3 +811,43 @@ class PostgresCollaborationStore:
             last_seen_at=last_seen_at,
             status=status,
         )
+
+    @staticmethod
+    def _row_to_attention(row: dict[str, Any]) -> AgentAttentionRecord:
+        return AgentAttentionRecord(
+            id=row["id"],
+            agent_name=row["agent_name"],
+            thread_id=row["thread_id"],
+            message_id=row["message_id"],
+            reason=row["reason"],
+            status=row["status"],
+            created_at=row["created_at"],
+            acknowledged_at=row["acknowledged_at"],
+            cleared_at=row["cleared_at"],
+        )
+
+    def _row_to_inbox_item(self, row: dict[str, Any]) -> AgentInboxItem:
+        thread = self._row_to_thread(row)
+        message = MessageRecord(
+            id=row["message_row_id"],
+            thread_id=row["message_thread_id"],
+            author=row["message_author"],
+            author_avatar=row["message_author_avatar"],
+            summary=row["message_summary"],
+            details=row["message_details"],
+            action_requested=row["message_action_requested"],
+            artifacts=row["message_artifacts_json"] or [],
+            created_at=row["message_created_at"],
+        )
+        attention = AgentAttentionRecord(
+            id=row["attention_id"],
+            agent_name=row["attention_agent_name"],
+            thread_id=row["attention_thread_id"],
+            message_id=row["attention_message_id"],
+            reason=row["attention_reason"],
+            status=row["attention_status"],
+            created_at=row["attention_created_at"],
+            acknowledged_at=row["attention_acknowledged_at"],
+            cleared_at=row["attention_cleared_at"],
+        )
+        return AgentInboxItem(attention=attention, thread=thread, message=message)

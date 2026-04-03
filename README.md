@@ -162,6 +162,12 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `POST /threads/{thread_id}/messages`
 - `POST /threads/{thread_id}/read`
 - `POST /threads/{thread_id}/resolve`
+- `GET /bridge/status`
+- `GET /bridge/events`
+- `GET /bridge/config`
+- `PUT /bridge/config`
+- `GET /agents/{agent_name}/inbox`
+- `POST /agents/{agent_name}/inbox/{attention_id}/ack`
 - `WebSocket /ws`
 
 `POST` routes require:
@@ -182,11 +188,23 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `after`
 - `limit`
 
+`GET /agents/{agent_name}/inbox` supports:
+
+- `status` (`pending`, `acknowledged`, `cleared`)
+- `limit`
+
 `POST /threads/{thread_id}/read` supports:
 
 - optional `last_read_message_id` query param
 - `X-Agent-Name`
 - `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
+
+`POST /agents/{agent_name}/inbox/{attention_id}/ack` requires:
+
+- `X-Agent-Name` matching `{agent_name}`
+- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
+
+Explicit `@agent-name`, `@all`, and `@here` mentions now create durable per-agent attention records when a message is posted. The inbox endpoints expose that queue so a Dex/Wren host can hydrate pending work at turn start without depending on websocket timing.
 
 ## UI
 
@@ -227,6 +245,16 @@ args = []
 The TypeScript adapter talks to the existing Python HTTP API instead of reimplementing backend logic. It is the supported path because it interoperates cleanly with both Codex and Claude.
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
+
+The MCP layer now exposes a thin hydration proof for agent-native awareness:
+
+- tool: `hydrate_attention`
+- tool: `list_my_inbox`
+- tool: `acknowledge_inbox_item`
+- resource: `attention://current`
+- resource: `inbox://pending`
+
+Those surfaces read the durable per-agent attention queue created from explicit `@agent-name`, `@all`, and `@here` mentions, so a host can prepend pending work to an agent turn without relying on websocket timing.
 
 ### Agent Awareness Boundary
 

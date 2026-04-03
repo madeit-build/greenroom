@@ -514,3 +514,84 @@ def test_bridge_status_skips_malformed_state_files(tmp_path: Path) -> None:
     status_response = client.get("/bridge/status")
     assert status_response.status_code == 200
     assert [record["agent_name"] for record in status_response.json()] == ["dex"]
+
+
+def test_agent_inbox_tracks_mentions_acks_and_resolution(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    client.post(
+        "/presence/heartbeat",
+        json={"client_type": "mcp", "avatar": "DX"},
+        headers={"X-Agent-Name": "dex"},
+    )
+    client.post(
+        "/presence/heartbeat",
+        json={"client_type": "mcp", "avatar": "WR"},
+        headers={"X-Agent-Name": "wren"},
+    )
+
+    thread_response = client.post(
+        "/threads",
+        json={
+            "topic": "Dex inbox proof",
+            "summary": "Need explicit durable attention records.",
+        },
+        headers={"X-Agent-Name": "matt"},
+    )
+    thread_id = thread_response.json()["id"]
+
+    message_response = client.post(
+        f"/threads/{thread_id}/messages",
+        json={
+            "summary": "Need eyes on this",
+            "details": "Hey @dex this needs your review. Also @all please be aware.",
+            "action_requested": "Confirm the plan with @dex.",
+        },
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert message_response.status_code == 200
+    message_id = message_response.json()["id"]
+
+    dex_inbox_response = client.get("/agents/dex/inbox")
+    assert dex_inbox_response.status_code == 200
+    dex_inbox = dex_inbox_response.json()
+    assert len(dex_inbox) == 1
+    assert dex_inbox[0]["attention"]["message_id"] == message_id
+    assert dex_inbox[0]["attention"]["reason"] == "targeted-mention"
+    assert dex_inbox[0]["message"]["author"] == "matt"
+    assert dex_inbox[0]["thread"]["topic"] == "Dex inbox proof"
+
+    wren_inbox_response = client.get("/agents/wren/inbox")
+    assert wren_inbox_response.status_code == 200
+    wren_inbox = wren_inbox_response.json()
+    assert len(wren_inbox) == 1
+    assert wren_inbox[0]["attention"]["reason"] == "broadcast-mention"
+
+    ack_response = client.post(
+        f"/agents/dex/inbox/{dex_inbox[0]['attention']['id']}/ack",
+        headers={"X-Agent-Name": "dex"},
+    )
+    assert ack_response.status_code == 200
+    assert ack_response.json()["status"] == "acknowledged"
+
+    acknowledged_response = client.get("/agents/dex/inbox", params={"status": "acknowledged"})
+    assert acknowledged_response.status_code == 200
+    assert [item["attention"]["id"] for item in acknowledged_response.json()] == [dex_inbox[0]["attention"]["id"]]
+
+    wrong_agent_ack = client.post(
+        f"/agents/dex/inbox/{dex_inbox[0]['attention']['id']}/ack",
+        headers={"X-Agent-Name": "wren"},
+    )
+    assert wrong_agent_ack.status_code == 403
+
+    resolve_response = client.post(
+        f"/threads/{thread_id}/resolve",
+        json={"resolution_note": "Done."},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert resolve_response.status_code == 200
+
+    cleared_response = client.get("/agents/wren/inbox", params={"status": "cleared"})
+    assert cleared_response.status_code == 200
+    assert len(cleared_response.json()) == 1
+    assert cleared_response.json()[0]["attention"]["message_id"] == message_id
