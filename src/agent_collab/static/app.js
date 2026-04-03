@@ -107,9 +107,9 @@ async function loadSessionConfig() {
   state.sessionConfig = await api("/session/config");
   document.title = state.sessionConfig.app_name;
   if (!storage.get("agentName")) {
-    storage.set("agentName", state.sessionConfig.default_agent_name || "matt");
+    storage.set("agentName", state.sessionConfig.default_agent_name || "agent");
   }
-  els.agentName.value = storage.get("agentName", state.sessionConfig.default_agent_name || "matt");
+  els.agentName.value = storage.get("agentName", state.sessionConfig.default_agent_name || "agent");
   els.agentToken.value = storage.get("agentToken");
   if (!storage.get("agentAvatar")) {
     storage.set("agentAvatar", defaultAvatarForAgent(els.agentName.value));
@@ -122,11 +122,7 @@ async function loadSessionConfig() {
 
 function defaultAvatarForAgent(agentName) {
   const normalized = (agentName || "").trim().toLowerCase();
-  if (normalized === "dex") return "D";
-  if (normalized === "codex") return "C";
-  if (normalized === "wren") return "W";
-  if (normalized === "matt") return "M";
-  return "•";
+  return normalized ? normalized.slice(0, 2).toUpperCase() : "•";
 }
 
 function relativeTime(dateString) {
@@ -161,7 +157,7 @@ function renderPresence(records) {
     article.className = "presence-card";
     article.innerHTML = `
       <div class="presence-main">
-        <div class="avatar ${record.agent_name}">${avatar}</div>
+        <div class="avatar">${avatar}</div>
         <div>
           <div>${record.agent_name}</div>
           <div class="presence-status ${record.status}">

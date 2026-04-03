@@ -20,7 +20,6 @@ from agent_collab.config import (
 from agent_collab.main import build_store
 from agent_collab.models import (
     MessageCreateRequest,
-    MessageAuthor,
     PresenceHeartbeatRequest,
     ResolveThreadRequest,
     ThreadCreateRequest,
@@ -31,11 +30,11 @@ mcp = FastMCP(f"{APP_NAME}-mcp")
 _stop_heartbeat = threading.Event()
 
 
-def _normalize_author(author: str) -> MessageAuthor:
+def _normalize_author(author: str) -> str:
     normalized = author.strip().lower()
-    if normalized not in {"matt", "dex", "codex", "wren", "system"}:
-        raise ValueError("author must be one of: matt, dex, codex, wren, system")
-    return normalized  # type: ignore[return-value]
+    if not normalized:
+        raise ValueError("author must be a non-empty string")
+    return normalized
 
 
 def _heartbeat_loop() -> None:
@@ -158,7 +157,7 @@ def get_thread(thread_id: str) -> dict:
 def create_thread(
     topic: str,
     summary: str,
-    author: str = "codex",
+    author: str = MCP_AGENT_NAME,
     repo: str | None = None,
     branch: str | None = None,
     tags: list[str] | None = None,
@@ -182,7 +181,7 @@ def add_message(
     thread_id: str,
     summary: str,
     details: str,
-    author: str = "codex",
+    author: str = MCP_AGENT_NAME,
     action_requested: str | None = None,
     artifacts: list[str] | None = None,
 ) -> dict:

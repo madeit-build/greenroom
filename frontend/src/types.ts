@@ -1,5 +1,5 @@
 export type WorkflowTone = "mine" | "theirs" | "muted";
-export type DrawerTab = "map" | "lenses" | "artifacts" | "insights";
+export type DrawerTab = "map" | "lenses" | "artifacts" | "bridge" | "insights";
 export type ViewMode = "needs-input" | "recent" | "pending" | "resolved" | "archive";
 export type ThemePreference = "system" | "light" | "dark";
 export type DecisionLens = "all" | "decisions" | "open-asks" | "artifacts" | "handoffs";
@@ -25,6 +25,8 @@ export interface ThreadRecord {
   last_message_author: string | null;
   message_count: number;
   has_action_requested: boolean;
+  latest_message_mentions: string[];
+  latest_message_has_broadcast: boolean;
   parent_thread_id: string | null;
   source_message_id: string | null;
   resolved_at: string | null;
@@ -115,4 +117,63 @@ export interface DecisionLensSummary {
   description: string;
   countLabel: string;
   emptyCopy: string;
+}
+
+export type MessageIntentTone = "broadcast" | "targeted" | "action";
+
+export interface MessageIntentChip {
+  key: string;
+  label: string;
+  tone: MessageIntentTone;
+}
+
+export interface BridgeStatusRecord {
+  agent_name: string;
+  status: string;
+  websocket_url: string;
+  app_base_url: string;
+  event_log_path: string;
+  config_path: string;
+  state_path: string;
+  notify_mode: string;
+  poke_mode: string;
+  notification_cooldown_ms: number;
+  poke_cooldown_ms: number;
+  direct_mention_names: string[];
+  last_seen_at: string | null;
+  last_event_at: string | null;
+  last_event_type: string | null;
+  last_signal: string | null;
+  last_reason: string | null;
+  last_title: string | null;
+  last_poke_delivery_status: string | null;
+  last_thread_url: string | null;
+  error: string | null;
+}
+
+export interface BridgeEventRecord {
+  recorded_at: string;
+  agent_name: string;
+  event_type: string;
+  signal: string;
+  reason: string;
+  should_notify: boolean;
+  should_poke: boolean;
+  poke_delivery_status: string;
+  title: string;
+  body: string;
+  thread_id: string | null;
+  message_id: string | null;
+  thread_url: string | null;
+}
+
+export interface BridgeRuntimeConfigRecord {
+  agent_name: string;
+  notify_mode: string;
+  poke_mode: string;
+  notification_cooldown_ms: number;
+  poke_cooldown_ms: number;
+  direct_mention_names: string[];
+  config_path: string;
+  updated_at: string;
 }

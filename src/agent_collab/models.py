@@ -4,21 +4,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ThreadStatus = Literal["open", "resolved"]
-MessageAuthor = Literal["matt", "dex", "codex", "wren", "system"]
+MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
     normalized = agent_name.strip().lower()
-    if normalized == "dex":
-        return "D"
-    if normalized == "codex":
-        return "C"
-    if normalized == "wren":
-        return "W"
-    if normalized == "matt":
-        return "M"
-    return "•"
+    return normalized[:2].upper() if normalized else "•"
 
 
 class ThreadCreateRequest(BaseModel):
@@ -83,6 +75,8 @@ class ThreadRecord(BaseModel):
     last_message_author: MessageAuthor | None = None
     message_count: int = 0
     has_action_requested: bool = False
+    latest_message_mentions: list[str] = Field(default_factory=list)
+    latest_message_has_broadcast: bool = False
     parent_thread_id: str | None = None
     source_message_id: str | None = None
     resolved_at: datetime | None = None
@@ -109,3 +103,54 @@ class PresenceRecord(BaseModel):
     avatar: str | None = None
     last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     status: Literal["online", "offline"] = "online"
+
+
+class BridgeRuntimeConfigRecord(BaseModel):
+    agent_name: str
+    notify_mode: str = "console"
+    poke_mode: str = "off"
+    notification_cooldown_ms: int = 15000
+    poke_cooldown_ms: int = 60000
+    direct_mention_names: list[str] = Field(default_factory=list)
+    config_path: str
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class BridgeEventRecord(BaseModel):
+    recorded_at: datetime
+    agent_name: str
+    event_type: str
+    signal: str
+    reason: str
+    should_notify: bool
+    should_poke: bool
+    poke_delivery_status: str
+    title: str
+    body: str
+    thread_id: str | None = None
+    message_id: str | None = None
+    thread_url: str | None = None
+
+
+class BridgeStatusRecord(BaseModel):
+    agent_name: str
+    status: str
+    websocket_url: str
+    app_base_url: str
+    event_log_path: str
+    config_path: str
+    state_path: str
+    notify_mode: str
+    poke_mode: str
+    notification_cooldown_ms: int
+    poke_cooldown_ms: int
+    direct_mention_names: list[str] = Field(default_factory=list)
+    last_seen_at: datetime | None = None
+    last_event_at: datetime | None = None
+    last_event_type: str | None = None
+    last_signal: str | None = None
+    last_reason: str | None = None
+    last_title: str | None = None
+    last_poke_delivery_status: str | None = None
+    last_thread_url: str | None = None
+    error: str | None = None

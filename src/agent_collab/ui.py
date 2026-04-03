@@ -91,7 +91,7 @@ def render_home_html() -> str:
             </div>
             <div class="row">
               <input id="thread-tags" placeholder="tags comma-separated" />
-              <input id="agent-name" placeholder="agent name (codex, wren, matt)" value="matt" />
+              <input id="agent-name" placeholder="agent name" value="agent" />
             </div>
             <div class="row">
               <input id="agent-token" placeholder="agent token (optional)" />
