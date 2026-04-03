@@ -9,7 +9,12 @@ import { useAgentCollabWorkspace } from "@/composables/useAgentCollabWorkspace";
 const workspace = useAgentCollabWorkspace();
 
 const {
+  agentName,
   branchFilter,
+  bridgeConfig,
+  bridgeConfigDraft,
+  bridgeEvents,
+  bridgeStatuses,
   closeNewThreadModal,
   connectionStatus,
   createThread,
@@ -33,6 +38,8 @@ const {
   lensEmptyCopy,
   lensMessages,
   messageForm,
+  messageIntentChips,
+  knownAgentHandles,
   newThreadForm,
   openFollowUp,
   openNewThreadModal,
@@ -40,7 +47,9 @@ const {
   repoFilter,
   resetMessageForm,
   resolveThread,
+  saveBridgeConfig,
   searchQuery,
+  selectedBridgeAgentName,
   selectThread,
   sendMessage,
   showNewThreadModal,
@@ -63,6 +72,7 @@ const {
 
     <ThreadInboxPane
       :current-view="currentView"
+      :current-agent-name="agentName"
       :search-query="searchQuery"
       :repo-filter="repoFilter"
       :branch-filter="branchFilter"
@@ -132,6 +142,8 @@ const {
         :default-avatar-for-agent="defaultAvatarForAgent"
         :relative-time="relativeTime"
         :workflow-signal="workflowSignal"
+        :message-intent-chips="messageIntentChips"
+        :known-agent-handles="knownAgentHandles"
         @open-drawer-map="
           drawerTab = 'map';
           drawerOpen = true;
@@ -152,6 +164,12 @@ const {
       :lens-empty-copy="lensEmptyCopy"
       :milestones="timelineMilestones"
       :artifacts="drawerArtifacts"
+      :current-agent-name="agentName"
+      :selected-bridge-agent-name="selectedBridgeAgentName"
+      :bridge-statuses="bridgeStatuses"
+      :bridge-events="bridgeEvents"
+      :bridge-config="bridgeConfig"
+      :bridge-config-draft="bridgeConfigDraft"
       :target-message-id="targetMessageId"
       :relative-time="relativeTime"
       @close="drawerOpen = false"
@@ -161,6 +179,9 @@ const {
       "
       @set-lens="decisionLens = $event"
       @jump="jumpToMilestone($event)"
+      @select-bridge-agent="selectedBridgeAgentName = $event"
+      @update:bridge-config="bridgeConfigDraft = $event"
+      @save-bridge-config="saveBridgeConfig()"
     />
 
     <NewThreadModal

@@ -13,6 +13,7 @@ def build_client(tmp_path: Path) -> TestClient:
     import agent_collab.main as main_module
 
     main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
+    main_module.BRIDGE_DATA_DIR = tmp_path
     return TestClient(app)
 
 
@@ -163,8 +164,8 @@ def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
         f"/threads/{matching_thread['id']}/messages",
         json={
             "summary": "Spotify token wiring",
-            "details": "The deploy flow should carry spotify variables through the backend runtime.",
-            "action_requested": "Confirm env names.",
+            "details": "The deploy flow should carry spotify variables through the backend runtime for @dex and @all.",
+            "action_requested": "Confirm env names with @dex.",
             "artifacts": ["infra/spotify.tfvars"],
         },
         headers=headers,
@@ -184,6 +185,8 @@ def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
     assert filtered_response.status_code == 200
     payload = filtered_response.json()
     assert [thread["id"] for thread in payload] == [matching_thread["id"]]
+    assert payload[0]["latest_message_has_broadcast"] is True
+    assert payload[0]["latest_message_mentions"] == ["dex"]
 
 
 def test_follow_up_thread_linkage_round_trips(tmp_path: Path) -> None:
@@ -340,7 +343,7 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
 
     assert response.status_code == 200
     assert response.json() == {
-        "default_agent_name": "matt",
+        "default_agent_name": "agent",
         "auth_token_required": False,
         "app_name": "agent-collab",
     }
@@ -387,5 +390,127 @@ def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
     ]
 
 
-def test_mcp_author_normalization_accepts_codex() -> None:
+def test_mcp_author_normalization_accepts_arbitrary_handles() -> None:
     assert _normalize_author("CoDeX") == "codex"
+    assert _normalize_author("Team-Blue") == "team-blue"
+
+
+def test_bridge_config_round_trip(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    update_response = client.put(
+        "/bridge/config",
+        json={
+            "agent_name": "reviewer",
+            "notify_mode": "console",
+            "poke_mode": "command",
+            "notification_cooldown_ms": 5000,
+            "poke_cooldown_ms": 120000,
+            "direct_mention_names": ["reviewer", "qa"],
+            "config_path": str(tmp_path / "bridge-config-reviewer.json"),
+            "updated_at": "2026-04-03T12:00:00Z",
+        },
+        headers={"X-Agent-Name": "reviewer"},
+    )
+
+    assert update_response.status_code == 200
+    assert update_response.json()["agent_name"] == "reviewer"
+    assert sorted(update_response.json()["direct_mention_names"]) == ["qa", "reviewer"]
+
+    get_response = client.get("/bridge/config", params={"agent_name": "reviewer"})
+    assert get_response.status_code == 200
+    assert get_response.json()["poke_mode"] == "command"
+    assert sorted(get_response.json()["direct_mention_names"]) == ["qa", "reviewer"]
+
+
+def test_bridge_status_and_events_surface_local_files(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    (tmp_path / "bridge-state-dex.json").write_text(
+        """
+{
+  "agent_name": "dex",
+  "status": "connected",
+  "websocket_url": "ws://127.0.0.1:8061/ws",
+  "app_base_url": "http://127.0.0.1:8061/",
+  "event_log_path": "data/bridge-events.jsonl",
+  "config_path": "data/bridge-config-dex.json",
+  "state_path": "data/bridge-state-dex.json",
+  "notify_mode": "console",
+  "poke_mode": "command",
+  "notification_cooldown_ms": 15000,
+  "poke_cooldown_ms": 60000,
+  "direct_mention_names": ["dex"],
+  "last_seen_at": "2026-04-03T12:00:00Z",
+  "last_event_at": "2026-04-03T12:00:00Z",
+  "last_event_type": "message.created",
+  "last_signal": "attention",
+  "last_reason": "targeted-mention",
+  "last_title": "Matt mentioned dex",
+  "last_poke_delivery_status": "delivered",
+  "last_thread_url": "http://127.0.0.1:8061/?thread=t1&message=m1",
+  "error": null
+}
+""".strip(),
+        encoding="utf-8",
+    )
+    (tmp_path / "bridge-events.jsonl").write_text(
+        """
+{"recorded_at":"2026-04-03T12:00:00Z","agent_name":"dex","event_type":"message.created","signal":"attention","reason":"targeted-mention","should_notify":true,"should_poke":true,"poke_delivery_status":"delivered","title":"Matt mentioned dex","body":"Please review","thread_id":"t1","message_id":"m1","thread_url":"http://127.0.0.1:8061/?thread=t1&message=m1"}
+""".strip(),
+        encoding="utf-8",
+    )
+
+    status_response = client.get("/bridge/status")
+    assert status_response.status_code == 200
+    assert status_response.json()[0]["agent_name"] == "dex"
+    assert status_response.json()[0]["last_reason"] == "targeted-mention"
+
+    events_response = client.get("/bridge/events", params={"agent_name": "dex"})
+    assert events_response.status_code == 200
+    assert events_response.json()[0]["event_type"] == "message.created"
+    assert events_response.json()[0]["poke_delivery_status"] == "delivered"
+
+
+def test_bridge_status_skips_malformed_state_files(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    (tmp_path / "bridge-state-bad.json").write_text(
+        """
+{"agent_name":"bad","status":"connected"}
+{"agent_name":"bad","status":"connected"}
+""".strip(),
+        encoding="utf-8",
+    )
+    (tmp_path / "bridge-state-dex.json").write_text(
+        """
+{
+  "agent_name": "dex",
+  "status": "connected",
+  "websocket_url": "ws://127.0.0.1:8061/ws",
+  "app_base_url": "http://127.0.0.1:8061/",
+  "event_log_path": "data/bridge-events.jsonl",
+  "config_path": "data/bridge-config-dex.json",
+  "state_path": "data/bridge-state-dex.json",
+  "notify_mode": "console",
+  "poke_mode": "command",
+  "notification_cooldown_ms": 15000,
+  "poke_cooldown_ms": 60000,
+  "direct_mention_names": ["dex"],
+  "last_seen_at": "2026-04-03T12:00:00Z",
+  "last_event_at": "2026-04-03T12:00:00Z",
+  "last_event_type": "message.created",
+  "last_signal": "attention",
+  "last_reason": "targeted-mention",
+  "last_title": "Matt mentioned dex",
+  "last_poke_delivery_status": "delivered",
+  "last_thread_url": "http://127.0.0.1:8061/?thread=t1&message=m1",
+  "error": null
+}
+""".strip(),
+        encoding="utf-8",
+    )
+
+    status_response = client.get("/bridge/status")
+    assert status_response.status_code == 200
+    assert [record["agent_name"] for record in status_response.json()] == ["dex"]

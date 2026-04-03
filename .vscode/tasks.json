@@ -1,0 +1,111 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "agent-collab: bridge daemon install",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "install"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/bridge-daemon",
+        "env": {
+          "NPM_CONFIG_CACHE": "${workspaceFolder}/.cache/npm"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "agent-collab: bridge daemon dev",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "dev"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/bridge-daemon",
+        "env": {
+          "NPM_CONFIG_CACHE": "${workspaceFolder}/.cache/npm",
+          "AGENT_COLLAB_BRIDGE_URL": "ws://127.0.0.1:8061/ws",
+          "AGENT_COLLAB_BRIDGE_APP_URL": "http://127.0.0.1:8061/",
+          "AGENT_COLLAB_BRIDGE_AGENT_NAME": "dex",
+          "AGENT_COLLAB_BRIDGE_CONFIG_PATH": "${workspaceFolder}/data/bridge-config-dex.json",
+          "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-dex.json",
+          "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
+          "AGENT_COLLAB_BRIDGE_POKE_MODE": "off",
+          "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+          "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events.jsonl"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "agent-collab: bridge daemon dev (open thread)",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "dev"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/bridge-daemon",
+        "env": {
+          "NPM_CONFIG_CACHE": "${workspaceFolder}/.cache/npm",
+          "AGENT_COLLAB_BRIDGE_URL": "ws://127.0.0.1:8061/ws",
+          "AGENT_COLLAB_BRIDGE_APP_URL": "http://127.0.0.1:8061/",
+          "AGENT_COLLAB_BRIDGE_AGENT_NAME": "dex",
+          "AGENT_COLLAB_BRIDGE_CONFIG_PATH": "${workspaceFolder}/data/bridge-config-dex.json",
+          "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-dex.json",
+          "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
+          "AGENT_COLLAB_BRIDGE_POKE_MODE": "command",
+          "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+          "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events.jsonl"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "agent-collab: bridge daemon dev (wren open thread)",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "dev"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/bridge-daemon",
+        "env": {
+          "NPM_CONFIG_CACHE": "${workspaceFolder}/.cache/npm",
+          "AGENT_COLLAB_BRIDGE_URL": "ws://127.0.0.1:8061/ws",
+          "AGENT_COLLAB_BRIDGE_APP_URL": "http://127.0.0.1:8061/",
+          "AGENT_COLLAB_BRIDGE_AGENT_NAME": "wren",
+          "AGENT_COLLAB_BRIDGE_CONFIG_PATH": "${workspaceFolder}/data/bridge-config-wren.json",
+          "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-wren.json",
+          "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
+          "AGENT_COLLAB_BRIDGE_POKE_MODE": "command",
+          "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+          "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events-wren.jsonl"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "agent-collab: bridge daemon build",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/bridge-daemon",
+        "env": {
+          "NPM_CONFIG_CACHE": "${workspaceFolder}/.cache/npm"
+        }
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -67,6 +67,81 @@
       ]
     },
     {
+      "name": "agent-collab: Bridge daemon",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/bridge-daemon",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "${workspaceFolder}/bridge-daemon/node_modules/tsx/dist/cli.mjs",
+        "src/index.ts"
+      ],
+      "env": {
+        "AGENT_COLLAB_BRIDGE_URL": "ws://127.0.0.1:8061/ws",
+        "AGENT_COLLAB_BRIDGE_APP_URL": "http://127.0.0.1:8061/",
+        "AGENT_COLLAB_BRIDGE_AGENT_NAME": "dex",
+        "AGENT_COLLAB_BRIDGE_CONFIG_PATH": "${workspaceFolder}/data/bridge-config-dex.json",
+        "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-dex.json",
+        "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
+        "AGENT_COLLAB_BRIDGE_POKE_MODE": "off",
+        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+        "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events.jsonl"
+      },
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
+    },
+    {
+      "name": "agent-collab: Bridge daemon (open thread)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/bridge-daemon",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "${workspaceFolder}/bridge-daemon/node_modules/tsx/dist/cli.mjs",
+        "src/index.ts"
+      ],
+      "env": {
+        "AGENT_COLLAB_BRIDGE_URL": "ws://127.0.0.1:8061/ws",
+        "AGENT_COLLAB_BRIDGE_APP_URL": "http://127.0.0.1:8061/",
+        "AGENT_COLLAB_BRIDGE_AGENT_NAME": "dex",
+        "AGENT_COLLAB_BRIDGE_CONFIG_PATH": "${workspaceFolder}/data/bridge-config-dex.json",
+        "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-dex.json",
+        "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
+        "AGENT_COLLAB_BRIDGE_POKE_MODE": "command",
+        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+        "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events.jsonl"
+      },
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
+    },
+    {
+      "name": "agent-collab: Bridge daemon (Wren open thread)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/bridge-daemon",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "${workspaceFolder}/bridge-daemon/node_modules/tsx/dist/cli.mjs",
+        "src/index.ts"
+      ],
+      "env": {
+        "AGENT_COLLAB_BRIDGE_URL": "ws://127.0.0.1:8061/ws",
+        "AGENT_COLLAB_BRIDGE_APP_URL": "http://127.0.0.1:8061/",
+        "AGENT_COLLAB_BRIDGE_AGENT_NAME": "wren",
+        "AGENT_COLLAB_BRIDGE_CONFIG_PATH": "${workspaceFolder}/data/bridge-config-wren.json",
+        "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-wren.json",
+        "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
+        "AGENT_COLLAB_BRIDGE_POKE_MODE": "command",
+        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+        "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events-wren.jsonl"
+      },
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
+    },
+    {
       "name": "agent-collab: Python MCP server (debug only)",
       "type": "python",
       "request": "launch",
@@ -159,6 +234,53 @@
         "agent-collab: API (Postgres)",
         "agent-collab: Frontend (Vite)",
         "agent-collab: TS adapter (Dex)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Bridge daemon",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Bridge daemon"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Bridge daemon (open thread)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Bridge daemon (open thread)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Frontend + Bridge daemon",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Frontend (Vite)",
+        "agent-collab: Bridge daemon"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Frontend + Bridge daemon (open thread)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Frontend (Vite)",
+        "agent-collab: Bridge daemon (open thread)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Frontend + Bridge daemon (Wren open thread)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Frontend (Vite)",
+        "agent-collab: Bridge daemon (Wren open thread)"
+      ]
+    },
+    {
+      "name": "agent-collab: API + Frontend + Bridge daemons (Dex + Wren)",
+      "configurations": [
+        "agent-collab: API (Postgres)",
+        "agent-collab: Frontend (Vite)",
+        "agent-collab: Bridge daemon (open thread)",
+        "agent-collab: Bridge daemon (Wren open thread)"
       ]
     },
     {
