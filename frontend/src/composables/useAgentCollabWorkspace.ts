@@ -1,6 +1,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type {
+  DecisionLens,
+  DecisionLensOption,
+  DecisionLensSummary,
   DrawerArtifact,
   DrawerTab,
   FollowUpContext,
@@ -65,6 +68,36 @@ function normalizedArtifacts(value: string): string[] {
     .filter(Boolean);
 }
 
+function messageTime(message: MessageRecord): number {
+  return new Date(message.created_at).getTime();
+}
+
+function decisionScore(message: MessageRecord): number {
+  const summary = (message.summary || "").trim();
+  const details = (message.details || "").trim();
+  return summary.length + Math.min(details.length, 320) + (message.artifacts.length * 80);
+}
+
+function askScore(message: MessageRecord): number {
+  return ((message.action_requested || "").trim().length * 2) + Math.min((message.details || "").trim().length, 180);
+}
+
+function artifactScore(message: MessageRecord): number {
+  return (message.artifacts.length * 100) + Math.min((message.details || "").trim().length, 120);
+}
+
+function handoffScore(message: MessageRecord): number {
+  const summary = (message.summary || "").trim().toLowerCase();
+  const details = (message.details || "").trim().toLowerCase();
+  let score = 0;
+  if (summary.startsWith("created follow-up thread:")) score += 200;
+  if (details.includes("follow-up thread")) score += 80;
+  if (details.includes("handoff")) score += 60;
+  if (details.includes("review")) score += 40;
+  if (details.includes("take it from here")) score += 40;
+  return score;
+}
+
 export function useAgentCollabWorkspace() {
   const sessionConfig = ref<SessionConfig | null>(null);
   const threads = ref<ThreadRecord[]>([]);
@@ -79,6 +112,7 @@ export function useAgentCollabWorkspace() {
   const currentView = ref<ViewMode>("needs-input");
   const drawerOpen = ref(false);
   const drawerTab = ref<DrawerTab>("map");
+  const decisionLens = ref<DecisionLens>("all");
   const showNewThreadModal = ref(false);
   const followUpContext = ref<FollowUpContext | null>(null);
   const targetMessageId = ref<string | null>(null);
@@ -131,6 +165,36 @@ export function useAgentCollabWorkspace() {
       return { label: "with others", tone: "muted" };
     }
     return { label: "active", tone: "muted" };
+  }
+
+  function isDecisionMessage(message: MessageRecord): boolean {
+    const summary = (message.summary || "").trim();
+    const details = (message.details || "").trim();
+    return Boolean(
+      summary
+      && summary !== "No summary"
+      && (details.length >= 140 || summary.length >= 36 || message.artifacts.length > 0),
+    );
+  }
+
+  function isOpenAskMessage(message: MessageRecord): boolean {
+    return Boolean((message.action_requested || "").trim());
+  }
+
+  function isArtifactMessage(message: MessageRecord): boolean {
+    return message.artifacts.length > 0;
+  }
+
+  function isHandoffMessage(message: MessageRecord): boolean {
+    const summary = (message.summary || "").trim();
+    const details = (message.details || "").trim().toLowerCase();
+    return Boolean(
+      summary.startsWith("Created follow-up thread:")
+      || details.includes("follow-up thread")
+      || details.includes("handoff")
+      || details.includes("review")
+      || details.includes("take it from here"),
+    );
   }
 
   function buildThreadUrl(threadId: string, messageId: string | null = null): string {
@@ -407,7 +471,11 @@ export function useAgentCollabWorkspace() {
   }
 
   function focusTargetMessage(): void {
-    if (!targetMessageId.value) return;
+    const workspaceContent = document.querySelector(".workspace-content");
+    if (!targetMessageId.value) {
+      workspaceContent?.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
     const target = document.getElementById(`message-${targetMessageId.value}`);
     if (!target) return;
     target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -467,6 +535,7 @@ export function useAgentCollabWorkspace() {
   }
 
   const currentThread = computed(() => currentThreadDetail.value?.thread ?? null);
+  const currentMessages = computed(() => currentThreadDetail.value?.messages || []);
 
   const currentThreadContext = computed<ThreadContextLink>(() => {
     const thread = currentThread.value;
@@ -508,7 +577,7 @@ export function useAgentCollabWorkspace() {
   const drawerArtifacts = computed<DrawerArtifact[]>(() => {
     const seen = new Set<string>();
     const artifacts: DrawerArtifact[] = [];
-    for (const message of currentThreadDetail.value?.messages || []) {
+    for (const message of currentMessages.value) {
       for (const artifact of message.artifacts || []) {
         const key = `${artifact}:${message.id}`;
         if (seen.has(key)) continue;
@@ -526,7 +595,7 @@ export function useAgentCollabWorkspace() {
       { kind: "kickoff", title: "Thread opened", copy: thread.summary, at: thread.created_at, targetMessageId: null },
     ];
 
-    for (const message of currentThreadDetail.value?.messages || []) {
+    for (const message of currentMessages.value) {
       const summary = (message.summary || "").trim();
       const details = (message.details || "").trim();
 
@@ -576,6 +645,105 @@ export function useAgentCollabWorkspace() {
     return milestones;
   });
 
+  const decisionLensOptions = computed<DecisionLensOption[]>(() => {
+    const messages = currentMessages.value;
+    return [
+      { key: "all", label: "All", count: messages.length },
+      { key: "decisions", label: "Decisions", count: messages.filter(isDecisionMessage).length },
+      { key: "open-asks", label: "Open asks", count: messages.filter(isOpenAskMessage).length },
+      { key: "artifacts", label: "Artifacts", count: messages.filter(isArtifactMessage).length },
+      { key: "handoffs", label: "Handoffs", count: messages.filter(isHandoffMessage).length },
+    ];
+  });
+
+  const lensMessages = computed(() => {
+    const messages = [...currentMessages.value];
+    switch (decisionLens.value) {
+      case "decisions":
+        return messages
+          .filter(isDecisionMessage)
+          .sort((left, right) => decisionScore(right) - decisionScore(left) || messageTime(right) - messageTime(left));
+      case "open-asks":
+        return messages
+          .filter(isOpenAskMessage)
+          .sort((left, right) => askScore(right) - askScore(left) || messageTime(right) - messageTime(left));
+      case "artifacts":
+        return messages
+          .filter(isArtifactMessage)
+          .sort((left, right) => artifactScore(right) - artifactScore(left) || messageTime(right) - messageTime(left));
+      case "handoffs":
+        return messages
+          .filter(isHandoffMessage)
+          .sort((left, right) => handoffScore(right) - handoffScore(left) || messageTime(right) - messageTime(left));
+      case "all":
+      default:
+        return messages;
+    }
+  });
+
+  const lensEmptyCopy = computed(() => {
+    switch (decisionLens.value) {
+      case "decisions":
+        return "No decision-heavy messages in this thread yet.";
+      case "open-asks":
+        return "No open asks are currently captured in the thread.";
+      case "artifacts":
+        return "No artifact-bearing messages in this thread yet.";
+      case "handoffs":
+        return "No obvious handoff moments in this thread yet.";
+      case "all":
+      default:
+        return "No messages in this thread yet.";
+    }
+  });
+
+  const decisionLensSummary = computed<DecisionLensSummary>(() => {
+    const count = lensMessages.value.length;
+    switch (decisionLens.value) {
+      case "decisions":
+        return {
+          key: "decisions",
+          label: "Decisions",
+          description: "Pull the strongest decision points to the top so the thread reads like a distilled record.",
+          countLabel: `${count} decision${count === 1 ? "" : "s"}`,
+          emptyCopy: "No decision-heavy messages in this thread yet.",
+        };
+      case "open-asks":
+        return {
+          key: "open-asks",
+          label: "Open asks",
+          description: "Surface unresolved asks first so you can respond without rereading the whole thread.",
+          countLabel: `${count} open ask${count === 1 ? "" : "s"}`,
+          emptyCopy: "No open asks are currently captured in the thread.",
+        };
+      case "artifacts":
+        return {
+          key: "artifacts",
+          label: "Artifacts",
+          description: "Bias toward messages that carry references, files, and concrete implementation breadcrumbs.",
+          countLabel: `${count} artifact message${count === 1 ? "" : "s"}`,
+          emptyCopy: "No artifact-bearing messages in this thread yet.",
+        };
+      case "handoffs":
+        return {
+          key: "handoffs",
+          label: "Handoffs",
+          description: "Highlight moments where work was delegated, split, or explicitly passed along.",
+          countLabel: `${count} handoff${count === 1 ? "" : "s"}`,
+          emptyCopy: "No obvious handoff moments in this thread yet.",
+        };
+      case "all":
+      default:
+        return {
+          key: "all",
+          label: "All activity",
+          description: "Read the full thread chronologically with every decision, ask, artifact, and handoff intact.",
+          countLabel: `${count} message${count === 1 ? "" : "s"}`,
+          emptyCopy: "No messages in this thread yet.",
+        };
+    }
+  });
+
   watch([agentName, agentToken, agentAvatar, searchQuery, repoFilter, branchFilter, currentView], () => {
     persistSession();
   });
@@ -593,6 +761,10 @@ export function useAgentCollabWorkspace() {
     if (currentView.value === "archive") {
       drawerTab.value = "insights";
     }
+  });
+
+  watch(currentThreadId, () => {
+    decisionLens.value = "all";
   });
 
   function handleWindowKeydown(event: KeyboardEvent): void {
@@ -644,11 +816,16 @@ export function useAgentCollabWorkspace() {
     currentThreadId,
     currentView,
     defaultAvatarForAgent,
+    decisionLens,
+    decisionLensSummary,
+    decisionLensOptions,
     drawerArtifacts,
     drawerOpen,
     drawerTab,
     filteredThreads,
     filtersExpanded,
+    lensEmptyCopy,
+    lensMessages,
     followUpContext,
     jumpToMilestone,
     loadThreads,

@@ -113,7 +113,7 @@ function viewTitle(view: ViewMode): string {
             <span>{{ thread.created_by }}</span>
           </span>
           <span v-if="thread.repo">{{ thread.repo }}</span>
-          <span>{{ thread.message_count }} messages</span>
+          <span class="thread-meta-badge">{{ thread.message_count }} messages</span>
           <span v-if="unread[thread.id]" class="thread-unread">{{ unread[thread.id] }} new</span>
         </div>
       </button>

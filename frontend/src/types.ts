@@ -1,7 +1,8 @@
 export type WorkflowTone = "mine" | "theirs" | "muted";
-export type DrawerTab = "map" | "artifacts" | "insights";
+export type DrawerTab = "map" | "lenses" | "artifacts" | "insights";
 export type ViewMode = "needs-input" | "recent" | "pending" | "resolved" | "archive";
 export type ThemePreference = "system" | "light" | "dark";
+export type DecisionLens = "all" | "decisions" | "open-asks" | "artifacts" | "handoffs";
 
 export interface SessionConfig {
   default_agent_name: string;
@@ -100,4 +101,18 @@ export interface DrawerArtifact {
 export interface ThreadContextLink {
   parentThread: ThreadRecord | null;
   sourceMessage: MessageRecord | null;
+}
+
+export interface DecisionLensOption {
+  key: DecisionLens;
+  label: string;
+  count: number;
+}
+
+export interface DecisionLensSummary {
+  key: DecisionLens;
+  label: string;
+  description: string;
+  countLabel: string;
+  emptyCopy: string;
 }
