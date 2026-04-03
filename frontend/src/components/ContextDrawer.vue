@@ -122,7 +122,14 @@ function tabTitle(tab: DrawerTab): string {
               type="button"
               @click="emit('set-lens', lens.key)"
             >
-              <span>{{ lens.label }}</span>
+              <span>
+                {{ lens.label }}
+                <small v-if="lens.key === 'decisions'">Decision points first</small>
+                <small v-else-if="lens.key === 'open-asks'">Unresolved asks first</small>
+                <small v-else-if="lens.key === 'artifacts'">Reference-heavy messages</small>
+                <small v-else-if="lens.key === 'handoffs'">Delegation and split moments</small>
+                <small v-else>Full chronological thread</small>
+              </span>
               <span class="lens-drawer-count">{{ lens.count }}</span>
             </button>
           </div>

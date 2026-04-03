@@ -2,6 +2,8 @@
 import { computed } from "vue";
 
 import type {
+  DecisionLens,
+  DecisionLensSummary,
   MessageForm,
   MessageRecord,
   ThreadContextLink,
@@ -15,6 +17,8 @@ const props = defineProps<{
   currentThread: ThreadRecord | null;
   currentThreadContext: ThreadContextLink;
   threadDetail: ThreadDetail | null;
+  decisionLens: DecisionLens;
+  decisionLensSummary: DecisionLensSummary;
   lensMessages: MessageRecord[];
   messageForm: MessageForm;
   targetMessageId: string | null;
@@ -83,13 +87,26 @@ async function copyArtifact(value: string): Promise<void> {
     </header>
 
     <section class="thread-stream">
+      <section
+        v-if="decisionLens !== 'all'"
+        class="lens-summary-card"
+        :class="`lens-${decisionLens}`"
+      >
+        <div>
+          <div class="pane-eyebrow">Decision Lens</div>
+          <strong>{{ decisionLensSummary.label }}</strong>
+          <p>{{ decisionLensSummary.description }}</p>
+        </div>
+        <span class="lens-summary-count">{{ decisionLensSummary.countLabel }}</span>
+      </section>
+
       <section class="message-feed">
         <article
           v-for="message in lensMessages"
           :id="`message-${message.id}`"
           :key="message.id"
           class="message-card"
-          :class="{ targeted: targetMessageId === message.id }"
+          :class="[`lens-${decisionLens}`, { targeted: targetMessageId === message.id }]"
         >
           <div class="message-meta">
             <div class="message-author">

@@ -108,3 +108,11 @@ export interface DecisionLensOption {
   label: string;
   count: number;
 }
+
+export interface DecisionLensSummary {
+  key: DecisionLens;
+  label: string;
+  description: string;
+  countLabel: string;
+  emptyCopy: string;
+}

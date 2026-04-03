@@ -20,6 +20,7 @@ const {
   currentView,
   defaultAvatarForAgent,
   decisionLens,
+  decisionLensSummary,
   decisionLensOptions,
   drawerArtifacts,
   drawerOpen,
@@ -123,6 +124,8 @@ const {
         :current-thread="currentThread"
         :current-thread-context="currentThreadContext"
         :thread-detail="currentThreadDetail"
+        :decision-lens="decisionLens"
+        :decision-lens-summary="decisionLensSummary"
         :lens-messages="lensMessages"
         :message-form="messageForm"
         :target-message-id="targetMessageId"

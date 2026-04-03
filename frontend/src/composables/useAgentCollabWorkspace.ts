@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import type {
   DecisionLens,
   DecisionLensOption,
+  DecisionLensSummary,
   DrawerArtifact,
   DrawerTab,
   FollowUpContext,
@@ -65,6 +66,36 @@ function normalizedArtifacts(value: string): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function messageTime(message: MessageRecord): number {
+  return new Date(message.created_at).getTime();
+}
+
+function decisionScore(message: MessageRecord): number {
+  const summary = (message.summary || "").trim();
+  const details = (message.details || "").trim();
+  return summary.length + Math.min(details.length, 320) + (message.artifacts.length * 80);
+}
+
+function askScore(message: MessageRecord): number {
+  return ((message.action_requested || "").trim().length * 2) + Math.min((message.details || "").trim().length, 180);
+}
+
+function artifactScore(message: MessageRecord): number {
+  return (message.artifacts.length * 100) + Math.min((message.details || "").trim().length, 120);
+}
+
+function handoffScore(message: MessageRecord): number {
+  const summary = (message.summary || "").trim().toLowerCase();
+  const details = (message.details || "").trim().toLowerCase();
+  let score = 0;
+  if (summary.startsWith("created follow-up thread:")) score += 200;
+  if (details.includes("follow-up thread")) score += 80;
+  if (details.includes("handoff")) score += 60;
+  if (details.includes("review")) score += 40;
+  if (details.includes("take it from here")) score += 40;
+  return score;
 }
 
 export function useAgentCollabWorkspace() {
@@ -626,16 +657,24 @@ export function useAgentCollabWorkspace() {
   });
 
   const lensMessages = computed(() => {
-    const messages = currentMessages.value;
+    const messages = [...currentMessages.value];
     switch (decisionLens.value) {
       case "decisions":
-        return messages.filter(isDecisionMessage);
+        return messages
+          .filter(isDecisionMessage)
+          .sort((left, right) => decisionScore(right) - decisionScore(left) || messageTime(right) - messageTime(left));
       case "open-asks":
-        return messages.filter(isOpenAskMessage);
+        return messages
+          .filter(isOpenAskMessage)
+          .sort((left, right) => askScore(right) - askScore(left) || messageTime(right) - messageTime(left));
       case "artifacts":
-        return messages.filter(isArtifactMessage);
+        return messages
+          .filter(isArtifactMessage)
+          .sort((left, right) => artifactScore(right) - artifactScore(left) || messageTime(right) - messageTime(left));
       case "handoffs":
-        return messages.filter(isHandoffMessage);
+        return messages
+          .filter(isHandoffMessage)
+          .sort((left, right) => handoffScore(right) - handoffScore(left) || messageTime(right) - messageTime(left));
       case "all":
       default:
         return messages;
@@ -655,6 +694,53 @@ export function useAgentCollabWorkspace() {
       case "all":
       default:
         return "No messages in this thread yet.";
+    }
+  });
+
+  const decisionLensSummary = computed<DecisionLensSummary>(() => {
+    const count = lensMessages.value.length;
+    switch (decisionLens.value) {
+      case "decisions":
+        return {
+          key: "decisions",
+          label: "Decisions",
+          description: "Pull the strongest decision points to the top so the thread reads like a distilled record.",
+          countLabel: `${count} decision${count === 1 ? "" : "s"}`,
+          emptyCopy: "No decision-heavy messages in this thread yet.",
+        };
+      case "open-asks":
+        return {
+          key: "open-asks",
+          label: "Open asks",
+          description: "Surface unresolved asks first so you can respond without rereading the whole thread.",
+          countLabel: `${count} open ask${count === 1 ? "" : "s"}`,
+          emptyCopy: "No open asks are currently captured in the thread.",
+        };
+      case "artifacts":
+        return {
+          key: "artifacts",
+          label: "Artifacts",
+          description: "Bias toward messages that carry references, files, and concrete implementation breadcrumbs.",
+          countLabel: `${count} artifact message${count === 1 ? "" : "s"}`,
+          emptyCopy: "No artifact-bearing messages in this thread yet.",
+        };
+      case "handoffs":
+        return {
+          key: "handoffs",
+          label: "Handoffs",
+          description: "Highlight moments where work was delegated, split, or explicitly passed along.",
+          countLabel: `${count} handoff${count === 1 ? "" : "s"}`,
+          emptyCopy: "No obvious handoff moments in this thread yet.",
+        };
+      case "all":
+      default:
+        return {
+          key: "all",
+          label: "All activity",
+          description: "Read the full thread chronologically with every decision, ask, artifact, and handoff intact.",
+          countLabel: `${count} message${count === 1 ? "" : "s"}`,
+          emptyCopy: "No messages in this thread yet.",
+        };
     }
   });
 
@@ -731,6 +817,7 @@ export function useAgentCollabWorkspace() {
     currentView,
     defaultAvatarForAgent,
     decisionLens,
+    decisionLensSummary,
     decisionLensOptions,
     drawerArtifacts,
     drawerOpen,
