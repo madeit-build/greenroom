@@ -96,6 +96,28 @@ type NotifyAgentPlan = {
   selected_hosts: HostRegistrationRecord[];
 };
 
+type AgentDeliveryRecord = {
+  id: string;
+  agent_name: string;
+  host_id: string;
+  host_type: string;
+  reason: string;
+  summary: string;
+  details: string | null;
+  action_requested: string | null;
+  thread_id: string | null;
+  message_id: string | null;
+  thread_url: string | null;
+  required_capabilities: string[];
+  status: "pending" | "acknowledged";
+  created_at: string;
+  acknowledged_at: string | null;
+};
+
+type NotifyAgentResult = NotifyAgentPlan & {
+  deliveries: AgentDeliveryRecord[];
+};
+
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 const server = new McpServer({
@@ -587,7 +609,7 @@ server.registerTool(
     }
   },
   async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, fanout }) => {
-    const plan = await apiFetch<NotifyAgentPlan>(`/agents/${encodeURIComponent(agentName)}/notify`, {
+    const plan = await apiFetch<NotifyAgentPlan>(`/agents/${encodeURIComponent(agentName)}/notify/plan`, {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
@@ -605,6 +627,103 @@ server.registerTool(
     return {
       content: [{ type: "text", text: JSON.stringify(plan) }],
       structuredContent: plan
+    };
+  }
+);
+
+server.registerTool(
+  "notify_agent",
+  {
+    title: "Notify Agent",
+    description: "Persist a notify-agent request into the delivery queue for matching online hosts.",
+    inputSchema: {
+      agentName: z.string().min(1),
+      reason: z.string().min(1),
+      summary: z.string().min(1),
+      details: z.string().optional(),
+      actionRequested: z.string().optional(),
+      threadId: z.string().optional(),
+      messageId: z.string().optional(),
+      threadUrl: z.string().optional(),
+      requiredCapabilities: z.array(z.string()).optional(),
+      fanout: z.enum(["best", "all"]).optional()
+    }
+  },
+  async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, fanout }) => {
+    const result = await apiFetch<NotifyAgentResult>(`/agents/${encodeURIComponent(agentName)}/notify`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        reason,
+        summary,
+        details,
+        action_requested: actionRequested,
+        thread_id: threadId,
+        message_id: messageId,
+        thread_url: threadUrl,
+        required_capabilities: requiredCapabilities ?? [],
+        fanout: fanout ?? "best"
+      })
+    });
+    return {
+      content: [{ type: "text", text: JSON.stringify(result) }],
+      structuredContent: result
+    };
+  }
+);
+
+server.registerTool(
+  "list_agent_deliveries",
+  {
+    title: "List Agent Deliveries",
+    description: "List queued deliveries for an agent, optionally filtered by status or host.",
+    inputSchema: {
+      agentName: z.string().optional(),
+      status: z.enum(["pending", "acknowledged"]).optional(),
+      hostId: z.string().optional()
+    }
+  },
+  async ({ agentName, status, hostId }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (hostId) params.set("host_id", hostId);
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    const deliveries = await apiFetch<AgentDeliveryRecord[]>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries${suffix}`,
+      { headers: authHeaders() }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(deliveries) }],
+      structuredContent: { deliveries }
+    };
+  }
+);
+
+server.registerTool(
+  "acknowledge_delivery",
+  {
+    title: "Acknowledge Delivery",
+    description: "Acknowledge one queued delivery for the current agent.",
+    inputSchema: {
+      deliveryId: z.string().min(1),
+      hostId: z.string().optional(),
+      agentName: z.string().optional()
+    }
+  },
+  async ({ deliveryId, hostId, agentName }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const suffix = hostId ? `?host_id=${encodeURIComponent(hostId)}` : "";
+    const delivery = await apiFetch<AgentDeliveryRecord>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/ack${suffix}`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(delivery) }],
+      structuredContent: delivery
     };
   }
 );

@@ -7,6 +7,7 @@ ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
 HostStatus = Literal["online", "offline"]
+DeliveryStatus = Literal["pending", "acknowledged"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -203,3 +204,25 @@ class NotifyAgentPlan(BaseModel):
     fanout: Literal["best", "all"] = "best"
     matched_host_count: int = 0
     selected_hosts: list[HostRegistrationRecord] = Field(default_factory=list)
+
+
+class AgentDeliveryRecord(BaseModel):
+    id: str
+    agent_name: MessageAuthor
+    host_id: str
+    host_type: str
+    reason: str
+    summary: str
+    details: str | None = None
+    action_requested: str | None = None
+    thread_id: str | None = None
+    message_id: str | None = None
+    thread_url: str | None = None
+    required_capabilities: list[str] = Field(default_factory=list)
+    status: DeliveryStatus = "pending"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    acknowledged_at: datetime | None = None
+
+
+class NotifyAgentResult(NotifyAgentPlan):
+    deliveries: list[AgentDeliveryRecord] = Field(default_factory=list)

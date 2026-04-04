@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
+    AgentDeliveryRecord,
     BridgeEventRecord,
     BridgeRuntimeConfigRecord,
     BridgeStatusRecord,
@@ -17,6 +18,7 @@ from agent_collab.models import (
     MessageAuthor,
     MessageRecord,
     NotifyAgentPlan,
+    NotifyAgentResult,
     NotifyAgentRequest,
     PresenceHeartbeatRequest,
     PresenceRecord,
@@ -104,6 +106,10 @@ async def broadcast_presence_updated(presence: PresenceRecord) -> None:
 
 async def broadcast_host_change() -> None:
     await _broadcast({"type": "host.changed"})
+
+
+async def broadcast_delivery_change() -> None:
+    await _broadcast({"type": "delivery.changed"})
 
 
 async def _broadcast(payload: dict[str, Any]) -> None:
@@ -203,7 +209,7 @@ async def heartbeat_host_registration(
     return host
 
 
-@app.post("/agents/{agent_name}/notify", response_model=NotifyAgentPlan)
+@app.post("/agents/{agent_name}/notify/plan", response_model=NotifyAgentPlan)
 def plan_agent_notification(
     agent_name: str,
     request: NotifyAgentRequest,
@@ -230,6 +236,47 @@ def plan_agent_notification(
         matched_host_count=len(hosts),
         selected_hosts=selected_hosts,
     )
+
+
+@app.post("/agents/{agent_name}/notify", response_model=NotifyAgentResult)
+async def notify_agent(
+    agent_name: str,
+    request: NotifyAgentRequest,
+    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> NotifyAgentResult:
+    plan, deliveries = store.enqueue_agent_notification(
+        agent_name=agent_name,
+        request=request,
+        ttl_seconds=PRESENCE_TTL_SECONDS,
+    )
+    if deliveries:
+        await broadcast_delivery_change()
+    return NotifyAgentResult(**plan.model_dump(), deliveries=deliveries)
+
+
+@app.get("/agents/{agent_name}/deliveries", response_model=list[AgentDeliveryRecord])
+def list_agent_deliveries(
+    agent_name: str,
+    status: str | None = Query(default=None, pattern="^(pending|acknowledged)$"),
+    host_id: str | None = Query(default=None),
+) -> list[AgentDeliveryRecord]:
+    return store.list_agent_deliveries(agent_name=agent_name, status=status, host_id=host_id)
+
+
+@app.post("/agents/{agent_name}/deliveries/{delivery_id}/ack", response_model=AgentDeliveryRecord)
+async def acknowledge_agent_delivery(
+    agent_name: str,
+    delivery_id: str,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    host_id: str | None = Query(default=None),
+) -> AgentDeliveryRecord:
+    if agent_name != current_agent_name:
+        raise HTTPException(status_code=403, detail="Agent identity mismatch.")
+    delivery = store.acknowledge_agent_delivery(delivery_id, agent_name=agent_name, host_id=host_id)
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="Delivery not found.")
+    await broadcast_delivery_change()
+    return delivery
 
 
 @app.post("/threads", response_model=ThreadRecord)

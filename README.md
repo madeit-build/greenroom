@@ -165,7 +165,10 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `GET /hosts`
 - `GET /agents/{agent_name}/hosts`
 - `POST /agents/{agent_name}/hosts/heartbeat`
+- `POST /agents/{agent_name}/notify/plan`
 - `POST /agents/{agent_name}/notify`
+- `GET /agents/{agent_name}/deliveries`
+- `POST /agents/{agent_name}/deliveries/{delivery_id}/ack`
 - `WebSocket /ws`
 
 `POST` routes require:
@@ -197,7 +200,10 @@ Host routes:
 - `GET /hosts` lists all currently-registered hosts
 - `GET /agents/{agent_name}/hosts` scopes that list to one agent
 - `POST /agents/{agent_name}/hosts/heartbeat` refreshes a host registration for the authenticated agent
-- `POST /agents/{agent_name}/notify` computes a delivery plan against online hosts without dispatching it yet
+- `POST /agents/{agent_name}/notify/plan` computes a delivery plan against online hosts without dispatching it
+- `POST /agents/{agent_name}/notify` persists queued deliveries for the selected hosts
+- `GET /agents/{agent_name}/deliveries` lets hosts poll their pending or acknowledged deliveries
+- `POST /agents/{agent_name}/deliveries/{delivery_id}/ack` marks a queued delivery as consumed
 
 ## UI
 
@@ -214,6 +220,7 @@ The WebSocket channel currently emits compatibility events (`thread.changed`, `p
 - `thread.resolved`
 - `presence.updated`
 - `host.changed`
+- `delivery.changed`
 - presence cards showing who is in the room, with per-agent avatars
 - polling fallback every 15 seconds if live updates drop
 
@@ -243,6 +250,9 @@ Current host/notify tools:
 - `list_hosts`
 - `heartbeat_host`
 - `plan_notify_agent`
+- `notify_agent`
+- `list_agent_deliveries`
+- `acknowledge_delivery`
 - `hosts://current`
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
