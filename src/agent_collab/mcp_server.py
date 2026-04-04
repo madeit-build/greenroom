@@ -320,6 +320,70 @@ def plan_notify_agent(
     }
 
 
+@mcp.tool()
+def notify_agent(
+    agent_name: str,
+    reason: str,
+    summary: str,
+    details: str | None = None,
+    action_requested: str | None = None,
+    thread_id: str | None = None,
+    message_id: str | None = None,
+    thread_url: str | None = None,
+    required_capabilities: list[str] | None = None,
+    fanout: Literal["best", "all"] = "best",
+) -> dict:
+    """Persist a notify-agent request into the delivery queue for matching online hosts."""
+    request = NotifyAgentRequest(
+        reason=reason,
+        summary=summary,
+        details=details,
+        action_requested=action_requested,
+        thread_id=thread_id,
+        message_id=message_id,
+        thread_url=thread_url,
+        required_capabilities=required_capabilities or [],
+        fanout=fanout,
+    )
+    plan, deliveries = store.enqueue_agent_notification(
+        agent_name=_normalize_author(agent_name),
+        request=request,
+        ttl_seconds=PRESENCE_TTL_SECONDS,
+    )
+    return {
+        **plan.model_dump(mode="json"),
+        "deliveries": [delivery.model_dump(mode="json") for delivery in deliveries],
+    }
+
+
+@mcp.tool()
+def list_agent_deliveries(
+    agent_name: str = MCP_AGENT_NAME,
+    status: Literal["pending", "acknowledged"] | None = None,
+    host_id: str | None = None,
+) -> dict:
+    """List queued deliveries for an agent, optionally filtered by status or host."""
+    deliveries = store.list_agent_deliveries(
+        agent_name=_normalize_author(agent_name),
+        status=status,
+        host_id=host_id,
+    )
+    return {"deliveries": [delivery.model_dump(mode="json") for delivery in deliveries]}
+
+
+@mcp.tool()
+def acknowledge_delivery(delivery_id: str, host_id: str | None = None, agent_name: str = MCP_AGENT_NAME) -> dict:
+    """Acknowledge one queued delivery for the current agent."""
+    delivery = store.acknowledge_agent_delivery(
+        delivery_id,
+        agent_name=_normalize_author(agent_name),
+        host_id=host_id,
+    )
+    if delivery is None:
+        raise ValueError(f"delivery not found: {delivery_id}")
+    return delivery.model_dump(mode="json")
+
+
 if __name__ == "__main__":
     _start_heartbeat()
     atexit.register(_stop_heartbeat_loop)

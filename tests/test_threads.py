@@ -474,6 +474,71 @@ def test_host_registration_and_notify_plan(tmp_path: Path) -> None:
     assert [host["host_id"] for host in fanout_plan.json()["selected_hosts"]] == ["terminal-1", "browser-local"]
 
 
+def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "browser-local",
+            "host_type": "browser",
+            "capabilities": ["notify", "open_thread_url"],
+            "priority": 50,
+        },
+        headers=dex_headers,
+    )
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "terminal-1",
+            "host_type": "terminal",
+            "capabilities": ["notify", "inject_turn"],
+            "priority": 10,
+        },
+        headers=dex_headers,
+    )
+
+    notify_response = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex on this now.",
+            "required_capabilities": ["notify"],
+            "fanout": "all",
+            "thread_id": "thread-1",
+        },
+        headers=wren_headers,
+    )
+    assert notify_response.status_code == 200
+    payload = notify_response.json()
+    assert payload["matched_host_count"] == 2
+    assert [host["host_id"] for host in payload["selected_hosts"]] == ["terminal-1", "browser-local"]
+    assert [delivery["host_id"] for delivery in payload["deliveries"]] == ["terminal-1", "browser-local"]
+    assert all(delivery["status"] == "pending" for delivery in payload["deliveries"])
+
+    pending_deliveries = client.get("/agents/dex/deliveries", params={"status": "pending"})
+    assert pending_deliveries.status_code == 200
+    assert len(pending_deliveries.json()) == 2
+
+    terminal_pending = client.get("/agents/dex/deliveries", params={"host_id": "terminal-1", "status": "pending"})
+    assert terminal_pending.status_code == 200
+    assert len(terminal_pending.json()) == 1
+
+    ack_response = client.post(
+        f"/agents/dex/deliveries/{terminal_pending.json()[0]['id']}/ack",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert ack_response.status_code == 200
+    assert ack_response.json()["status"] == "acknowledged"
+    assert ack_response.json()["acknowledged_at"] is not None
+
+    pending_after_ack = client.get("/agents/dex/deliveries", params={"status": "pending"})
+    assert len(pending_after_ack.json()) == 1
+
+
 def test_bridge_config_round_trip(tmp_path: Path) -> None:
     client = build_client(tmp_path)
 

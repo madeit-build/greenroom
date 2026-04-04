@@ -7,11 +7,14 @@ from typing import Iterator, Protocol
 from uuid import uuid4
 
 from agent_collab.models import (
+    AgentDeliveryRecord,
     HostHeartbeatRequest,
     HostRegistrationRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    NotifyAgentPlan,
+    NotifyAgentRequest,
     PresenceClientType,
     PresenceHeartbeatRequest,
     PresenceRecord,
@@ -78,6 +81,27 @@ class CollaborationStoreProtocol(Protocol):
         request: HostHeartbeatRequest,
     ) -> HostRegistrationRecord: ...
     def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]: ...
+    def enqueue_agent_notification(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: NotifyAgentRequest,
+        ttl_seconds: int,
+    ) -> tuple[NotifyAgentPlan, list[AgentDeliveryRecord]]: ...
+    def list_agent_deliveries(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        status: str | None = None,
+        host_id: str | None = None,
+    ) -> list[AgentDeliveryRecord]: ...
+    def acknowledge_agent_delivery(
+        self,
+        delivery_id: str,
+        *,
+        agent_name: MessageAuthor,
+        host_id: str | None = None,
+    ) -> AgentDeliveryRecord | None: ...
 
 
 class CollaborationStore:
@@ -182,6 +206,27 @@ class CollaborationStore:
 
                 CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
                 ON agent_hosts(agent_name, last_seen_at DESC);
+
+                CREATE TABLE IF NOT EXISTS agent_deliveries (
+                    id TEXT PRIMARY KEY,
+                    agent_name TEXT NOT NULL,
+                    host_id TEXT NOT NULL,
+                    host_type TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    details TEXT,
+                    action_requested TEXT,
+                    thread_id TEXT,
+                    message_id TEXT,
+                    thread_url TEXT,
+                    required_capabilities_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    acknowledged_at TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
+                ON agent_deliveries(agent_name, status, created_at DESC);
                 """
             )
 
@@ -264,6 +309,34 @@ class CollaborationStore:
                 """
                 CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
                 ON agent_hosts(agent_name, last_seen_at DESC)
+                """
+            )
+        if "agent_deliveries" not in host_tables:
+            connection.execute(
+                """
+                CREATE TABLE agent_deliveries (
+                    id TEXT PRIMARY KEY,
+                    agent_name TEXT NOT NULL,
+                    host_id TEXT NOT NULL,
+                    host_type TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    details TEXT,
+                    action_requested TEXT,
+                    thread_id TEXT,
+                    message_id TEXT,
+                    thread_url TEXT,
+                    required_capabilities_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    acknowledged_at TEXT
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
+                ON agent_deliveries(agent_name, status, created_at DESC)
                 """
             )
 
@@ -705,6 +778,135 @@ class CollaborationStore:
             rows = connection.execute(query, params).fetchall()
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
 
+    def enqueue_agent_notification(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: NotifyAgentRequest,
+        ttl_seconds: int,
+    ) -> tuple[NotifyAgentPlan, list[AgentDeliveryRecord]]:
+        hosts = [
+            host
+            for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
+            if host.status == "online"
+            and all(capability in host.capabilities for capability in request.required_capabilities)
+        ]
+        selected_hosts = hosts if request.fanout == "all" else hosts[:1]
+        created_at = datetime.now(UTC)
+        deliveries: list[AgentDeliveryRecord] = []
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            for host in selected_hosts:
+                delivery = AgentDeliveryRecord(
+                    id=str(uuid4()),
+                    agent_name=agent_name,
+                    host_id=host.host_id,
+                    host_type=host.host_type,
+                    reason=request.reason,
+                    summary=request.summary,
+                    details=request.details,
+                    action_requested=request.action_requested,
+                    thread_id=request.thread_id,
+                    message_id=request.message_id,
+                    thread_url=request.thread_url,
+                    required_capabilities=request.required_capabilities,
+                    status="pending",
+                    created_at=created_at,
+                    acknowledged_at=None,
+                )
+                connection.execute(
+                    """
+                    INSERT INTO agent_deliveries (
+                        id, agent_name, host_id, host_type, reason, summary, details, action_requested,
+                        thread_id, message_id, thread_url, required_capabilities_json, status, created_at, acknowledged_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        delivery.id,
+                        delivery.agent_name,
+                        delivery.host_id,
+                        delivery.host_type,
+                        delivery.reason,
+                        delivery.summary,
+                        delivery.details,
+                        delivery.action_requested,
+                        delivery.thread_id,
+                        delivery.message_id,
+                        delivery.thread_url,
+                        json.dumps(delivery.required_capabilities),
+                        delivery.status,
+                        delivery.created_at.isoformat(),
+                        delivery.acknowledged_at,
+                    ),
+                )
+                deliveries.append(delivery)
+        return (
+            NotifyAgentPlan(
+                agent_name=agent_name,
+                reason=request.reason,
+                summary=request.summary,
+                details=request.details,
+                action_requested=request.action_requested,
+                thread_id=request.thread_id,
+                message_id=request.message_id,
+                thread_url=request.thread_url,
+                required_capabilities=request.required_capabilities,
+                fanout=request.fanout,
+                matched_host_count=len(hosts),
+                selected_hosts=selected_hosts,
+            ),
+            deliveries,
+        )
+
+    def list_agent_deliveries(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        status: str | None = None,
+        host_id: str | None = None,
+    ) -> list[AgentDeliveryRecord]:
+        query = "SELECT * FROM agent_deliveries WHERE agent_name = ?"
+        params: list[object] = [agent_name]
+        if status is not None:
+            query += " AND status = ?"
+            params.append(status)
+        if host_id is not None:
+            query += " AND host_id = ?"
+            params.append(host_id)
+        query += " ORDER BY created_at DESC"
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            rows = connection.execute(query, params).fetchall()
+        return [self._row_to_delivery(row) for row in rows]
+
+    def acknowledge_agent_delivery(
+        self,
+        delivery_id: str,
+        *,
+        agent_name: MessageAuthor,
+        host_id: str | None = None,
+    ) -> AgentDeliveryRecord | None:
+        now = datetime.now(UTC)
+        query = """
+            UPDATE agent_deliveries
+            SET status = 'acknowledged', acknowledged_at = ?
+            WHERE id = ?
+              AND agent_name = ?
+              AND status = 'pending'
+        """
+        params: list[object] = [now.isoformat(), delivery_id, agent_name]
+        if host_id is not None:
+            query += " AND host_id = ?"
+            params.append(host_id)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            updated = connection.execute(query, params)
+            if updated.rowcount != 1:
+                return None
+            row = connection.execute("SELECT * FROM agent_deliveries WHERE id = ?", (delivery_id,)).fetchone()
+        return self._row_to_delivery(row) if row is not None else None
+
     @staticmethod
     def _row_to_thread(row: sqlite3.Row) -> ThreadRecord:
         latest_message_text = row["latest_message_text"] if "latest_message_text" in row.keys() else ""
@@ -776,6 +978,26 @@ class CollaborationStore:
             priority=row["priority"],
             last_seen_at=last_seen_at,
             status=status,
+        )
+
+    @staticmethod
+    def _row_to_delivery(row: sqlite3.Row) -> AgentDeliveryRecord:
+        return AgentDeliveryRecord(
+            id=row["id"],
+            agent_name=row["agent_name"],
+            host_id=row["host_id"],
+            host_type=row["host_type"],
+            reason=row["reason"],
+            summary=row["summary"],
+            details=row["details"],
+            action_requested=row["action_requested"],
+            thread_id=row["thread_id"],
+            message_id=row["message_id"],
+            thread_url=row["thread_url"],
+            required_capabilities=json.loads(row["required_capabilities_json"]) if row["required_capabilities_json"] else [],
+            status=row["status"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            acknowledged_at=datetime.fromisoformat(row["acknowledged_at"]) if row["acknowledged_at"] else None,
         )
 
     @staticmethod

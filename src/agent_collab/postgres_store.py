@@ -7,11 +7,14 @@ import psycopg
 from psycopg.rows import dict_row
 
 from agent_collab.models import (
+    AgentDeliveryRecord,
     HostHeartbeatRequest,
     HostRegistrationRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    NotifyAgentPlan,
+    NotifyAgentRequest,
     PresenceHeartbeatRequest,
     PresenceRecord,
     ResolveThreadRequest,
@@ -148,6 +151,33 @@ class PostgresCollaborationStore:
                     """
                     CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
                     ON agent_hosts(agent_name, last_seen_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_deliveries (
+                        id TEXT PRIMARY KEY,
+                        agent_name TEXT NOT NULL,
+                        host_id TEXT NOT NULL,
+                        host_type TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        details TEXT,
+                        action_requested TEXT,
+                        thread_id TEXT,
+                        message_id TEXT,
+                        thread_url TEXT,
+                        required_capabilities_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        status TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        acknowledged_at TIMESTAMPTZ
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
+                    ON agent_deliveries(agent_name, status, created_at DESC)
                     """
                 )
                 cursor.execute(
@@ -633,6 +663,140 @@ class PostgresCollaborationStore:
                 rows = cursor.fetchall()
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
 
+    def enqueue_agent_notification(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: NotifyAgentRequest,
+        ttl_seconds: int,
+    ) -> tuple[NotifyAgentPlan, list[AgentDeliveryRecord]]:
+        hosts = [
+            host
+            for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
+            if host.status == "online"
+            and all(capability in host.capabilities for capability in request.required_capabilities)
+        ]
+        selected_hosts = hosts if request.fanout == "all" else hosts[:1]
+        created_at = datetime.now(UTC)
+        deliveries: list[AgentDeliveryRecord] = []
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                for host in selected_hosts:
+                    delivery = AgentDeliveryRecord(
+                        id=str(uuid4()),
+                        agent_name=agent_name,
+                        host_id=host.host_id,
+                        host_type=host.host_type,
+                        reason=request.reason,
+                        summary=request.summary,
+                        details=request.details,
+                        action_requested=request.action_requested,
+                        thread_id=request.thread_id,
+                        message_id=request.message_id,
+                        thread_url=request.thread_url,
+                        required_capabilities=request.required_capabilities,
+                        status="pending",
+                        created_at=created_at,
+                        acknowledged_at=None,
+                    )
+                    cursor.execute(
+                        """
+                        INSERT INTO agent_deliveries (
+                            id, agent_name, host_id, host_type, reason, summary, details, action_requested,
+                            thread_id, message_id, thread_url, required_capabilities_json, status, created_at, acknowledged_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+                        """,
+                        (
+                            delivery.id,
+                            delivery.agent_name,
+                            delivery.host_id,
+                            delivery.host_type,
+                            delivery.reason,
+                            delivery.summary,
+                            delivery.details,
+                            delivery.action_requested,
+                            delivery.thread_id,
+                            delivery.message_id,
+                            delivery.thread_url,
+                            json.dumps(delivery.required_capabilities),
+                            delivery.status,
+                            delivery.created_at,
+                            delivery.acknowledged_at,
+                        ),
+                    )
+                    deliveries.append(delivery)
+            connection.commit()
+        return (
+            NotifyAgentPlan(
+                agent_name=agent_name,
+                reason=request.reason,
+                summary=request.summary,
+                details=request.details,
+                action_requested=request.action_requested,
+                thread_id=request.thread_id,
+                message_id=request.message_id,
+                thread_url=request.thread_url,
+                required_capabilities=request.required_capabilities,
+                fanout=request.fanout,
+                matched_host_count=len(hosts),
+                selected_hosts=selected_hosts,
+            ),
+            deliveries,
+        )
+
+    def list_agent_deliveries(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        status: str | None = None,
+        host_id: str | None = None,
+    ) -> list[AgentDeliveryRecord]:
+        query = "SELECT * FROM agent_deliveries WHERE agent_name = %s"
+        params: list[Any] = [agent_name]
+        if status is not None:
+            query += " AND status = %s"
+            params.append(status)
+        if host_id is not None:
+            query += " AND host_id = %s"
+            params.append(host_id)
+        query += " ORDER BY created_at DESC"
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                rows = cursor.fetchall()
+        return [self._row_to_delivery(row) for row in rows]
+
+    def acknowledge_agent_delivery(
+        self,
+        delivery_id: str,
+        *,
+        agent_name: MessageAuthor,
+        host_id: str | None = None,
+    ) -> AgentDeliveryRecord | None:
+        now = datetime.now(UTC)
+        query = """
+            UPDATE agent_deliveries
+            SET status = 'acknowledged', acknowledged_at = %s
+            WHERE id = %s
+              AND agent_name = %s
+              AND status = 'pending'
+        """
+        params: list[Any] = [now, delivery_id, agent_name]
+        if host_id is not None:
+            query += " AND host_id = %s"
+            params.append(host_id)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                if cursor.rowcount != 1:
+                    connection.rollback()
+                    return None
+                cursor.execute("SELECT * FROM agent_deliveries WHERE id = %s", (delivery_id,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_delivery(row) if row is not None else None
+
     @staticmethod
     def _row_to_thread(row: dict[str, Any]) -> ThreadRecord:
         latest_message_mentions, latest_message_has_broadcast = extract_explicit_mentions(row.get("latest_message_text") or "")
@@ -705,6 +869,26 @@ class PostgresCollaborationStore:
             priority=row["priority"],
             last_seen_at=last_seen_at,
             status=status,
+        )
+
+    @staticmethod
+    def _row_to_delivery(row: dict[str, Any]) -> AgentDeliveryRecord:
+        return AgentDeliveryRecord(
+            id=row["id"],
+            agent_name=row["agent_name"],
+            host_id=row["host_id"],
+            host_type=row["host_type"],
+            reason=row["reason"],
+            summary=row["summary"],
+            details=row["details"],
+            action_requested=row["action_requested"],
+            thread_id=row["thread_id"],
+            message_id=row["message_id"],
+            thread_url=row["thread_url"],
+            required_capabilities=row["required_capabilities_json"] or [],
+            status=row["status"],
+            created_at=row["created_at"],
+            acknowledged_at=row["acknowledged_at"],
         )
 
     @staticmethod
