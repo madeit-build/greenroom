@@ -7,7 +7,7 @@ ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
 HostStatus = Literal["online", "offline"]
-DeliveryStatus = Literal["pending", "acknowledged"]
+DeliveryStatus = Literal["pending", "claimed", "acknowledged"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -221,6 +221,7 @@ class AgentDeliveryRecord(BaseModel):
     required_capabilities: list[str] = Field(default_factory=list)
     status: DeliveryStatus = "pending"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    claimed_at: datetime | None = None
     acknowledged_at: datetime | None = None
 
 

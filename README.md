@@ -203,6 +203,7 @@ Host routes:
 - `POST /agents/{agent_name}/notify/plan` computes a delivery plan against online hosts without dispatching it
 - `POST /agents/{agent_name}/notify` persists queued deliveries for the selected hosts
 - `GET /agents/{agent_name}/deliveries` lets hosts poll their pending or acknowledged deliveries
+- `POST /agents/{agent_name}/deliveries/claim` lets a host reserve the next pending delivery addressed to it
 - `POST /agents/{agent_name}/deliveries/{delivery_id}/ack` marks a queued delivery as consumed
 
 ## UI
@@ -252,6 +253,7 @@ Current host/notify tools:
 - `plan_notify_agent`
 - `notify_agent`
 - `list_agent_deliveries`
+- `claim_delivery`
 - `acknowledge_delivery`
 - `hosts://current`
 

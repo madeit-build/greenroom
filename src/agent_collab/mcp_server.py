@@ -359,7 +359,7 @@ def notify_agent(
 @mcp.tool()
 def list_agent_deliveries(
     agent_name: str = MCP_AGENT_NAME,
-    status: Literal["pending", "acknowledged"] | None = None,
+    status: Literal["pending", "claimed", "acknowledged"] | None = None,
     host_id: str | None = None,
 ) -> dict:
     """List queued deliveries for an agent, optionally filtered by status or host."""
@@ -369,6 +369,18 @@ def list_agent_deliveries(
         host_id=host_id,
     )
     return {"deliveries": [delivery.model_dump(mode="json") for delivery in deliveries]}
+
+
+@mcp.tool()
+def claim_delivery(host_id: str, agent_name: str = MCP_AGENT_NAME) -> dict:
+    """Claim the next pending delivery for a specific host."""
+    delivery = store.claim_agent_delivery(
+        agent_name=_normalize_author(agent_name),
+        host_id=host_id,
+    )
+    if delivery is None:
+        raise ValueError(f"no pending delivery found for host: {host_id}")
+    return delivery.model_dump(mode="json")
 
 
 @mcp.tool()

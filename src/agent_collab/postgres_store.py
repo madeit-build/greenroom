@@ -170,6 +170,7 @@ class PostgresCollaborationStore:
                         required_capabilities_json JSONB NOT NULL DEFAULT '[]'::jsonb,
                         status TEXT NOT NULL,
                         created_at TIMESTAMPTZ NOT NULL,
+                        claimed_at TIMESTAMPTZ,
                         acknowledged_at TIMESTAMPTZ
                     )
                     """
@@ -178,6 +179,12 @@ class PostgresCollaborationStore:
                     """
                     CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
                     ON agent_deliveries(agent_name, status, created_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE agent_deliveries
+                    ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ
                     """
                 )
                 cursor.execute(
@@ -697,15 +704,16 @@ class PostgresCollaborationStore:
                         required_capabilities=request.required_capabilities,
                         status="pending",
                         created_at=created_at,
+                        claimed_at=None,
                         acknowledged_at=None,
                     )
                     cursor.execute(
                         """
                         INSERT INTO agent_deliveries (
                             id, agent_name, host_id, host_type, reason, summary, details, action_requested,
-                            thread_id, message_id, thread_url, required_capabilities_json, status, created_at, acknowledged_at
+                            thread_id, message_id, thread_url, required_capabilities_json, status, created_at, claimed_at, acknowledged_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
                         """,
                         (
                             delivery.id,
@@ -722,6 +730,7 @@ class PostgresCollaborationStore:
                             json.dumps(delivery.required_capabilities),
                             delivery.status,
                             delivery.created_at,
+                            delivery.claimed_at,
                             delivery.acknowledged_at,
                         ),
                     )
@@ -780,7 +789,7 @@ class PostgresCollaborationStore:
             SET status = 'acknowledged', acknowledged_at = %s
             WHERE id = %s
               AND agent_name = %s
-              AND status = 'pending'
+              AND status IN ('pending', 'claimed')
         """
         params: list[Any] = [now, delivery_id, agent_name]
         if host_id is not None:
@@ -793,6 +802,42 @@ class PostgresCollaborationStore:
                     connection.rollback()
                     return None
                 cursor.execute("SELECT * FROM agent_deliveries WHERE id = %s", (delivery_id,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_delivery(row) if row is not None else None
+
+    def claim_agent_delivery(self, *, agent_name: MessageAuthor, host_id: str) -> AgentDeliveryRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM agent_deliveries
+                    WHERE agent_name = %s
+                      AND host_id = %s
+                      AND status = 'pending'
+                    ORDER BY created_at ASC
+                    LIMIT 1
+                    """,
+                    (agent_name, host_id),
+                )
+                candidate = cursor.fetchone()
+                if candidate is None:
+                    return None
+                cursor.execute(
+                    """
+                    UPDATE agent_deliveries
+                    SET status = 'claimed', claimed_at = %s
+                    WHERE id = %s
+                      AND status = 'pending'
+                    """,
+                    (now, candidate["id"]),
+                )
+                if cursor.rowcount != 1:
+                    connection.rollback()
+                    return None
+                cursor.execute("SELECT * FROM agent_deliveries WHERE id = %s", (candidate["id"],))
                 row = cursor.fetchone()
             connection.commit()
         return self._row_to_delivery(row) if row is not None else None
@@ -888,6 +933,7 @@ class PostgresCollaborationStore:
             required_capabilities=row["required_capabilities_json"] or [],
             status=row["status"],
             created_at=row["created_at"],
+            claimed_at=row["claimed_at"],
             acknowledged_at=row["acknowledged_at"],
         )
 

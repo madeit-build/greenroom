@@ -111,6 +111,7 @@ type AgentDeliveryRecord = {
   required_capabilities: string[];
   status: "pending" | "acknowledged";
   created_at: string;
+  claimed_at: string | null;
   acknowledged_at: string | null;
 };
 
@@ -679,7 +680,7 @@ server.registerTool(
     description: "List queued deliveries for an agent, optionally filtered by status or host.",
     inputSchema: {
       agentName: z.string().optional(),
-      status: z.enum(["pending", "acknowledged"]).optional(),
+      status: z.enum(["pending", "claimed", "acknowledged"]).optional(),
       hostId: z.string().optional()
     }
   },
@@ -696,6 +697,32 @@ server.registerTool(
     return {
       content: [{ type: "text", text: JSON.stringify(deliveries) }],
       structuredContent: { deliveries }
+    };
+  }
+);
+
+server.registerTool(
+  "claim_delivery",
+  {
+    title: "Claim Delivery",
+    description: "Claim the next pending delivery for a specific host.",
+    inputSchema: {
+      hostId: z.string().min(1),
+      agentName: z.string().optional()
+    }
+  },
+  async ({ hostId, agentName }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const delivery = await apiFetch<AgentDeliveryRecord>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(delivery) }],
+      structuredContent: delivery
     };
   }
 );

@@ -539,6 +539,63 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
     assert len(pending_after_ack.json()) == 1
 
 
+def test_host_can_claim_then_ack_delivery(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "terminal-1",
+            "host_type": "terminal",
+            "capabilities": ["notify", "inject_turn"],
+            "priority": 10,
+        },
+        headers=dex_headers,
+    )
+
+    notify_response = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex.",
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+    assert notify_response.status_code == 200
+    assert notify_response.json()["deliveries"][0]["status"] == "pending"
+
+    claim_response = client.post(
+        "/agents/dex/deliveries/claim",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert claim_response.status_code == 200
+    assert claim_response.json()["status"] == "claimed"
+    assert claim_response.json()["claimed_at"] is not None
+
+    claimed_list = client.get("/agents/dex/deliveries", params={"status": "claimed", "host_id": "terminal-1"})
+    assert claimed_list.status_code == 200
+    assert len(claimed_list.json()) == 1
+
+    ack_response = client.post(
+        f"/agents/dex/deliveries/{claim_response.json()['id']}/ack",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert ack_response.status_code == 200
+    assert ack_response.json()["status"] == "acknowledged"
+
+    second_claim = client.post(
+        "/agents/dex/deliveries/claim",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert second_claim.status_code == 404
+
+
 def test_bridge_config_round_trip(tmp_path: Path) -> None:
     client = build_client(tmp_path)
 
