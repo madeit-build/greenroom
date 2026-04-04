@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Iterator, Protocol
 from uuid import uuid4
@@ -87,6 +87,7 @@ class CollaborationStoreProtocol(Protocol):
         agent_name: MessageAuthor,
         request: NotifyAgentRequest,
         ttl_seconds: int,
+        claim_ttl_seconds: int = 60,
     ) -> tuple[NotifyAgentPlan, list[AgentDeliveryRecord]]: ...
     def list_agent_deliveries(
         self,
@@ -94,8 +95,11 @@ class CollaborationStoreProtocol(Protocol):
         agent_name: MessageAuthor,
         status: str | None = None,
         host_id: str | None = None,
+        claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]: ...
-    def claim_agent_delivery(self, *, agent_name: MessageAuthor, host_id: str) -> AgentDeliveryRecord | None: ...
+    def claim_agent_delivery(
+        self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
+    ) -> AgentDeliveryRecord | None: ...
     def acknowledge_agent_delivery(
         self,
         delivery_id: str,
@@ -793,7 +797,9 @@ class CollaborationStore:
         agent_name: MessageAuthor,
         request: NotifyAgentRequest,
         ttl_seconds: int,
+        claim_ttl_seconds: int = 60,
     ) -> tuple[NotifyAgentPlan, list[AgentDeliveryRecord]]:
+        self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         hosts = [
             host
             for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
@@ -875,7 +881,9 @@ class CollaborationStore:
         agent_name: MessageAuthor,
         status: str | None = None,
         host_id: str | None = None,
+        claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]:
+        self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         query = "SELECT * FROM agent_deliveries WHERE agent_name = ?"
         params: list[object] = [agent_name]
         if status is not None:
@@ -917,10 +925,13 @@ class CollaborationStore:
             row = connection.execute("SELECT * FROM agent_deliveries WHERE id = ?", (delivery_id,)).fetchone()
         return self._row_to_delivery(row) if row is not None else None
 
-    def claim_agent_delivery(self, *, agent_name: MessageAuthor, host_id: str) -> AgentDeliveryRecord | None:
+    def claim_agent_delivery(
+        self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
+    ) -> AgentDeliveryRecord | None:
         now = datetime.now(UTC)
         with self._connect() as connection:
             self._ensure_columns(connection)
+            self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds, connection=connection)
             candidate = connection.execute(
                 """
                 SELECT id
@@ -948,6 +959,35 @@ class CollaborationStore:
                 return None
             row = connection.execute("SELECT * FROM agent_deliveries WHERE id = ?", (candidate["id"],)).fetchone()
         return self._row_to_delivery(row) if row is not None else None
+
+    def _requeue_expired_claims(
+        self,
+        *,
+        claim_ttl_seconds: int,
+        connection: sqlite3.Connection | None = None,
+    ) -> None:
+        cutoff = (datetime.now(UTC) - timedelta(seconds=claim_ttl_seconds)).isoformat()
+        owns_connection = connection is None
+        if connection is None:
+            context = self._connect()
+            connection = context.__enter__()
+        else:
+            context = None
+        try:
+            self._ensure_columns(connection)
+            connection.execute(
+                """
+                UPDATE agent_deliveries
+                SET status = 'pending', claimed_at = NULL
+                WHERE status = 'claimed'
+                  AND claimed_at IS NOT NULL
+                  AND claimed_at < ?
+                """,
+                (cutoff,),
+            )
+        finally:
+            if owns_connection and context is not None:
+                context.__exit__(None, None, None)
 
     @staticmethod
     def _row_to_thread(row: sqlite3.Row) -> ThreadRecord:

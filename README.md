@@ -206,6 +206,8 @@ Host routes:
 - `POST /agents/{agent_name}/deliveries/claim` lets a host reserve the next pending delivery addressed to it
 - `POST /agents/{agent_name}/deliveries/{delivery_id}/ack` marks a queued delivery as consumed
 
+Claimed deliveries use a lease. If a host claims work and then disappears, the backend automatically requeues stale claims after `AGENT_COLLAB_DELIVERY_CLAIM_TTL_SECONDS` so another live host can pick them up.
+
 ## UI
 
 The built-in UI gives you:

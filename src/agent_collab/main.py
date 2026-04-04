@@ -6,7 +6,15 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
-from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
+from agent_collab.config import (
+    APP_NAME,
+    AUTH_TOKEN,
+    DATABASE_URL,
+    DB_PATH,
+    DEFAULT_AGENT_NAME,
+    DELIVERY_CLAIM_TTL_SECONDS,
+    PRESENCE_TTL_SECONDS,
+)
 from agent_collab.models import (
     AgentDeliveryRecord,
     BridgeEventRecord,
@@ -248,6 +256,7 @@ async def notify_agent(
         agent_name=agent_name,
         request=request,
         ttl_seconds=PRESENCE_TTL_SECONDS,
+        claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
     )
     if deliveries:
         await broadcast_delivery_change()
@@ -260,7 +269,12 @@ def list_agent_deliveries(
     status: str | None = Query(default=None, pattern="^(pending|claimed|acknowledged)$"),
     host_id: str | None = Query(default=None),
 ) -> list[AgentDeliveryRecord]:
-    return store.list_agent_deliveries(agent_name=agent_name, status=status, host_id=host_id)
+    return store.list_agent_deliveries(
+        agent_name=agent_name,
+        status=status,
+        host_id=host_id,
+        claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
+    )
 
 
 @app.post("/agents/{agent_name}/deliveries/claim", response_model=AgentDeliveryRecord)
@@ -271,7 +285,11 @@ async def claim_agent_delivery(
 ) -> AgentDeliveryRecord:
     if agent_name != current_agent_name:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
-    delivery = store.claim_agent_delivery(agent_name=agent_name, host_id=host_id)
+    delivery = store.claim_agent_delivery(
+        agent_name=agent_name,
+        host_id=host_id,
+        claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
+    )
     if delivery is None:
         raise HTTPException(status_code=404, detail="No pending delivery found.")
     await broadcast_delivery_change()
