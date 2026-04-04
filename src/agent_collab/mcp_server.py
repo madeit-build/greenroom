@@ -34,7 +34,7 @@ _stop_heartbeat = threading.Event()
 def _normalize_author(author: str) -> str:
     normalized = author.strip().lower()
     if normalized not in KNOWN_AGENT_NAMES:
-        raise ValueError("author must be one of: matt, dex, codex, wren, system")
+        raise ValueError("author must be a recognized agent identity")
     return normalized  # type: ignore[return-value]
 
 
