@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = Literal["matt", "dex", "codex", "wren", "system"]
 PresenceClientType = Literal["mcp", "browser"]
+AttentionReason = Literal["targeted-mention", "broadcast-mention"]
+KNOWN_AGENT_NAMES: tuple[MessageAuthor, ...] = ("matt", "dex", "codex", "wren", "system")
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -109,3 +111,28 @@ class PresenceRecord(BaseModel):
     avatar: str | None = None
     last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     status: Literal["online", "offline"] = "online"
+
+
+class AgentAttentionRecord(BaseModel):
+    id: str
+    agent_name: MessageAuthor
+    thread_id: str
+    message_id: str
+    reason: AttentionReason
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    acknowledged_at: datetime | None = None
+    cleared_at: datetime | None = None
+    thread_topic: str
+    thread_status: ThreadStatus
+    thread_updated_at: datetime
+    message_author: MessageAuthor
+    message_summary: str | None = None
+    message_details: str
+    message_action_requested: str | None = None
+
+
+class HydratedTurnResponse(BaseModel):
+    agent_name: MessageAuthor
+    pending_count: int
+    summary: str
+    inbox: list[AgentAttentionRecord] = Field(default_factory=list)

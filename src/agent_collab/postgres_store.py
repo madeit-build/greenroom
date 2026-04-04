@@ -7,6 +7,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from agent_collab.models import (
+    AgentAttentionRecord,
+    HydratedTurnResponse,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -20,6 +22,7 @@ from agent_collab.models import (
     ThreadRecord,
     default_avatar_for_agent,
 )
+from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.store import InvalidThreadReferenceError
 
 
@@ -124,6 +127,26 @@ class PostgresCollaborationStore:
                     """
                     CREATE INDEX IF NOT EXISTS presence_last_seen_idx
                     ON presence(last_seen_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_attention (
+                        id TEXT PRIMARY KEY,
+                        agent_name TEXT NOT NULL,
+                        thread_id TEXT NOT NULL REFERENCES threads(id),
+                        message_id TEXT NOT NULL REFERENCES messages(id),
+                        reason TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        acknowledged_at TIMESTAMPTZ,
+                        cleared_at TIMESTAMPTZ
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
+                    ON agent_attention(agent_name, created_at DESC)
                     """
                 )
                 cursor.execute(
@@ -358,6 +381,7 @@ class PostgresCollaborationStore:
                         message.created_at,
                     ),
                 )
+                self._create_attention_records(cursor, message=message)
             connection.commit()
         return message
 
@@ -378,6 +402,15 @@ class PostgresCollaborationStore:
                 if updated_row is None:
                     connection.rollback()
                     return None
+                cursor.execute(
+                    """
+                    UPDATE agent_attention
+                    SET cleared_at = %s
+                    WHERE thread_id = %s
+                      AND cleared_at IS NULL
+                    """,
+                    (now, thread_id),
+                )
                 cursor.execute(
                     """
                     SELECT
@@ -533,6 +566,92 @@ class PostgresCollaborationStore:
                 rows = cursor.fetchall()
         return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
 
+    def list_agent_attention(self, *, agent_name: MessageAuthor) -> list[AgentAttentionRecord]:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        agent_attention.*,
+                        threads.topic AS thread_topic,
+                        threads.status AS thread_status,
+                        threads.updated_at AS thread_updated_at,
+                        messages.author AS message_author,
+                        messages.summary AS message_summary,
+                        messages.details AS message_details,
+                        messages.action_requested AS message_action_requested
+                    FROM agent_attention
+                    JOIN threads ON threads.id = agent_attention.thread_id
+                    JOIN messages ON messages.id = agent_attention.message_id
+                    WHERE agent_attention.agent_name = %s
+                      AND agent_attention.cleared_at IS NULL
+                      AND agent_attention.acknowledged_at IS NULL
+                    ORDER BY agent_attention.created_at DESC
+                    """,
+                    (agent_name,),
+                )
+                rows = cursor.fetchall()
+        return [self._row_to_attention(row) for row in rows]
+
+    def acknowledge_agent_attention(self, attention_id: str, *, agent_name: MessageAuthor) -> AgentAttentionRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE agent_attention
+                    SET acknowledged_at = %s
+                    WHERE id = %s
+                      AND agent_name = %s
+                      AND cleared_at IS NULL
+                    """,
+                    (now, attention_id, agent_name),
+                )
+                if cursor.rowcount != 1:
+                    connection.rollback()
+                    return None
+                cursor.execute(
+                    """
+                    SELECT
+                        agent_attention.*,
+                        threads.topic AS thread_topic,
+                        threads.status AS thread_status,
+                        threads.updated_at AS thread_updated_at,
+                        messages.author AS message_author,
+                        messages.summary AS message_summary,
+                        messages.details AS message_details,
+                        messages.action_requested AS message_action_requested
+                    FROM agent_attention
+                    JOIN threads ON threads.id = agent_attention.thread_id
+                    JOIN messages ON messages.id = agent_attention.message_id
+                    WHERE agent_attention.id = %s
+                      AND agent_attention.agent_name = %s
+                    """,
+                    (attention_id, agent_name),
+                )
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_attention(row) if row is not None else None
+
+    def hydrate_turn(self, *, agent_name: MessageAuthor, limit: int = 5) -> HydratedTurnResponse:
+        inbox = self.list_agent_attention(agent_name=agent_name)[: max(1, limit)]
+        pending_count = len(inbox)
+        if pending_count == 0:
+            summary = f"No pending agent-collab attention for @{agent_name}."
+        else:
+            lead = inbox[0]
+            summary = (
+                f"You have {pending_count} pending agent-collab attention item"
+                f"{'' if pending_count == 1 else 's'} for @{agent_name}. "
+                f"Most recent: {lead.reason} in '{lead.thread_topic}' from {lead.message_author}."
+            )
+        return HydratedTurnResponse(
+            agent_name=agent_name,
+            pending_count=pending_count,
+            summary=summary,
+            inbox=inbox,
+        )
+
     @staticmethod
     def _row_to_thread(row: dict[str, Any]) -> ThreadRecord:
         return ThreadRecord(
@@ -570,6 +689,26 @@ class PostgresCollaborationStore:
             created_at=row["created_at"],
         )
 
+    @staticmethod
+    def _row_to_attention(row: dict[str, Any]) -> AgentAttentionRecord:
+        return AgentAttentionRecord(
+            id=row["id"],
+            agent_name=row["agent_name"],
+            thread_id=row["thread_id"],
+            message_id=row["message_id"],
+            reason=row["reason"],
+            created_at=row["created_at"],
+            acknowledged_at=row["acknowledged_at"],
+            cleared_at=row["cleared_at"],
+            thread_topic=row["thread_topic"],
+            thread_status=row["thread_status"],
+            thread_updated_at=row["thread_updated_at"],
+            message_author=row["message_author"],
+            message_summary=row["message_summary"],
+            message_details=row["message_details"],
+            message_action_requested=row["message_action_requested"],
+        )
+
     def _latest_avatar_for_agent(self, agent_name: MessageAuthor) -> str:
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -587,6 +726,20 @@ class PostgresCollaborationStore:
         if row is not None and row["avatar"]:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
+
+    def _create_attention_records(self, cursor: psycopg.Cursor[Any], *, message: MessageRecord) -> None:
+        mentions = extract_explicit_mentions(message.summary, message.details, message.action_requested)
+        targets = resolve_attention_targets(author=message.author, mentions=mentions)
+        for agent_name, reason in targets.items():
+            cursor.execute(
+                """
+                INSERT INTO agent_attention (
+                    id, agent_name, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (str(uuid4()), agent_name, message.thread_id, message.id, reason, message.created_at, None, None),
+            )
 
     @staticmethod
     def _validate_thread_references(

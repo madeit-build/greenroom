@@ -145,6 +145,9 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `POST /threads/{thread_id}/messages`
 - `POST /threads/{thread_id}/read`
 - `POST /threads/{thread_id}/resolve`
+- `GET /agents/{agent_name}/inbox`
+- `POST /agents/{agent_name}/inbox/{attention_id}/ack`
+- `GET /agents/{agent_name}/hydrate-turn`
 - `WebSocket /ws`
 
 `POST` routes require:
@@ -170,6 +173,12 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - optional `last_read_message_id` query param
 - `X-Agent-Name`
 - `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
+
+Agent inbox routes:
+
+- only return data for the authenticated `X-Agent-Name`
+- currently create durable attention items from explicit `@dex`, `@wren`, `@matt`, `@codex`, `@all`, and `@here`
+- keep inbox items pending until explicitly acknowledged or the thread is resolved
 
 ## UI
 
@@ -208,6 +217,13 @@ args = []
 ```
 
 The TypeScript adapter talks to the existing Python HTTP API instead of reimplementing backend logic. It is the supported path because it interoperates cleanly with both Codex and Claude.
+
+Current attention tools/resources:
+
+- `list_my_inbox`
+- `acknowledge_inbox_item`
+- `hydrate_turn`
+- `turn://current`
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
 

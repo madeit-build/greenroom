@@ -69,6 +69,31 @@ type PresenceRecord = {
   status: "online" | "offline";
 };
 
+type AgentAttentionRecord = {
+  id: string;
+  agent_name: string;
+  thread_id: string;
+  message_id: string;
+  reason: "targeted-mention" | "broadcast-mention";
+  created_at: string;
+  acknowledged_at: string | null;
+  cleared_at: string | null;
+  thread_topic: string;
+  thread_status: ThreadStatus;
+  thread_updated_at: string;
+  message_author: string;
+  message_summary: string | null;
+  message_details: string;
+  message_action_requested: string | null;
+};
+
+type HydratedTurnResponse = {
+  agent_name: string;
+  pending_count: number;
+  summary: string;
+  inbox: AgentAttentionRecord[];
+};
+
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 const server = new McpServer({
@@ -130,6 +155,10 @@ function stopHeartbeatLoop(): void {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
+}
+
+function firstTemplateParam(value: string | string[]): string {
+  return Array.isArray(value) ? value[0] : value;
 }
 
 server.registerTool(
@@ -483,6 +512,73 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "list_my_inbox",
+  {
+    title: "List My Inbox",
+    description: "List pending inbox items for the current agent.",
+    inputSchema: {}
+  },
+  async () => {
+    const inbox = await apiFetch<AgentAttentionRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/inbox`, {
+      headers: authHeaders()
+    });
+    return {
+      content: [{ type: "text", text: JSON.stringify(inbox) }],
+      structuredContent: { agent_name: AGENT_NAME, inbox }
+    };
+  }
+);
+
+server.registerTool(
+  "acknowledge_inbox_item",
+  {
+    title: "Acknowledge Inbox Item",
+    description: "Acknowledge one pending inbox item for the current agent.",
+    inputSchema: {
+      attentionId: z.string().min(1)
+    }
+  },
+  async ({ attentionId }) => {
+    const item = await apiFetch<AgentAttentionRecord>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/inbox/${encodeURIComponent(attentionId)}/ack`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(item) }],
+      structuredContent: item
+    };
+  }
+);
+
+server.registerTool(
+  "hydrate_turn",
+  {
+    title: "Hydrate Turn",
+    description: "Fetch a compact attention packet for the current agent before starting work.",
+    inputSchema: {
+      limit: z.number().int().min(1).max(20).optional()
+    }
+  },
+  async ({ limit }) => {
+    const params = new URLSearchParams();
+    params.set("limit", String(limit ?? 5));
+    const packet = await apiFetch<HydratedTurnResponse>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/hydrate-turn?${params.toString()}`,
+      {
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(packet) }],
+      structuredContent: packet
+    };
+  }
+);
+
 server.registerResource(
   "status",
   "status://agent-collab",
@@ -519,7 +615,7 @@ server.registerResource(
     mimeType: "application/json"
   },
   async (uri, { threadId }) => {
-    const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(threadId)}`);
+    const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(firstTemplateParam(threadId))}`);
     return {
       contents: [
         {
@@ -548,6 +644,30 @@ server.registerResource(
           uri: uri.href,
           mimeType: "application/json",
           text: JSON.stringify(presence)
+        }
+      ]
+    };
+  }
+);
+
+server.registerResource(
+  "turn",
+  "turn://current",
+  {
+    title: "Turn",
+    description: "Fetch the current agent's turn-start attention packet.",
+    mimeType: "application/json"
+  },
+  async (uri) => {
+    const packet = await apiFetch<HydratedTurnResponse>(`/agents/${encodeURIComponent(AGENT_NAME)}/hydrate-turn`, {
+      headers: authHeaders()
+    });
+    return {
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(packet)
         }
       ]
     };

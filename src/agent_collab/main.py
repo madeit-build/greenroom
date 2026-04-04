@@ -7,6 +7,8 @@ from fastapi.staticfiles import StaticFiles
 
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
+    AgentAttentionRecord,
+    HydratedTurnResponse,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -224,6 +226,44 @@ def mark_thread_read(
     if cursor is None:
         raise HTTPException(status_code=404, detail="Thread or message not found.")
     return cursor
+
+
+def _require_matching_agent(path_agent_name: str, current_agent_name: MessageAuthor) -> MessageAuthor:
+    if path_agent_name != current_agent_name:
+        raise HTTPException(status_code=403, detail="Agent identity mismatch.")
+    return current_agent_name
+
+
+@app.get("/agents/{agent_name}/inbox", response_model=list[AgentAttentionRecord])
+def list_agent_inbox(
+    agent_name: str,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> list[AgentAttentionRecord]:
+    resolved_agent_name = _require_matching_agent(agent_name, current_agent_name)
+    return store.list_agent_attention(agent_name=resolved_agent_name)
+
+
+@app.post("/agents/{agent_name}/inbox/{attention_id}/ack", response_model=AgentAttentionRecord)
+def acknowledge_agent_inbox_item(
+    agent_name: str,
+    attention_id: str,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> AgentAttentionRecord:
+    resolved_agent_name = _require_matching_agent(agent_name, current_agent_name)
+    attention = store.acknowledge_agent_attention(attention_id, agent_name=resolved_agent_name)
+    if attention is None:
+        raise HTTPException(status_code=404, detail="Inbox item not found.")
+    return attention
+
+
+@app.get("/agents/{agent_name}/hydrate-turn", response_model=HydratedTurnResponse)
+def hydrate_agent_turn(
+    agent_name: str,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    limit: int = Query(default=5, ge=1, le=20),
+) -> HydratedTurnResponse:
+    resolved_agent_name = _require_matching_agent(agent_name, current_agent_name)
+    return store.hydrate_turn(agent_name=resolved_agent_name, limit=limit)
 
 
 @app.websocket("/ws")
