@@ -118,7 +118,7 @@ type AgentDeliveryRecord = {
   message_id: string | null;
   thread_url: string | null;
   required_capabilities: string[];
-  status: "pending" | "acknowledged";
+  status: "pending" | "claimed" | "acknowledged";
   created_at: string;
   claimed_at: string | null;
   acknowledged_at: string | null;
@@ -227,6 +227,10 @@ function stopHeartbeatLoop(): void {
 
 function firstTemplateParam(value: string | string[]): string {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function currentHostId(): string {
+  return HOST_ID;
 }
 
 server.registerTool(
@@ -745,19 +749,51 @@ server.registerTool(
 );
 
 server.registerTool(
+  "list_current_host_deliveries",
+  {
+    title: "List Current Host Deliveries",
+    description: "List queued deliveries addressed to this MCP adapter host.",
+    inputSchema: {
+      agentName: z.string().optional(),
+      status: z.enum(["pending", "claimed", "acknowledged"]).optional()
+    }
+  },
+  async ({ agentName, status }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const params = new URLSearchParams({
+      host_id: currentHostId()
+    });
+    if (status) params.set("status", status);
+    const deliveries = await apiFetch<AgentDeliveryRecord[]>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries?${params.toString()}`,
+      { headers: authHeaders() }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(deliveries) }],
+      structuredContent: {
+        agentName: effectiveAgent,
+        hostId: currentHostId(),
+        deliveries
+      }
+    };
+  }
+);
+
+server.registerTool(
   "claim_delivery",
   {
     title: "Claim Delivery",
-    description: "Claim the next pending delivery for a specific host.",
+    description: "Claim the next pending delivery for a specific host. Defaults to this MCP adapter host.",
     inputSchema: {
-      hostId: z.string().min(1),
+      hostId: z.string().min(1).optional(),
       agentName: z.string().optional()
     }
   },
   async ({ hostId, agentName }) => {
     const effectiveAgent = agentName ?? AGENT_NAME;
+    const effectiveHostId = hostId ?? currentHostId();
     const delivery = await apiFetch<AgentDeliveryRecord>(
-      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(effectiveHostId)}`,
       {
         method: "POST",
         headers: authHeaders()
@@ -766,6 +802,34 @@ server.registerTool(
     return {
       content: [{ type: "text", text: JSON.stringify(delivery) }],
       structuredContent: delivery
+    };
+  }
+);
+
+server.registerTool(
+  "claim_current_host_delivery",
+  {
+    title: "Claim Current Host Delivery",
+    description: "Claim the next pending delivery for this MCP adapter host.",
+    inputSchema: {
+      agentName: z.string().optional()
+    }
+  },
+  async ({ agentName }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const delivery = await apiFetch<AgentDeliveryRecord>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(delivery) }],
+      structuredContent: {
+        hostId: currentHostId(),
+        delivery
+      }
     };
   }
 );
@@ -794,6 +858,35 @@ server.registerTool(
     return {
       content: [{ type: "text", text: JSON.stringify(delivery) }],
       structuredContent: delivery
+    };
+  }
+);
+
+server.registerTool(
+  "acknowledge_current_host_delivery",
+  {
+    title: "Acknowledge Current Host Delivery",
+    description: "Acknowledge one queued delivery as consumed by this MCP adapter host.",
+    inputSchema: {
+      deliveryId: z.string().min(1),
+      agentName: z.string().optional()
+    }
+  },
+  async ({ deliveryId, agentName }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const delivery = await apiFetch<AgentDeliveryRecord>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentHostId())}`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    return {
+      content: [{ type: "text", text: JSON.stringify(delivery) }],
+      structuredContent: {
+        hostId: currentHostId(),
+        delivery
+      }
     };
   }
 );
@@ -863,6 +956,38 @@ server.registerResource(
           uri: uri.href,
           mimeType: "application/json",
           text: JSON.stringify(hosts)
+        }
+      ]
+    };
+  }
+);
+
+server.registerResource(
+  "current-host-deliveries",
+  "deliveries://current-host",
+  {
+    title: "Current Host Deliveries",
+    description: "Fetch queued deliveries for this MCP adapter host.",
+    mimeType: "application/json"
+  },
+  async (uri) => {
+    const params = new URLSearchParams({
+      host_id: currentHostId()
+    });
+    const deliveries = await apiFetch<AgentDeliveryRecord[]>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries?${params.toString()}`,
+      { headers: authHeaders() }
+    );
+    return {
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify({
+            agentName: AGENT_NAME,
+            hostId: currentHostId(),
+            deliveries
+          })
         }
       ]
     };
