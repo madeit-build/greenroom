@@ -1,0 +1,52 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { AGENT_AVATAR, CURRENT_BRANCH, CURRENT_REPO } from "./config.js";
+import { apiFetch, authHeaders } from "./api.js";
+import type { PresenceRecord } from "./types.js";
+
+export function registerPresenceTools(server: McpServer): void {
+  server.registerTool(
+    "heartbeat_presence",
+    {
+      title: "Heartbeat Presence",
+      description: "Update MCP presence through the HTTP API.",
+      inputSchema: {
+        repo: z.string().optional(),
+        branch: z.string().optional(),
+        avatar: z.string().optional()
+      }
+    },
+    async ({ repo, branch, avatar }) => {
+      const presence = await apiFetch<PresenceRecord>("/presence/heartbeat", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          client_type: "mcp",
+          current_repo: repo ?? CURRENT_REPO,
+          current_branch: branch ?? CURRENT_BRANCH,
+          avatar: avatar ?? AGENT_AVATAR
+        })
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify(presence) }],
+        structuredContent: presence
+      };
+    }
+  );
+
+  server.registerTool(
+    "list_presence",
+    {
+      title: "List Presence",
+      description: "List current presence records from the agent-collab API.",
+      inputSchema: {}
+    },
+    async () => {
+      const presence = await apiFetch<PresenceRecord[]>("/presence");
+      return {
+        content: [{ type: "text", text: JSON.stringify(presence) }],
+        structuredContent: { presence }
+      };
+    }
+  );
+}
