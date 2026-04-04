@@ -336,6 +336,13 @@ class CollaborationStore:
         query = """
             SELECT
                 threads.*,
+                (
+                    SELECT COALESCE(messages.summary, '') || CHAR(10) || COALESCE(messages.details, '') || CHAR(10) || COALESCE(messages.action_requested, '')
+                    FROM messages
+                    WHERE messages.thread_id = threads.id
+                    ORDER BY messages.created_at DESC
+                    LIMIT 1
+                ) AS latest_message_text,
                 EXISTS(
                     SELECT 1
                     FROM messages
@@ -394,6 +401,13 @@ class CollaborationStore:
                 """
                 SELECT
                     threads.*,
+                    (
+                        SELECT COALESCE(messages.summary, '') || CHAR(10) || COALESCE(messages.details, '') || CHAR(10) || COALESCE(messages.action_requested, '')
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                        ORDER BY messages.created_at DESC
+                        LIMIT 1
+                    ) AS latest_message_text,
                     EXISTS(
                         SELECT 1
                         FROM messages
@@ -723,6 +737,8 @@ class CollaborationStore:
 
     @staticmethod
     def _row_to_thread(row: sqlite3.Row) -> ThreadRecord:
+        latest_message_text = row["latest_message_text"] if "latest_message_text" in row.keys() else ""
+        latest_message_mentions, latest_message_has_broadcast = extract_explicit_mentions(latest_message_text or "")
         return ThreadRecord(
             id=row["id"],
             topic=row["topic"],
@@ -738,6 +754,8 @@ class CollaborationStore:
             last_message_author=row["last_message_author"] if "last_message_author" in row.keys() else None,
             message_count=row["message_count"],
             has_action_requested=bool(row["has_action_requested"]) if "has_action_requested" in row.keys() else False,
+            latest_message_mentions=latest_message_mentions,
+            latest_message_has_broadcast=latest_message_has_broadcast,
             parent_thread_id=row["parent_thread_id"] if "parent_thread_id" in row.keys() else None,
             source_message_id=row["source_message_id"] if "source_message_id" in row.keys() else None,
             resolved_at=datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,

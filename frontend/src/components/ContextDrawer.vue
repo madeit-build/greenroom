@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { IconAdjustmentsHorizontal, IconFileStack, IconLayoutSidebarRightCollapse, IconTimeline, IconSparkles } from "@tabler/icons-vue";
+import { IconAdjustmentsHorizontal, IconBellBolt, IconFileStack, IconLayoutSidebarRightCollapse, IconTimeline, IconSparkles } from "@tabler/icons-vue";
 
-import type { DecisionLens, DecisionLensOption, DrawerArtifact, DrawerTab, TimelineMilestone } from "@/types";
+import BridgePanel from "@/components/BridgePanel.vue";
+import type {
+  BridgeEventRecord,
+  BridgeRuntimeConfigRecord,
+  BridgeStatusRecord,
+  DecisionLens,
+  DecisionLensOption,
+  DrawerArtifact,
+  DrawerTab,
+  TimelineMilestone,
+} from "@/types";
 
 const props = defineProps<{
   open: boolean;
@@ -11,6 +21,12 @@ const props = defineProps<{
   lensEmptyCopy: string;
   milestones: TimelineMilestone[];
   artifacts: DrawerArtifact[];
+  currentAgentName: string;
+  selectedBridgeAgentName: string;
+  bridgeStatuses: BridgeStatusRecord[];
+  bridgeEvents: BridgeEventRecord[];
+  bridgeConfig: BridgeRuntimeConfigRecord | null;
+  bridgeConfigDraft: BridgeRuntimeConfigRecord | null;
   targetMessageId: string | null;
   relativeTime: (value: string | null) => string;
 }>();
@@ -20,6 +36,9 @@ const emit = defineEmits<{
   (event: "set-tab", value: DrawerTab): void;
   (event: "set-lens", value: DecisionLens): void;
   (event: "jump", milestone: TimelineMilestone): void;
+  (event: "select-bridge-agent", value: string): void;
+  (event: "update:bridgeConfig", value: BridgeRuntimeConfigRecord): void;
+  (event: "save-bridge-config"): void;
 }>();
 
 function artifactHref(value: string): string | null {
@@ -34,6 +53,7 @@ const drawerTabs: Array<{ key: DrawerTab; label: string; icon: object }> = [
   { key: "map", label: "Thread Map", icon: IconTimeline },
   { key: "lenses", label: "Lenses", icon: IconAdjustmentsHorizontal },
   { key: "artifacts", label: "Artifacts", icon: IconFileStack },
+  { key: "bridge", label: "Bridge", icon: IconBellBolt },
   { key: "insights", label: "Insights", icon: IconSparkles },
 ];
 
@@ -41,6 +61,7 @@ function tabTitle(tab: DrawerTab): string {
   if (tab === "map") return "Thread Map";
   if (tab === "lenses") return "Decision Lenses";
   if (tab === "artifacts") return "Artifacts";
+  if (tab === "bridge") return "Bridge";
   return "Insights";
 }
 </script>
@@ -159,6 +180,21 @@ function tabTitle(tab: DrawerTab): string {
             <strong>No artifacts yet.</strong>
             <span>Attach code, docs, or screenshots from the composer.</span>
           </div>
+        </template>
+
+        <template v-else-if="activeTab === 'bridge'">
+          <BridgePanel
+            :current-agent-name="currentAgentName"
+            :selected-agent-name="selectedBridgeAgentName"
+            :bridge-statuses="bridgeStatuses"
+            :bridge-events="bridgeEvents"
+            :bridge-config="bridgeConfig"
+            :bridge-config-draft="bridgeConfigDraft"
+            :relative-time="relativeTime"
+            @select-agent="emit('select-bridge-agent', $event)"
+            @update:config="emit('update:bridgeConfig', $event)"
+            @save-config="emit('save-bridge-config')"
+          />
         </template>
 
         <template v-else>

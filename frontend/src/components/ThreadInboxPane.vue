@@ -5,6 +5,7 @@ import type { ThreadRecord, ViewMode, WorkflowTone } from "@/types";
 
 const props = defineProps<{
   currentView: ViewMode;
+  currentAgentName: string;
   searchQuery: string;
   repoFilter: string;
   branchFilter: string;
@@ -41,6 +42,24 @@ function viewTitle(view: ViewMode): string {
     case "archive":
       return "Archive";
   }
+}
+
+function mentionBadges(thread: ThreadRecord): Array<{ label: string; tone: "broadcast" | "targeted" | "action" }> {
+  const badges: Array<{ label: string; tone: "broadcast" | "targeted" | "action" }> = [];
+  const current = props.currentAgentName.trim().toLowerCase();
+  if (thread.latest_message_has_broadcast) {
+    badges.push({ label: "@all", tone: "broadcast" });
+  }
+  for (const mention of thread.latest_message_mentions) {
+    badges.push({
+      label: mention === current ? "@you" : `@${mention}`,
+      tone: mention === current ? "targeted" : "action",
+    });
+  }
+  if (thread.has_action_requested) {
+    badges.push({ label: "action requested", tone: "action" });
+  }
+  return badges;
 }
 </script>
 
@@ -107,6 +126,16 @@ function viewTitle(view: ViewMode): string {
         </div>
         <div class="thread-row-topic">{{ thread.topic }}</div>
         <div class="thread-row-summary">{{ thread.summary }}</div>
+        <div v-if="mentionBadges(thread).length" class="thread-row-signals">
+          <span
+            v-for="badge in mentionBadges(thread)"
+            :key="`${thread.id}-${badge.label}`"
+            class="message-intent-chip"
+            :class="`tone-${badge.tone}`"
+          >
+            {{ badge.label }}
+          </span>
+        </div>
         <div class="thread-row-meta">
           <span class="thread-row-author">
             <span class="thread-row-author-avatar">{{ defaultAvatarForAgent(thread.created_by) }}</span>

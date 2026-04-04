@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 ThreadStatus = Literal["open", "resolved"]
-MessageAuthor = Literal["matt", "dex", "codex", "wren", "system"]
+MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
 AttentionReason = Literal["targeted-mention", "broadcast-mention"]
 KNOWN_AGENT_NAMES: tuple[MessageAuthor, ...] = ("matt", "dex", "codex", "wren", "system")
@@ -12,15 +12,7 @@ KNOWN_AGENT_NAMES: tuple[MessageAuthor, ...] = ("matt", "dex", "codex", "wren", 
 
 def default_avatar_for_agent(agent_name: str) -> str:
     normalized = agent_name.strip().lower()
-    if normalized == "dex":
-        return "D"
-    if normalized == "codex":
-        return "C"
-    if normalized == "wren":
-        return "W"
-    if normalized == "matt":
-        return "M"
-    return "•"
+    return normalized[:2].upper() if normalized else "•"
 
 
 class ThreadCreateRequest(BaseModel):
@@ -85,6 +77,8 @@ class ThreadRecord(BaseModel):
     last_message_author: MessageAuthor | None = None
     message_count: int = 0
     has_action_requested: bool = False
+    latest_message_mentions: list[str] = Field(default_factory=list)
+    latest_message_has_broadcast: bool = False
     parent_thread_id: str | None = None
     source_message_id: str | None = None
     resolved_at: datetime | None = None

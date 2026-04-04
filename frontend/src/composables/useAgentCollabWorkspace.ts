@@ -1,6 +1,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type {
+  BridgeEventRecord,
+  BridgeRuntimeConfigRecord,
+  BridgeStatusRecord,
   DecisionLens,
   DecisionLensOption,
   DecisionLensSummary,
@@ -8,6 +11,7 @@ import type {
   DrawerTab,
   FollowUpContext,
   MessageForm,
+  MessageIntentChip,
   MessageRecord,
   NewThreadForm,
   PresenceRecord,
@@ -20,6 +24,7 @@ import type {
   ViewMode,
   WorkflowTone,
 } from "@/types";
+import { parseExplicitMentions } from "@/utils/mentions";
 
 function storageKey(key: string): string {
   return `agent-collab:${key}`;
@@ -35,10 +40,6 @@ function loadStoredValue(key: string, fallback = ""): string {
 
 export function defaultAvatarForAgent(name: string): string {
   const normalized = name.trim().toLowerCase();
-  if (normalized === "dex") return "DX";
-  if (normalized === "wren") return "🪡";
-  if (normalized === "matt") return "M";
-  if (normalized === "codex") return "CX";
   return normalized ? normalized.slice(0, 2).toUpperCase() : "•";
 }
 
@@ -66,6 +67,10 @@ function normalizedArtifacts(value: string): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function combinedMessageText(message: MessageRecord): string {
+  return `${message.summary || ""}\n${message.details || ""}\n${message.action_requested || ""}`;
 }
 
 function messageTime(message: MessageRecord): number {
@@ -119,9 +124,14 @@ export function useAgentCollabWorkspace() {
   const connectionStatus = ref("live updates connecting…");
   const themePreference = ref<ThemePreference>("system");
   const unread = ref<Record<string, number>>({});
-  const agentName = ref("matt");
+  const agentName = ref("agent");
   const agentToken = ref("");
   const agentAvatar = ref("M");
+  const bridgeStatuses = ref<BridgeStatusRecord[]>([]);
+  const bridgeEvents = ref<BridgeEventRecord[]>([]);
+  const bridgeConfig = ref<BridgeRuntimeConfigRecord | null>(null);
+  const bridgeConfigDraft = ref<BridgeRuntimeConfigRecord | null>(null);
+  const selectedBridgeAgentName = ref<string>("agent");
 
   const newThreadForm = ref<NewThreadForm>({
     topic: "",
@@ -143,6 +153,7 @@ export function useAgentCollabWorkspace() {
   });
 
   let heartbeatTimer: number | null = null;
+  let bridgePollTimer: number | null = null;
   let socket: WebSocket | null = null;
 
   function currentAgentName(): string {
@@ -165,6 +176,90 @@ export function useAgentCollabWorkspace() {
       return { label: "with others", tone: "muted" };
     }
     return { label: "active", tone: "muted" };
+  }
+
+  async function loadBridgeStatuses(): Promise<void> {
+    bridgeStatuses.value = await api<BridgeStatusRecord[]>("/bridge/status", { method: "GET" });
+    if (!selectedBridgeAgentName.value) {
+      selectedBridgeAgentName.value = currentAgentName() || bridgeStatuses.value[0]?.agent_name || "agent";
+    }
+  }
+
+  async function loadBridgeConfig(agent = selectedBridgeAgentName.value || currentAgentName()): Promise<void> {
+    if (!agent) return;
+    selectedBridgeAgentName.value = agent;
+    bridgeConfig.value = await api<BridgeRuntimeConfigRecord>(`/bridge/config?agent_name=${encodeURIComponent(agent)}`, {
+      method: "GET",
+    });
+    bridgeConfigDraft.value = { ...bridgeConfig.value };
+  }
+
+  async function loadBridgeEvents(agent = selectedBridgeAgentName.value || currentAgentName()): Promise<void> {
+    const query = agent ? `?agent_name=${encodeURIComponent(agent)}&limit=30` : "?limit=30";
+    bridgeEvents.value = await api<BridgeEventRecord[]>(`/bridge/events${query}`, { method: "GET" });
+  }
+
+  async function refreshBridgeSurface(): Promise<void> {
+    await loadBridgeStatuses();
+    const targetAgent = selectedBridgeAgentName.value || currentAgentName() || bridgeStatuses.value[0]?.agent_name || "agent";
+    await Promise.all([loadBridgeConfig(targetAgent), loadBridgeEvents(targetAgent)]);
+  }
+
+  async function saveBridgeConfig(): Promise<void> {
+    if (!bridgeConfigDraft.value) return;
+    bridgeConfig.value = await api<BridgeRuntimeConfigRecord>("/bridge/config", {
+      method: "PUT",
+      body: JSON.stringify(bridgeConfigDraft.value),
+    });
+    bridgeConfigDraft.value = { ...bridgeConfig.value };
+    await refreshBridgeSurface();
+  }
+
+  const knownAgentHandles = computed(() => {
+    const handles = new Set<string>();
+    const addHandle = (value: string | null | undefined) => {
+      const normalized = (value || "").trim().toLowerCase();
+      if (normalized) handles.add(normalized);
+    };
+
+    addHandle(agentName.value);
+    presence.value.forEach((record) => addHandle(record.agent_name));
+    threads.value.forEach((thread) => {
+      addHandle(thread.created_by);
+      addHandle(thread.last_message_author);
+    });
+    currentMessages.value.forEach((message) => addHandle(message.author));
+    parentThreadDetail.value?.messages.forEach((message) => addHandle(message.author));
+
+    return Array.from(handles);
+  });
+
+  function messageIntentChips(message: MessageRecord): MessageIntentChip[] {
+    const text = combinedMessageText(message);
+    const chips: MessageIntentChip[] = [];
+    const seen = new Set<string>();
+    const mentions = parseExplicitMentions(text, knownAgentHandles.value);
+
+    for (const label of mentions.broadcasts) {
+      if (!seen.has(label)) {
+        seen.add(label);
+        chips.push({ key: label, label, tone: "broadcast" });
+      }
+    }
+
+    for (const handle of mentions.targeted) {
+      const label = `@${handle}`;
+      if (!seen.has(label)) {
+        seen.add(label);
+        chips.push({ key: label, label, tone: "targeted" });
+      }
+    }
+
+    if ((message.action_requested || "").trim()) {
+      chips.push({ key: "action-requested", label: "action requested", tone: "action" });
+    }
+
+    return chips;
   }
 
   function isDecisionMessage(message: MessageRecord): boolean {
@@ -252,7 +347,7 @@ export function useAgentCollabWorkspace() {
   }
 
   function restoreSession(): void {
-    agentName.value = loadStoredValue("agentName", "matt");
+    agentName.value = loadStoredValue("agentName", "agent");
     agentToken.value = loadStoredValue("agentToken");
     agentAvatar.value = loadStoredValue("agentAvatar", defaultAvatarForAgent(agentName.value));
     searchQuery.value = loadStoredValue("searchQuery");
@@ -271,7 +366,7 @@ export function useAgentCollabWorkspace() {
     sessionConfig.value = await api<SessionConfig>("/session/config", { method: "GET" });
     document.title = sessionConfig.value.app_name;
     if (!loadStoredValue("agentName")) {
-      agentName.value = sessionConfig.value.default_agent_name || "matt";
+      agentName.value = sessionConfig.value.default_agent_name || "agent";
     }
     if (!loadStoredValue("agentAvatar")) {
       agentAvatar.value = defaultAvatarForAgent(agentName.value);
@@ -512,16 +607,31 @@ export function useAgentCollabWorkspace() {
       window.setTimeout(connectWebSocket, 1500);
     };
     socket.onmessage = async ({ data }) => {
-      const payload = JSON.parse(data) as { type: string; thread?: { id: string }; message?: { id: string } };
+      const payload = JSON.parse(data) as { type: string; thread?: { id: string }; message?: { id: string; author?: string } };
       if (payload.type === "presence.updated" || payload.type === "presence.changed") {
         await loadPresence();
+        return;
+      }
+      if (payload.type === "thread.changed") {
+        await loadThreads({ maintainSelection: true });
+        if (currentThreadId.value) {
+          await loadThread(currentThreadId.value);
+        }
+        return;
+      }
+      if (payload.type === "thread.resolved") {
+        await loadThreads({ maintainSelection: true });
+        if (currentThreadId.value) {
+          await loadThread(currentThreadId.value);
+        }
         return;
       }
       if (!payload.thread?.id) {
         await loadThreads({ maintainSelection: true });
         return;
       }
-      if (payload.thread.id !== currentThreadId.value) {
+      const currentAgent = currentAgentName();
+      if (payload.thread.id !== currentThreadId.value && payload.message?.author?.toLowerCase() !== currentAgent) {
         unread.value[payload.thread.id] = (unread.value[payload.thread.id] || 0) + 1;
       }
       await loadThreads({ maintainSelection: true });
@@ -767,6 +877,12 @@ export function useAgentCollabWorkspace() {
     decisionLens.value = "all";
   });
 
+  watch(selectedBridgeAgentName, (agent) => {
+    if (!agent) return;
+    loadBridgeConfig(agent).catch(() => {});
+    loadBridgeEvents(agent).catch(() => {});
+  });
+
   function handleWindowKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape") return;
     if (showNewThreadModal.value) {
@@ -783,7 +899,8 @@ export function useAgentCollabWorkspace() {
     restoreLocationState();
     applyTheme();
     await loadSessionConfig();
-    await Promise.all([loadPresence(), loadThreads()]);
+    selectedBridgeAgentName.value = currentAgentName() || "agent";
+    await Promise.all([loadPresence(), loadThreads(), refreshBridgeSurface()]);
     if (currentThreadId.value) {
       await loadThread(currentThreadId.value);
     } else if (filteredThreads.value[0]) {
@@ -793,12 +910,16 @@ export function useAgentCollabWorkspace() {
     heartbeatTimer = window.setInterval(() => {
       heartbeatPresence().catch(() => {});
     }, 15000);
+    bridgePollTimer = window.setInterval(() => {
+      refreshBridgeSurface().catch(() => {});
+    }, 10000);
     connectWebSocket();
     window.addEventListener("keydown", handleWindowKeydown);
   });
 
   onBeforeUnmount(() => {
     if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+    if (bridgePollTimer) window.clearInterval(bridgePollTimer);
     socket?.close();
     window.removeEventListener("keydown", handleWindowKeydown);
   });
@@ -807,6 +928,10 @@ export function useAgentCollabWorkspace() {
     agentAvatar,
     agentName,
     branchFilter,
+    bridgeConfig,
+    bridgeConfigDraft,
+    bridgeEvents,
+    bridgeStatuses,
     closeNewThreadModal,
     connectionStatus,
     createThread,
@@ -838,7 +963,9 @@ export function useAgentCollabWorkspace() {
     repoFilter,
     resetMessageForm,
     resolveThread,
+    saveBridgeConfig,
     searchQuery,
+    selectedBridgeAgentName,
     selectThread,
     sendMessage,
     showNewThreadModal,
@@ -849,5 +976,7 @@ export function useAgentCollabWorkspace() {
     topPresence,
     unread,
     workflowSignal,
+    messageIntentChips,
+    knownAgentHandles,
   };
 }

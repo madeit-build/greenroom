@@ -13,6 +13,7 @@ def build_client(tmp_path: Path) -> TestClient:
     import agent_collab.main as main_module
 
     main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
+    main_module.BRIDGE_DATA_DIR = tmp_path
     return TestClient(app)
 
 
@@ -163,8 +164,8 @@ def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
         f"/threads/{matching_thread['id']}/messages",
         json={
             "summary": "Spotify token wiring",
-            "details": "The deploy flow should carry spotify variables through the backend runtime.",
-            "action_requested": "Confirm env names.",
+            "details": "The deploy flow should carry spotify variables through the backend runtime for @dex and @all.",
+            "action_requested": "Confirm env names with @dex.",
             "artifacts": ["infra/spotify.tfvars"],
         },
         headers=headers,
@@ -184,6 +185,8 @@ def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
     assert filtered_response.status_code == 200
     payload = filtered_response.json()
     assert [thread["id"] for thread in payload] == [matching_thread["id"]]
+    assert payload[0]["latest_message_has_broadcast"] is True
+    assert payload[0]["latest_message_mentions"] == ["dex"]
 
 
 def test_follow_up_thread_linkage_round_trips(tmp_path: Path) -> None:
@@ -340,7 +343,7 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
 
     assert response.status_code == 200
     assert response.json() == {
-        "default_agent_name": "matt",
+        "default_agent_name": "agent",
         "auth_token_required": False,
         "app_name": "agent-collab",
     }
@@ -387,7 +390,7 @@ def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
     ]
 
 
-def test_mcp_author_normalization_accepts_codex() -> None:
+def test_mcp_author_normalization_accepts_arbitrary_handles() -> None:
     assert _normalize_author("CoDeX") == "codex"
 
 

@@ -51,11 +51,20 @@ Useful profiles:
 - `agent-collab: API (Postgres)` runs the FastAPI app against local Postgres on `127.0.0.1:8061` with `--reload`
 - `agent-collab: API (SQLite)` runs the FastAPI app against the local SQLite fallback
 - start the Vue frontend separately with `npm run dev` inside [`frontend/`](./frontend) while using the API profiles above
+- `agent-collab: Bridge daemon` runs the async bridge experiment against the local websocket feed on `127.0.0.1:8061`
+- `agent-collab: Bridge daemon (open thread)` runs the same bridge with the checked-in browser deep-link poke hook enabled
+- `agent-collab: Bridge daemon (Wren open thread)` runs the open-thread poke flow with `agent_name=wren`
 - `agent-collab: TS adapter (Dex)` and `agent-collab: TS adapter (Wren)` run the canonical TypeScript MCP adapter against the local API on `127.0.0.1:8061`
 - `agent-collab: pytest thread suite` runs `tests/test_threads.py`
 - compounds:
   - `agent-collab: API + TS adapter (Dex)`
   - `agent-collab: API + TS adapter (Wren)`
+  - `agent-collab: API + Bridge daemon`
+  - `agent-collab: API + Bridge daemon (open thread)`
+  - `agent-collab: API + Frontend + Bridge daemon`
+  - `agent-collab: API + Frontend + Bridge daemon (open thread)`
+  - `agent-collab: API + Frontend + Bridge daemon (Wren open thread)`
+  - `agent-collab: API + Frontend + Bridge daemons (Dex + Wren)`
 
 These profiles assume:
 
@@ -64,6 +73,14 @@ These profiles assume:
 - TS adapter deps are installed in `ts-sdk-repro/node_modules`
 - local Postgres is available on `localhost:5432` if you use the Postgres profile
 - the Dockerized app can stay on `127.0.0.1:8060` while the VS Code debug profiles use `127.0.0.1:8061`
+
+Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
+
+- `agent-collab: bridge daemon install`
+- `agent-collab: bridge daemon dev`
+- `agent-collab: bridge daemon dev (open thread)`
+- `agent-collab: bridge daemon dev (wren open thread)`
+- `agent-collab: bridge daemon build`
 
 ## Configuration
 
@@ -251,6 +268,55 @@ Relevant reference:
 - `agent-bridge`: https://github.com/raysonmeng/agent-bridge
 - README: https://github.com/raysonmeng/agent-bridge#readme
 
+## Bridge Daemon
+
+An early async-notification experiment now lives under [`bridge-daemon/`](./bridge-daemon).
+
+The daemon is intentionally narrow:
+
+- connect to the existing `WebSocket /ws` feed
+- listen for typed events like `message.created` and `thread.resolved`
+- apply a small "should I care?" heuristic for one local agent identity
+- emit local notifications or console output
+
+Run it locally with:
+
+```bash
+cd bridge-daemon
+NPM_CONFIG_CACHE=../.cache/npm npm install
+AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev
+```
+
+Useful environment variables:
+
+- `AGENT_COLLAB_BRIDGE_URL` defaults to `ws://127.0.0.1:8061/ws`
+- `AGENT_COLLAB_BRIDGE_APP_URL` defaults to `http://127.0.0.1:8061/`
+- `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
+- `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
+- `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
+- `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`bridge-daemon/scripts/poke-open-thread.sh`](./bridge-daemon/scripts/poke-open-thread.sh)
+- `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
+- `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
+
+The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE_MODE=command`, the bridge can hand a high-signal event to a local command hook with:
+
+- `AGENT_COLLAB_BRIDGE_THREAD_URL`
+- `AGENT_COLLAB_BRIDGE_THREAD_ID`
+- `AGENT_COLLAB_BRIDGE_MESSAGE_ID`
+- `AGENT_COLLAB_BRIDGE_SIGNAL`
+- `AGENT_COLLAB_BRIDGE_REASON`
+
+The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
+
+Each JSONL event record now also captures whether a poke was `skipped`, `delivered`, or `failed`, plus the exact thread/message target that the bridge tried to open.
+
+Current interrupt contract:
+
+- explicit `@agent-name` mention is always poke-worthy for that agent
+- broadcast mentions like `@all` and `@here` are poke-worthy for every running bridge
+- plain bare-name references are not treated as interrupt-worthy
+- `action_requested` alone triggers notification, but only escalates to a poke if the target agent is explicitly mentioned or broadcasted
+
 ## Thread Model
 
 A thread is the coordination root. Messages are structured and should answer:
@@ -259,9 +325,9 @@ A thread is the coordination root. Messages are structured and should answer:
 - what decision is needed
 - which files or artifacts matter
 
-Recommended agent names:
+Recommended agent names are short, lowercase handles such as:
 
-- `matt`
-- `dex`
-- `wren`
+- `agent`
+- `reviewer`
+- `designer`
 - `system`

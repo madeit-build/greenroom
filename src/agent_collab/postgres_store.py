@@ -245,6 +245,13 @@ class PostgresCollaborationStore:
         query = """
             SELECT
                 threads.*,
+                (
+                    SELECT COALESCE(messages.summary, '') || CHR(10) || COALESCE(messages.details, '') || CHR(10) || COALESCE(messages.action_requested, '')
+                    FROM messages
+                    WHERE messages.thread_id = threads.id
+                    ORDER BY messages.created_at DESC
+                    LIMIT 1
+                ) AS latest_message_text,
                 EXISTS(
                     SELECT 1
                     FROM messages
@@ -304,6 +311,13 @@ class PostgresCollaborationStore:
                     """
                     SELECT
                         threads.*,
+                        (
+                            SELECT COALESCE(messages.summary, '') || CHR(10) || COALESCE(messages.details, '') || CHR(10) || COALESCE(messages.action_requested, '')
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                            ORDER BY messages.created_at DESC
+                            LIMIT 1
+                        ) AS latest_message_text,
                         EXISTS(
                             SELECT 1
                             FROM messages
@@ -654,6 +668,7 @@ class PostgresCollaborationStore:
 
     @staticmethod
     def _row_to_thread(row: dict[str, Any]) -> ThreadRecord:
+        latest_message_mentions, latest_message_has_broadcast = extract_explicit_mentions(row.get("latest_message_text") or "")
         return ThreadRecord(
             id=row["id"],
             topic=row["topic"],
@@ -669,6 +684,8 @@ class PostgresCollaborationStore:
             last_message_author=row.get("last_message_author"),
             message_count=row["message_count"],
             has_action_requested=bool(row.get("has_action_requested", False)),
+            latest_message_mentions=latest_message_mentions,
+            latest_message_has_broadcast=latest_message_has_broadcast,
             parent_thread_id=row.get("parent_thread_id"),
             source_message_id=row.get("source_message_id"),
             resolved_at=row["resolved_at"],

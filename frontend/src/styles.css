@@ -78,7 +78,8 @@ a {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
@@ -87,7 +88,8 @@ button {
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   border: 1px solid transparent;
   background: var(--panel);
@@ -403,6 +405,13 @@ textarea {
   overflow: hidden;
   font-size: 14px;
   line-height: 1.45;
+}
+
+.thread-row-signals {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .thread-row-meta {
@@ -770,6 +779,41 @@ textarea {
   gap: 4px;
 }
 
+.message-intents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -2px;
+}
+
+.message-intent-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  background: #eceae1;
+  color: var(--ink-soft);
+}
+
+.message-intent-chip.tone-broadcast {
+  background: color-mix(in srgb, var(--accent) 12%, white 88%);
+  color: var(--accent);
+}
+
+.message-intent-chip.tone-targeted {
+  background: color-mix(in srgb, var(--warn) 18%, var(--panel));
+  color: var(--warn);
+}
+
+.message-intent-chip.tone-action {
+  background: color-mix(in srgb, var(--ok) 14%, var(--panel));
+  color: var(--ok);
+}
+
 .message-label {
   font-size: 11px;
   text-transform: uppercase;
@@ -871,6 +915,22 @@ textarea {
   text-decoration: underline;
 }
 
+.mention-token {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 0;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--warn) 18%, var(--panel));
+  color: var(--warn);
+}
+
+.mention-token.broadcast {
+  background: color-mix(in srgb, var(--accent) 12%, white 88%);
+  color: var(--accent);
+}
+
 .message-action {
   padding: 14px;
   border-radius: 10px;
@@ -882,6 +942,62 @@ textarea {
   display: grid;
   gap: 18px;
   box-shadow: 0 1px 0 rgba(174, 179, 178, 0.12), var(--shadow);
+}
+
+.mention-composer {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.mention-composer-header {
+  display: grid;
+  gap: 2px;
+}
+
+.mention-composer-label,
+.mention-suggestions-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--ink-soft);
+}
+
+.mention-composer-copy {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.mention-chip-row,
+.mention-suggestions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mention-insert-chip,
+.mention-suggestion-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid rgba(174, 179, 178, 0.28);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.mention-insert-chip:hover,
+.mention-suggestion-chip:hover {
+  color: var(--accent);
+  border-color: rgba(37, 99, 235, 0.22);
+  background: color-mix(in srgb, var(--accent) 6%, white 94%);
 }
 
 .composer-header h3 {
@@ -1072,6 +1188,103 @@ textarea {
   color: var(--ink-soft);
   font-size: 11px;
   line-height: 1.3;
+}
+
+.bridge-panel,
+.bridge-status-list,
+.bridge-form,
+.bridge-event-list {
+  display: grid;
+  gap: 12px;
+}
+
+.bridge-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent 6%);
+}
+
+.bridge-card-header,
+.bridge-status-top,
+.bridge-status-meta,
+.bridge-form-meta,
+.bridge-event-top,
+.bridge-event-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bridge-current-handle,
+.bridge-status-pill,
+.bridge-form-meta,
+.bridge-event-meta {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.bridge-status-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  border-radius: 12px;
+  background: var(--panel);
+  text-align: left;
+}
+
+.bridge-status-card.active {
+  border-left-color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.12);
+}
+
+.bridge-status-pill.status-connected {
+  color: var(--ok);
+}
+
+.bridge-status-pill.status-error {
+  color: #b42318;
+}
+
+.bridge-status-title,
+.bridge-event-title {
+  font-weight: 700;
+}
+
+.bridge-form {
+  gap: 10px;
+}
+
+.bridge-field {
+  display: grid;
+  gap: 6px;
+}
+
+.bridge-field span {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.bridge-event-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.bridge-event-body,
+.bridge-status-title {
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .lens-drawer-count {

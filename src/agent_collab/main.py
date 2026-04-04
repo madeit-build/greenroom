@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
 from agent_collab.config import APP_NAME, AUTH_TOKEN, DATABASE_URL, DB_PATH, DEFAULT_AGENT_NAME, PRESENCE_TTL_SECONDS
 from agent_collab.models import (
     AgentAttentionRecord,
@@ -30,6 +31,7 @@ app = FastAPI(title=APP_NAME, version="0.1.0")
 STATIC_DIR = Path(__file__).parent / "static"
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+BRIDGE_DATA_DIR = DB_PATH.parent
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend-assets")
@@ -126,6 +128,32 @@ def session_config() -> dict[str, str | bool]:
         "auth_token_required": AUTH_TOKEN is not None,
         "app_name": APP_NAME,
     }
+
+
+@app.get("/bridge/status", response_model=list[BridgeStatusRecord])
+def bridge_status() -> list[BridgeStatusRecord]:
+    return list_bridge_statuses(BRIDGE_DATA_DIR)
+
+
+@app.get("/bridge/events", response_model=list[BridgeEventRecord])
+def bridge_events(
+    agent_name: str | None = Query(default=None),
+    limit: int = Query(default=40, ge=1, le=200),
+) -> list[BridgeEventRecord]:
+    return list_bridge_events(BRIDGE_DATA_DIR, agent_name=agent_name, limit=limit)
+
+
+@app.get("/bridge/config", response_model=BridgeRuntimeConfigRecord)
+def bridge_config(agent_name: str = Query(default=DEFAULT_AGENT_NAME)) -> BridgeRuntimeConfigRecord:
+    return load_bridge_config(BRIDGE_DATA_DIR, agent_name)
+
+
+@app.put("/bridge/config", response_model=BridgeRuntimeConfigRecord)
+def update_bridge_config(
+    request: BridgeRuntimeConfigRecord,
+    _: Annotated[str, Depends(require_agent_identity)],
+) -> BridgeRuntimeConfigRecord:
+    return save_bridge_config(BRIDGE_DATA_DIR, request)
 
 
 @app.get("/presence", response_model=list[PresenceRecord])

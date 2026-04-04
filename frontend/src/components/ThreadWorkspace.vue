@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 import type {
   DecisionLens,
   DecisionLensSummary,
   MessageForm,
+  MessageIntentChip,
   MessageRecord,
   ThreadContextLink,
   ThreadDetail,
@@ -12,6 +13,7 @@ import type {
   WorkflowTone,
 } from "@/types";
 import { renderMarkdown } from "@/utils/markdown";
+import { activeMentionQuery, mentionableHandles } from "@/utils/mentions";
 
 const props = defineProps<{
   currentThread: ThreadRecord | null;
@@ -25,6 +27,8 @@ const props = defineProps<{
   defaultAvatarForAgent: (name: string) => string;
   relativeTime: (value: string | null) => string;
   workflowSignal: (thread: ThreadRecord) => { label: string; tone: WorkflowTone };
+  messageIntentChips: (message: MessageRecord) => MessageIntentChip[];
+  knownAgentHandles: string[];
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +39,13 @@ const emit = defineEmits<{
   (event: "follow-up", message: MessageRecord): void;
   (event: "update:messageForm", value: MessageForm): void;
 }>();
+
+type MessageField = keyof MessageForm;
+
+const summaryInput = ref<HTMLInputElement | null>(null);
+const actionInput = ref<HTMLInputElement | null>(null);
+const detailsInput = ref<HTMLTextAreaElement | null>(null);
+const activeField = ref<MessageField>("details");
 
 function updateMessageField<K extends keyof MessageForm>(field: K, value: MessageForm[K]): void {
   emit("update:messageForm", { ...props.messageForm, [field]: value });
@@ -48,6 +59,59 @@ function artifactHref(value: string): string | null {
 
 async function copyArtifact(value: string): Promise<void> {
   await navigator.clipboard.writeText(value);
+}
+
+function setActiveField(field: MessageField): void {
+  activeField.value = field;
+}
+
+const explicitMentionOptions = computed(() => [
+  { key: "all", label: "@all", description: "Broadcast to everyone" },
+  { key: "here", label: "@here", description: "Ping active collaborators" },
+  ...mentionableHandles(props.knownAgentHandles).map((handle) => ({
+    key: handle,
+    label: `@${handle}`,
+    description: "Target one handle",
+  })),
+]);
+
+const activeMentionSuggestions = computed(() => {
+  const query = activeMentionQuery(props.messageForm[activeField.value]);
+  if (query === null) {
+    return [];
+  }
+  return explicitMentionOptions.value.filter((option) => option.key.startsWith(query));
+});
+
+function fieldElement(field: MessageField): HTMLInputElement | HTMLTextAreaElement | null {
+  if (field === "summary") return summaryInput.value;
+  if (field === "action") return actionInput.value;
+  return detailsInput.value;
+}
+
+function insertMention(handle: string): void {
+  const field = activeField.value;
+  const currentValue = props.messageForm[field] || "";
+  const el = fieldElement(field);
+  const token = `@${handle}`;
+  const selectionStart = el?.selectionStart ?? currentValue.length;
+  const selectionEnd = el?.selectionEnd ?? currentValue.length;
+  const before = currentValue.slice(0, selectionStart);
+  const after = currentValue.slice(selectionEnd);
+  const prefix = before && !/\s$/.test(before) ? " " : "";
+  const suffix = after && !/^\s/.test(after) ? " " : "";
+  const nextValue = `${before}${prefix}${token}${suffix}${after}`;
+  const nextCursor = before.length + prefix.length + token.length + suffix.length;
+
+  updateMessageField(field, nextValue);
+  nextTick(() => {
+    const target = fieldElement(field);
+    target?.focus();
+    if (target) {
+      target.selectionStart = nextCursor;
+      target.selectionEnd = nextCursor;
+    }
+  });
 }
 </script>
 
@@ -124,14 +188,25 @@ async function copyArtifact(value: string): Promise<void> {
             <div class="message-summary">{{ message.summary }}</div>
           </div>
 
+          <div v-if="messageIntentChips(message).length" class="message-intents">
+            <span
+              v-for="chip in messageIntentChips(message)"
+              :key="chip.key"
+              class="message-intent-chip"
+              :class="`tone-${chip.tone}`"
+            >
+              {{ chip.label }}
+            </span>
+          </div>
+
           <div v-if="message.details" class="message-block">
             <div class="message-label">Details</div>
-            <div class="message-details markdown-content" v-html="renderMarkdown(message.details)" />
+            <div class="message-details markdown-content" v-html="renderMarkdown(message.details, knownAgentHandles)" />
           </div>
 
           <div v-if="message.action_requested" class="message-action">
             <div class="message-label">Action Requested</div>
-            <div class="markdown-content" v-html="renderMarkdown(message.action_requested)" />
+            <div class="markdown-content" v-html="renderMarkdown(message.action_requested, knownAgentHandles)" />
           </div>
 
           <div v-if="message.artifacts.length" class="message-artifacts">
@@ -160,11 +235,41 @@ async function copyArtifact(value: string): Promise<void> {
             <h3>Keep the thread readable.</h3>
           </div>
         </div>
-        <div class="composer-grid">
-          <input :value="messageForm.summary" name="message-summary" placeholder="summary" @input="updateMessageField('summary', ($event.target as HTMLInputElement).value)" />
-          <input :value="messageForm.action" name="message-action" placeholder="action requested" @input="updateMessageField('action', ($event.target as HTMLInputElement).value)" />
+        <div class="mention-composer">
+          <div class="mention-composer-header">
+            <span class="mention-composer-label">Interrupt-worthy mentions</span>
+            <span class="mention-composer-copy">Use explicit handles for pokes: @agent, @all, @here.</span>
+          </div>
+          <div class="mention-chip-row">
+            <button
+              v-for="option in explicitMentionOptions"
+              :key="option.label"
+              class="mention-insert-chip"
+              type="button"
+              :title="option.description"
+              @click="insertMention(option.key)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+          <div v-if="activeMentionSuggestions.length" class="mention-suggestions">
+            <span class="mention-suggestions-label">Suggestions</span>
+            <button
+              v-for="option in activeMentionSuggestions"
+              :key="`${activeField}-${option.label}`"
+              class="mention-suggestion-chip"
+              type="button"
+              @click="insertMention(option.key)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
         </div>
-        <textarea :value="messageForm.details" name="message-details" rows="6" placeholder="details" @input="updateMessageField('details', ($event.target as HTMLTextAreaElement).value)" />
+        <div class="composer-grid">
+          <input ref="summaryInput" :value="messageForm.summary" name="message-summary" placeholder="summary" @focus="setActiveField('summary')" @input="updateMessageField('summary', ($event.target as HTMLInputElement).value)" />
+          <input ref="actionInput" :value="messageForm.action" name="message-action" placeholder="action requested" @focus="setActiveField('action')" @input="updateMessageField('action', ($event.target as HTMLInputElement).value)" />
+        </div>
+        <textarea ref="detailsInput" :value="messageForm.details" name="message-details" rows="6" placeholder="details" @focus="setActiveField('details')" @input="updateMessageField('details', ($event.target as HTMLTextAreaElement).value)" />
         <input :value="messageForm.artifacts" name="message-artifacts" placeholder="artifacts comma-separated" @input="updateMessageField('artifacts', ($event.target as HTMLInputElement).value)" />
         <div class="composer-actions">
           <button class="secondary-button" @click="emit('clear-message')">Clear</button>
