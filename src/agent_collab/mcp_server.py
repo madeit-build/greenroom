@@ -16,10 +16,13 @@ from agent_collab.config import (
     MCP_CURRENT_BRANCH,
     MCP_CURRENT_REPO,
     MCP_HEARTBEAT_SECONDS,
+    PRESENCE_TTL_SECONDS,
 )
 from agent_collab.main import build_store
 from agent_collab.models import (
+    HostHeartbeatRequest,
     MessageCreateRequest,
+    NotifyAgentRequest,
     PresenceHeartbeatRequest,
     ResolveThreadRequest,
     ThreadCreateRequest,
@@ -235,6 +238,86 @@ def heartbeat_presence(
         ),
     )
     return presence.model_dump(mode="json")
+
+
+@mcp.tool()
+def list_hosts(agent_name: str | None = None) -> dict:
+    """List active registered hosts, optionally scoped to one agent."""
+    hosts = store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=_normalize_author(agent_name) if agent_name else None)
+    return {"hosts": [host.model_dump(mode="json") for host in hosts]}
+
+
+@mcp.tool()
+def heartbeat_host(
+    host_id: str,
+    host_type: str,
+    capabilities: list[str] | None = None,
+    metadata: dict | None = None,
+    priority: int = 100,
+    display_name: str | None = None,
+    author: str = MCP_AGENT_NAME,
+) -> dict:
+    """Register or refresh a reachable host for the current agent."""
+    host = store.heartbeat_host_registration(
+        agent_name=_normalize_author(author),
+        request=HostHeartbeatRequest(
+            host_id=host_id,
+            host_type=host_type,
+            display_name=display_name,
+            capabilities=capabilities or [],
+            metadata=metadata or {},
+            priority=priority,
+        ),
+    )
+    return host.model_dump(mode="json")
+
+
+@mcp.tool()
+def plan_notify_agent(
+    agent_name: str,
+    reason: str,
+    summary: str,
+    details: str | None = None,
+    action_requested: str | None = None,
+    thread_id: str | None = None,
+    message_id: str | None = None,
+    thread_url: str | None = None,
+    required_capabilities: list[str] | None = None,
+    fanout: Literal["best", "all"] = "best",
+) -> dict:
+    """Compute which currently-online hosts match a notify-agent request without delivering it."""
+    plan = NotifyAgentRequest(
+        reason=reason,
+        summary=summary,
+        details=details,
+        action_requested=action_requested,
+        thread_id=thread_id,
+        message_id=message_id,
+        thread_url=thread_url,
+        required_capabilities=required_capabilities or [],
+        fanout=fanout,
+    )
+    hosts = [
+        host
+        for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=_normalize_author(agent_name))
+        if host.status == "online"
+        and all(capability in host.capabilities for capability in plan.required_capabilities)
+    ]
+    selected_hosts = hosts if plan.fanout == "all" else hosts[:1]
+    return {
+        "agent_name": agent_name,
+        "reason": plan.reason,
+        "summary": plan.summary,
+        "details": plan.details,
+        "action_requested": plan.action_requested,
+        "thread_id": plan.thread_id,
+        "message_id": plan.message_id,
+        "thread_url": plan.thread_url,
+        "required_capabilities": plan.required_capabilities,
+        "fanout": plan.fanout,
+        "matched_host_count": len(hosts),
+        "selected_hosts": [host.model_dump(mode="json") for host in selected_hosts],
+    }
 
 
 if __name__ == "__main__":

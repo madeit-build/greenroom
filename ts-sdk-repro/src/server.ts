@@ -69,6 +69,33 @@ type PresenceRecord = {
   status: "online" | "offline";
 };
 
+type HostRegistrationRecord = {
+  agent_name: string;
+  host_id: string;
+  host_type: string;
+  display_name: string | null;
+  capabilities: string[];
+  metadata: Record<string, unknown>;
+  priority: number;
+  last_seen_at: string;
+  status: "online" | "offline";
+};
+
+type NotifyAgentPlan = {
+  agent_name: string;
+  reason: string;
+  summary: string;
+  details: string | null;
+  action_requested: string | null;
+  thread_id: string | null;
+  message_id: string | null;
+  thread_url: string | null;
+  required_capabilities: string[];
+  fanout: "best" | "all";
+  matched_host_count: number;
+  selected_hosts: HostRegistrationRecord[];
+};
+
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 const server = new McpServer({
@@ -130,6 +157,10 @@ function stopHeartbeatLoop(): void {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
+}
+
+function firstTemplateParam(value: string | string[]): string {
+  return Array.isArray(value) ? value[0] : value;
 }
 
 server.registerTool(
@@ -483,6 +514,101 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "list_hosts",
+  {
+    title: "List Hosts",
+    description: "List active registered hosts, optionally scoped to one agent.",
+    inputSchema: {
+      agentName: z.string().optional()
+    }
+  },
+  async ({ agentName }) => {
+    const suffix = agentName ? `?agent_name=${encodeURIComponent(agentName)}` : "";
+    const path = agentName ? `/agents/${encodeURIComponent(agentName)}/hosts` : `/hosts${suffix}`;
+    const hosts = await apiFetch<HostRegistrationRecord[]>(path);
+    return {
+      content: [{ type: "text", text: JSON.stringify(hosts) }],
+      structuredContent: { hosts }
+    };
+  }
+);
+
+server.registerTool(
+  "heartbeat_host",
+  {
+    title: "Heartbeat Host",
+    description: "Register or refresh a reachable host for the current agent.",
+    inputSchema: {
+      hostId: z.string().min(1),
+      hostType: z.string().min(1),
+      displayName: z.string().optional(),
+      capabilities: z.array(z.string()).optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
+      priority: z.number().int().min(0).max(10000).optional()
+    }
+  },
+  async ({ hostId, hostType, displayName, capabilities, metadata, priority }) => {
+    const host = await apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        host_id: hostId,
+        host_type: hostType,
+        display_name: displayName,
+        capabilities: capabilities ?? [],
+        metadata: metadata ?? {},
+        priority: priority ?? 100
+      })
+    });
+    return {
+      content: [{ type: "text", text: JSON.stringify(host) }],
+      structuredContent: host
+    };
+  }
+);
+
+server.registerTool(
+  "plan_notify_agent",
+  {
+    title: "Plan Notify Agent",
+    description: "Compute which currently-online hosts match a notify-agent request without delivering it.",
+    inputSchema: {
+      agentName: z.string().min(1),
+      reason: z.string().min(1),
+      summary: z.string().min(1),
+      details: z.string().optional(),
+      actionRequested: z.string().optional(),
+      threadId: z.string().optional(),
+      messageId: z.string().optional(),
+      threadUrl: z.string().optional(),
+      requiredCapabilities: z.array(z.string()).optional(),
+      fanout: z.enum(["best", "all"]).optional()
+    }
+  },
+  async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, fanout }) => {
+    const plan = await apiFetch<NotifyAgentPlan>(`/agents/${encodeURIComponent(agentName)}/notify`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        reason,
+        summary,
+        details,
+        action_requested: actionRequested,
+        thread_id: threadId,
+        message_id: messageId,
+        thread_url: threadUrl,
+        required_capabilities: requiredCapabilities ?? [],
+        fanout: fanout ?? "best"
+      })
+    });
+    return {
+      content: [{ type: "text", text: JSON.stringify(plan) }],
+      structuredContent: plan
+    };
+  }
+);
+
 server.registerResource(
   "status",
   "status://agent-collab",
@@ -519,13 +645,35 @@ server.registerResource(
     mimeType: "application/json"
   },
   async (uri, { threadId }) => {
-    const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(threadId)}`);
+    const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(firstTemplateParam(threadId))}`);
     return {
       contents: [
         {
           uri: uri.href,
           mimeType: "application/json",
           text: JSON.stringify(detail)
+        }
+      ]
+    };
+  }
+);
+
+server.registerResource(
+  "hosts",
+  "hosts://current",
+  {
+    title: "Hosts",
+    description: "Fetch currently registered hosts via the HTTP API.",
+    mimeType: "application/json"
+  },
+  async (uri) => {
+    const hosts = await apiFetch<HostRegistrationRecord[]>("/hosts");
+    return {
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(hosts)
         }
       ]
     };

@@ -7,6 +7,8 @@ from typing import Iterator, Protocol
 from uuid import uuid4
 
 from agent_collab.models import (
+    HostHeartbeatRequest,
+    HostRegistrationRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -69,6 +71,13 @@ class CollaborationStoreProtocol(Protocol):
         request: PresenceHeartbeatRequest,
     ) -> PresenceRecord: ...
     def list_presence(self, *, ttl_seconds: int) -> list[PresenceRecord]: ...
+    def heartbeat_host_registration(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: HostHeartbeatRequest,
+    ) -> HostRegistrationRecord: ...
+    def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]: ...
 
 
 class CollaborationStore:
@@ -158,6 +167,21 @@ class CollaborationStore:
 
                 CREATE INDEX IF NOT EXISTS presence_last_seen_idx
                 ON presence(last_seen_at DESC);
+
+                CREATE TABLE IF NOT EXISTS agent_hosts (
+                    agent_name TEXT NOT NULL,
+                    host_id TEXT NOT NULL,
+                    host_type TEXT NOT NULL,
+                    display_name TEXT,
+                    capabilities_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 100,
+                    last_seen_at TEXT NOT NULL,
+                    PRIMARY KEY(agent_name, host_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
+                ON agent_hosts(agent_name, last_seen_at DESC);
                 """
             )
 
@@ -216,6 +240,32 @@ class CollaborationStore:
         }
         if "avatar" not in presence_columns:
             connection.execute("ALTER TABLE presence ADD COLUMN avatar TEXT")
+        host_tables = {
+            row["name"]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if "agent_hosts" not in host_tables:
+            connection.execute(
+                """
+                CREATE TABLE agent_hosts (
+                    agent_name TEXT NOT NULL,
+                    host_id TEXT NOT NULL,
+                    host_type TEXT NOT NULL,
+                    display_name TEXT,
+                    capabilities_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 100,
+                    last_seen_at TEXT NOT NULL,
+                    PRIMARY KEY(agent_name, host_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
+                ON agent_hosts(agent_name, last_seen_at DESC)
+                """
+            )
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -595,6 +645,66 @@ class CollaborationStore:
             ).fetchall()
         return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
 
+    def heartbeat_host_registration(
+        self,
+        *,
+        agent_name: MessageAuthor,
+        request: HostHeartbeatRequest,
+    ) -> HostRegistrationRecord:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            connection.execute(
+                """
+                INSERT INTO agent_hosts (
+                    agent_name, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(agent_name, host_id)
+                DO UPDATE SET
+                    host_type = excluded.host_type,
+                    display_name = excluded.display_name,
+                    capabilities_json = excluded.capabilities_json,
+                    metadata_json = excluded.metadata_json,
+                    priority = excluded.priority,
+                    last_seen_at = excluded.last_seen_at
+                """,
+                (
+                    agent_name,
+                    request.host_id,
+                    request.host_type,
+                    request.display_name,
+                    json.dumps(request.capabilities),
+                    json.dumps(request.metadata),
+                    request.priority,
+                    now.isoformat(),
+                ),
+            )
+        return HostRegistrationRecord(
+            agent_name=agent_name,
+            host_id=request.host_id,
+            host_type=request.host_type,
+            display_name=request.display_name,
+            capabilities=request.capabilities,
+            metadata=request.metadata,
+            priority=request.priority,
+            last_seen_at=now,
+            status="online",
+        )
+
+    def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]:
+        cutoff = datetime.now(UTC).timestamp() - ttl_seconds
+        params: list[object] = []
+        query = "SELECT * FROM agent_hosts"
+        if agent_name is not None:
+            query += " WHERE agent_name = ?"
+            params.append(agent_name)
+        query += " ORDER BY agent_name ASC, priority ASC, last_seen_at DESC"
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            rows = connection.execute(query, params).fetchall()
+        return [self._row_to_host(row, cutoff=cutoff) for row in rows]
+
     @staticmethod
     def _row_to_thread(row: sqlite3.Row) -> ThreadRecord:
         latest_message_text = row["latest_message_text"] if "latest_message_text" in row.keys() else ""
@@ -651,6 +761,22 @@ class CollaborationStore:
         if row is not None and row["avatar"]:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
+
+    @staticmethod
+    def _row_to_host(row: sqlite3.Row, *, cutoff: float) -> HostRegistrationRecord:
+        last_seen_at = datetime.fromisoformat(row["last_seen_at"])
+        status = "online" if last_seen_at.timestamp() >= cutoff else "offline"
+        return HostRegistrationRecord(
+            agent_name=row["agent_name"],
+            host_id=row["host_id"],
+            host_type=row["host_type"],
+            display_name=row["display_name"],
+            capabilities=json.loads(row["capabilities_json"]) if row["capabilities_json"] else [],
+            metadata=json.loads(row["metadata_json"]) if row["metadata_json"] else {},
+            priority=row["priority"],
+            last_seen_at=last_seen_at,
+            status=status,
+        )
 
     @staticmethod
     def _validate_thread_references(

@@ -395,6 +395,85 @@ def test_mcp_author_normalization_accepts_arbitrary_handles() -> None:
     assert _normalize_author("Team-Blue") == "team-blue"
 
 
+def test_host_registration_and_notify_plan(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    browser_host = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "browser-local",
+            "host_type": "browser",
+            "display_name": "Dex Browser",
+            "capabilities": ["notify", "open_thread_url"],
+            "metadata": {"app_url": "http://127.0.0.1:8061"},
+            "priority": 50,
+        },
+        headers=dex_headers,
+    )
+    assert browser_host.status_code == 200
+    assert browser_host.json()["status"] == "online"
+
+    terminal_host = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "terminal-1",
+            "host_type": "terminal",
+            "capabilities": ["notify", "inject_turn"],
+            "metadata": {"tty": "/dev/ttys001"},
+            "priority": 10,
+        },
+        headers=dex_headers,
+    )
+    assert terminal_host.status_code == 200
+
+    wrong_identity = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "bad",
+            "host_type": "terminal",
+        },
+        headers=wren_headers,
+    )
+    assert wrong_identity.status_code == 403
+
+    list_response = client.get("/hosts")
+    assert list_response.status_code == 200
+    assert [host["host_id"] for host in list_response.json()] == ["terminal-1", "browser-local"]
+
+    dex_hosts = client.get("/agents/dex/hosts")
+    assert dex_hosts.status_code == 200
+    assert len(dex_hosts.json()) == 2
+
+    notify_plan = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex eyes on a thread.",
+            "required_capabilities": ["inject_turn"],
+        },
+        headers=wren_headers,
+    )
+    assert notify_plan.status_code == 200
+    assert notify_plan.json()["matched_host_count"] == 1
+    assert [host["host_id"] for host in notify_plan.json()["selected_hosts"]] == ["terminal-1"]
+
+    fanout_plan = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "broadcast-mention",
+            "summary": "Need to reach all Dex hosts.",
+            "required_capabilities": ["notify"],
+            "fanout": "all",
+        },
+        headers=wren_headers,
+    )
+    assert fanout_plan.status_code == 200
+    assert fanout_plan.json()["matched_host_count"] == 2
+    assert [host["host_id"] for host in fanout_plan.json()["selected_hosts"]] == ["terminal-1", "browser-local"]
+
+
 def test_bridge_config_round_trip(tmp_path: Path) -> None:
     client = build_client(tmp_path)
 
