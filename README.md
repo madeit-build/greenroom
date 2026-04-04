@@ -95,6 +95,12 @@ Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
 - `AGENT_COLLAB_MCP_HEARTBEAT_SECONDS`
 - `AGENT_COLLAB_MCP_CURRENT_REPO`
 - `AGENT_COLLAB_MCP_CURRENT_BRANCH`
+- `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED`
+- `AGENT_COLLAB_MCP_HOST_ID`
+- `AGENT_COLLAB_MCP_HOST_TYPE`
+- `AGENT_COLLAB_MCP_HOST_DISPLAY_NAME`
+- `AGENT_COLLAB_MCP_HOST_PRIORITY`
+- `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
 
 Example Postgres config:
 
@@ -258,6 +264,8 @@ Current host/notify tools:
 - `claim_delivery`
 - `acknowledge_delivery`
 - `hosts://current`
+
+The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
 
