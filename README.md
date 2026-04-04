@@ -276,7 +276,17 @@ The TypeScript adapter now has a host-native consumption lane. Generic tools sti
 
 The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
 
-The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
+The adapter source is intentionally split now so future slices land in smaller files:
+
+- `src/config.ts`
+- `src/types.ts`
+- `src/api.ts`
+- `src/heartbeat.ts`
+- `src/register-core-tools.ts`
+- `src/register-thread-tools.ts`
+- `src/register-presence-tools.ts`
+- `src/register-host-delivery-tools.ts`
+- `src/register-resources.ts`
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
 
