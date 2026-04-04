@@ -512,16 +512,31 @@ export function useAgentCollabWorkspace() {
       window.setTimeout(connectWebSocket, 1500);
     };
     socket.onmessage = async ({ data }) => {
-      const payload = JSON.parse(data) as { type: string; thread?: { id: string }; message?: { id: string } };
+      const payload = JSON.parse(data) as { type: string; thread?: { id: string }; message?: { id: string; author?: string } };
       if (payload.type === "presence.updated" || payload.type === "presence.changed") {
         await loadPresence();
+        return;
+      }
+      if (payload.type === "thread.changed") {
+        await loadThreads({ maintainSelection: true });
+        if (currentThreadId.value) {
+          await loadThread(currentThreadId.value);
+        }
+        return;
+      }
+      if (payload.type === "thread.resolved") {
+        await loadThreads({ maintainSelection: true });
+        if (currentThreadId.value) {
+          await loadThread(currentThreadId.value);
+        }
         return;
       }
       if (!payload.thread?.id) {
         await loadThreads({ maintainSelection: true });
         return;
       }
-      if (payload.thread.id !== currentThreadId.value) {
+      const currentAgent = currentAgentName();
+      if (payload.thread.id !== currentThreadId.value && payload.message?.author?.toLowerCase() !== currentAgent) {
         unread.value[payload.thread.id] = (unread.value[payload.thread.id] || 0) + 1;
       }
       await loadThreads({ maintainSelection: true });
