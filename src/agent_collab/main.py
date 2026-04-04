@@ -11,9 +11,13 @@ from agent_collab.models import (
     BridgeEventRecord,
     BridgeRuntimeConfigRecord,
     BridgeStatusRecord,
+    HostHeartbeatRequest,
+    HostRegistrationRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    NotifyAgentPlan,
+    NotifyAgentRequest,
     PresenceHeartbeatRequest,
     PresenceRecord,
     ResolveThreadRequest,
@@ -98,6 +102,10 @@ async def broadcast_presence_updated(presence: PresenceRecord) -> None:
     await broadcast_presence_change()
 
 
+async def broadcast_host_change() -> None:
+    await _broadcast({"type": "host.changed"})
+
+
 async def _broadcast(payload: dict[str, Any]) -> None:
     stale_connections: list[WebSocket] = []
     for connection in connections:
@@ -162,6 +170,16 @@ def list_presence() -> list[PresenceRecord]:
     return store.list_presence(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
+@app.get("/hosts", response_model=list[HostRegistrationRecord])
+def list_hosts() -> list[HostRegistrationRecord]:
+    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS)
+
+
+@app.get("/agents/{agent_name}/hosts", response_model=list[HostRegistrationRecord])
+def list_agent_hosts(agent_name: str) -> list[HostRegistrationRecord]:
+    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=agent_name)
+
+
 @app.post("/presence/heartbeat", response_model=PresenceRecord)
 async def heartbeat_presence(
     request: PresenceHeartbeatRequest,
@@ -170,6 +188,48 @@ async def heartbeat_presence(
     presence = store.heartbeat_presence(agent_name=agent_name, request=request)
     await broadcast_presence_updated(presence)
     return presence
+
+
+@app.post("/agents/{agent_name}/hosts/heartbeat", response_model=HostRegistrationRecord)
+async def heartbeat_host_registration(
+    agent_name: str,
+    request: HostHeartbeatRequest,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> HostRegistrationRecord:
+    if agent_name != current_agent_name:
+        raise HTTPException(status_code=403, detail="Agent identity mismatch.")
+    host = store.heartbeat_host_registration(agent_name=agent_name, request=request)
+    await broadcast_host_change()
+    return host
+
+
+@app.post("/agents/{agent_name}/notify", response_model=NotifyAgentPlan)
+def plan_agent_notification(
+    agent_name: str,
+    request: NotifyAgentRequest,
+    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> NotifyAgentPlan:
+    hosts = [
+        host
+        for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=agent_name)
+        if host.status == "online"
+        and all(capability in host.capabilities for capability in request.required_capabilities)
+    ]
+    selected_hosts = hosts if request.fanout == "all" else hosts[:1]
+    return NotifyAgentPlan(
+        agent_name=agent_name,
+        reason=request.reason,
+        summary=request.summary,
+        details=request.details,
+        action_requested=request.action_requested,
+        thread_id=request.thread_id,
+        message_id=request.message_id,
+        thread_url=request.thread_url,
+        required_capabilities=request.required_capabilities,
+        fanout=request.fanout,
+        matched_host_count=len(hosts),
+        selected_hosts=selected_hosts,
+    )
 
 
 @app.post("/threads", response_model=ThreadRecord)

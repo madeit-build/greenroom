@@ -1,11 +1,12 @@
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
+HostStatus = Literal["online", "offline"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -154,3 +155,51 @@ class BridgeStatusRecord(BaseModel):
     last_poke_delivery_status: str | None = None
     last_thread_url: str | None = None
     error: str | None = None
+
+
+class HostHeartbeatRequest(BaseModel):
+    host_id: str = Field(min_length=1, max_length=200)
+    host_type: str = Field(min_length=1, max_length=100)
+    display_name: str | None = Field(default=None, max_length=200)
+    capabilities: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    priority: int = Field(default=100, ge=0, le=10000)
+
+
+class HostRegistrationRecord(BaseModel):
+    agent_name: MessageAuthor
+    host_id: str
+    host_type: str
+    display_name: str | None = None
+    capabilities: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    priority: int = 100
+    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    status: HostStatus = "online"
+
+
+class NotifyAgentRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=200)
+    summary: str = Field(min_length=1, max_length=500)
+    details: str | None = None
+    action_requested: str | None = Field(default=None, max_length=500)
+    thread_id: str | None = Field(default=None, max_length=64)
+    message_id: str | None = Field(default=None, max_length=64)
+    thread_url: str | None = Field(default=None, max_length=500)
+    required_capabilities: list[str] = Field(default_factory=list)
+    fanout: Literal["best", "all"] = "best"
+
+
+class NotifyAgentPlan(BaseModel):
+    agent_name: MessageAuthor
+    reason: str
+    summary: str
+    details: str | None = None
+    action_requested: str | None = None
+    thread_id: str | None = None
+    message_id: str | None = None
+    thread_url: str | None = None
+    required_capabilities: list[str] = Field(default_factory=list)
+    fanout: Literal["best", "all"] = "best"
+    matched_host_count: int = 0
+    selected_hosts: list[HostRegistrationRecord] = Field(default_factory=list)

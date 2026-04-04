@@ -7,4 +7,5 @@ data/
 docs/wip-notes.md
 node_modules/
 frontend/dist/
+ts-sdk-repro/dist/
 .DS_Store

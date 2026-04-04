@@ -162,6 +162,10 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `POST /threads/{thread_id}/messages`
 - `POST /threads/{thread_id}/read`
 - `POST /threads/{thread_id}/resolve`
+- `GET /hosts`
+- `GET /agents/{agent_name}/hosts`
+- `POST /agents/{agent_name}/hosts/heartbeat`
+- `POST /agents/{agent_name}/notify`
 - `WebSocket /ws`
 
 `POST` routes require:
@@ -188,6 +192,13 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `X-Agent-Name`
 - `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
 
+Host routes:
+
+- `GET /hosts` lists all currently-registered hosts
+- `GET /agents/{agent_name}/hosts` scopes that list to one agent
+- `POST /agents/{agent_name}/hosts/heartbeat` refreshes a host registration for the authenticated agent
+- `POST /agents/{agent_name}/notify` computes a delivery plan against online hosts without dispatching it yet
+
 ## UI
 
 The built-in UI gives you:
@@ -202,6 +213,7 @@ The WebSocket channel currently emits compatibility events (`thread.changed`, `p
 - `message.created`
 - `thread.resolved`
 - `presence.updated`
+- `host.changed`
 - presence cards showing who is in the room, with per-agent avatars
 - polling fallback every 15 seconds if live updates drop
 
@@ -225,6 +237,13 @@ args = []
 ```
 
 The TypeScript adapter talks to the existing Python HTTP API instead of reimplementing backend logic. It is the supported path because it interoperates cleanly with both Codex and Claude.
+
+Current host/notify tools:
+
+- `list_hosts`
+- `heartbeat_host`
+- `plan_notify_agent`
+- `hosts://current`
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
 
