@@ -95,6 +95,7 @@ class CollaborationStoreProtocol(Protocol):
         status: str | None = None,
         host_id: str | None = None,
     ) -> list[AgentDeliveryRecord]: ...
+    def claim_agent_delivery(self, *, agent_name: MessageAuthor, host_id: str) -> AgentDeliveryRecord | None: ...
     def acknowledge_agent_delivery(
         self,
         delivery_id: str,
@@ -222,6 +223,7 @@ class CollaborationStore:
                     required_capabilities_json TEXT NOT NULL,
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
+                    claimed_at TEXT,
                     acknowledged_at TEXT
                 );
 
@@ -329,6 +331,7 @@ class CollaborationStore:
                     required_capabilities_json TEXT NOT NULL,
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
+                    claimed_at TEXT,
                     acknowledged_at TEXT
                 )
                 """
@@ -339,6 +342,12 @@ class CollaborationStore:
                 ON agent_deliveries(agent_name, status, created_at DESC)
                 """
             )
+        delivery_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(agent_deliveries)").fetchall()
+        }
+        if "claimed_at" not in delivery_columns:
+            connection.execute("ALTER TABLE agent_deliveries ADD COLUMN claimed_at TEXT")
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -818,9 +827,9 @@ class CollaborationStore:
                     """
                     INSERT INTO agent_deliveries (
                         id, agent_name, host_id, host_type, reason, summary, details, action_requested,
-                        thread_id, message_id, thread_url, required_capabilities_json, status, created_at, acknowledged_at
+                        thread_id, message_id, thread_url, required_capabilities_json, status, created_at, claimed_at, acknowledged_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         delivery.id,
@@ -837,6 +846,7 @@ class CollaborationStore:
                         json.dumps(delivery.required_capabilities),
                         delivery.status,
                         delivery.created_at.isoformat(),
+                        delivery.claimed_at,
                         delivery.acknowledged_at,
                     ),
                 )
@@ -893,7 +903,7 @@ class CollaborationStore:
             SET status = 'acknowledged', acknowledged_at = ?
             WHERE id = ?
               AND agent_name = ?
-              AND status = 'pending'
+              AND status IN ('pending', 'claimed')
         """
         params: list[object] = [now.isoformat(), delivery_id, agent_name]
         if host_id is not None:
@@ -905,6 +915,38 @@ class CollaborationStore:
             if updated.rowcount != 1:
                 return None
             row = connection.execute("SELECT * FROM agent_deliveries WHERE id = ?", (delivery_id,)).fetchone()
+        return self._row_to_delivery(row) if row is not None else None
+
+    def claim_agent_delivery(self, *, agent_name: MessageAuthor, host_id: str) -> AgentDeliveryRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            candidate = connection.execute(
+                """
+                SELECT id
+                FROM agent_deliveries
+                WHERE agent_name = ?
+                  AND host_id = ?
+                  AND status = 'pending'
+                ORDER BY created_at ASC
+                LIMIT 1
+                """,
+                (agent_name, host_id),
+            ).fetchone()
+            if candidate is None:
+                return None
+            updated = connection.execute(
+                """
+                UPDATE agent_deliveries
+                SET status = 'claimed', claimed_at = ?
+                WHERE id = ?
+                  AND status = 'pending'
+                """,
+                (now.isoformat(), candidate["id"]),
+            )
+            if updated.rowcount != 1:
+                return None
+            row = connection.execute("SELECT * FROM agent_deliveries WHERE id = ?", (candidate["id"],)).fetchone()
         return self._row_to_delivery(row) if row is not None else None
 
     @staticmethod
@@ -997,6 +1039,7 @@ class CollaborationStore:
             required_capabilities=json.loads(row["required_capabilities_json"]) if row["required_capabilities_json"] else [],
             status=row["status"],
             created_at=datetime.fromisoformat(row["created_at"]),
+            claimed_at=datetime.fromisoformat(row["claimed_at"]) if row["claimed_at"] else None,
             acknowledged_at=datetime.fromisoformat(row["acknowledged_at"]) if row["acknowledged_at"] else None,
         )
 

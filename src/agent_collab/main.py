@@ -257,10 +257,25 @@ async def notify_agent(
 @app.get("/agents/{agent_name}/deliveries", response_model=list[AgentDeliveryRecord])
 def list_agent_deliveries(
     agent_name: str,
-    status: str | None = Query(default=None, pattern="^(pending|acknowledged)$"),
+    status: str | None = Query(default=None, pattern="^(pending|claimed|acknowledged)$"),
     host_id: str | None = Query(default=None),
 ) -> list[AgentDeliveryRecord]:
     return store.list_agent_deliveries(agent_name=agent_name, status=status, host_id=host_id)
+
+
+@app.post("/agents/{agent_name}/deliveries/claim", response_model=AgentDeliveryRecord)
+async def claim_agent_delivery(
+    agent_name: str,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    host_id: str = Query(..., min_length=1),
+) -> AgentDeliveryRecord:
+    if agent_name != current_agent_name:
+        raise HTTPException(status_code=403, detail="Agent identity mismatch.")
+    delivery = store.claim_agent_delivery(agent_name=agent_name, host_id=host_id)
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="No pending delivery found.")
+    await broadcast_delivery_change()
+    return delivery
 
 
 @app.post("/agents/{agent_name}/deliveries/{delivery_id}/ack", response_model=AgentDeliveryRecord)
