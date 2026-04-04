@@ -128,6 +128,14 @@ type NotifyAgentResult = NotifyAgentPlan & {
   deliveries: AgentDeliveryRecord[];
 };
 
+type DeliveryActionPacket = {
+  agentName: string;
+  hostId: string;
+  delivery: AgentDeliveryRecord;
+  thread: ThreadDetail | null;
+  message: MessageRecord | null;
+};
+
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 const server = new McpServer({
@@ -231,6 +239,34 @@ function firstTemplateParam(value: string | string[]): string {
 
 function currentHostId(): string {
   return HOST_ID;
+}
+
+async function buildDeliveryActionPacket(
+  agentName: string,
+  delivery: AgentDeliveryRecord
+): Promise<DeliveryActionPacket> {
+  if (!delivery.thread_id) {
+    return {
+      agentName,
+      hostId: currentHostId(),
+      delivery,
+      thread: null,
+      message: null
+    };
+  }
+
+  const thread = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(delivery.thread_id)}`);
+  const message = delivery.message_id
+    ? thread.messages.find((candidate) => candidate.id === delivery.message_id) ?? null
+    : null;
+
+  return {
+    agentName,
+    hostId: currentHostId(),
+    delivery,
+    thread,
+    message
+  };
 }
 
 server.registerTool(
@@ -830,6 +866,32 @@ server.registerTool(
         hostId: currentHostId(),
         delivery
       }
+    };
+  }
+);
+
+server.registerTool(
+  "claim_current_host_action",
+  {
+    title: "Claim Current Host Action",
+    description: "Claim the next pending delivery for this MCP adapter host and return the actionable thread/message context.",
+    inputSchema: {
+      agentName: z.string().optional()
+    }
+  },
+  async ({ agentName }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const delivery = await apiFetch<AgentDeliveryRecord>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+    const packet = await buildDeliveryActionPacket(effectiveAgent, delivery);
+    return {
+      content: [{ type: "text", text: JSON.stringify(packet) }],
+      structuredContent: packet
     };
   }
 );

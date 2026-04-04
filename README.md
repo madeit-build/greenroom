@@ -264,12 +264,15 @@ Current host/notify tools:
 - `list_current_host_deliveries`
 - `claim_delivery`
 - `claim_current_host_delivery`
+- `claim_current_host_action`
 - `acknowledge_delivery`
 - `acknowledge_current_host_delivery`
 - `hosts://current`
 - `deliveries://current-host`
 
 The TypeScript adapter now has a host-native consumption lane. Generic tools still exist for cross-host/admin use, but the `current_host_*` variants automatically use the adapter's registered host id so callers do not need to thread `host_id` through normal queue work.
+
+`claim_current_host_action` goes one step further: it claims the next delivery for the current host and also returns the related thread detail and targeted message when that context exists, so the consumer gets an actionable work packet instead of just queue metadata.
 
 The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
 
