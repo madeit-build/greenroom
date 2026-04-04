@@ -1,4 +1,5 @@
 from pathlib import Path
+import sqlite3
 
 from fastapi.testclient import TestClient
 
@@ -594,6 +595,62 @@ def test_host_can_claim_then_ack_delivery(tmp_path: Path) -> None:
         headers=dex_headers,
     )
     assert second_claim.status_code == 404
+
+
+def test_stale_claim_is_requeued_on_next_queue_operation(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+    db_path = tmp_path / "agent-collab.sqlite3"
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "terminal-1",
+            "host_type": "terminal",
+            "capabilities": ["notify"],
+            "priority": 10,
+        },
+        headers=dex_headers,
+    )
+
+    client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex again.",
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+
+    claim_response = client.post(
+        "/agents/dex/deliveries/claim",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert claim_response.status_code == 200
+    delivery_id = claim_response.json()["id"]
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "UPDATE agent_deliveries SET claimed_at = ?, status = 'claimed' WHERE id = ?",
+            ("2000-01-01T00:00:00+00:00", delivery_id),
+        )
+        connection.commit()
+
+    pending_after_expiry = client.get("/agents/dex/deliveries", params={"status": "pending"})
+    assert pending_after_expiry.status_code == 200
+    assert [delivery["id"] for delivery in pending_after_expiry.json()] == [delivery_id]
+
+    reclaimed = client.post(
+        "/agents/dex/deliveries/claim",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert reclaimed.status_code == 200
+    assert reclaimed.json()["id"] == delivery_id
+    assert reclaimed.json()["status"] == "claimed"
 
 
 def test_bridge_config_round_trip(tmp_path: Path) -> None:

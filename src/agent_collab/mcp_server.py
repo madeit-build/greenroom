@@ -15,6 +15,7 @@ from agent_collab.config import (
     MCP_AVATAR,
     MCP_CURRENT_BRANCH,
     MCP_CURRENT_REPO,
+    DELIVERY_CLAIM_TTL_SECONDS,
     MCP_HEARTBEAT_SECONDS,
     PRESENCE_TTL_SECONDS,
 )
@@ -349,6 +350,7 @@ def notify_agent(
         agent_name=_normalize_author(agent_name),
         request=request,
         ttl_seconds=PRESENCE_TTL_SECONDS,
+        claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
     )
     return {
         **plan.model_dump(mode="json"),
@@ -367,6 +369,7 @@ def list_agent_deliveries(
         agent_name=_normalize_author(agent_name),
         status=status,
         host_id=host_id,
+        claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
     )
     return {"deliveries": [delivery.model_dump(mode="json") for delivery in deliveries]}
 
@@ -377,6 +380,7 @@ def claim_delivery(host_id: str, agent_name: str = MCP_AGENT_NAME) -> dict:
     delivery = store.claim_agent_delivery(
         agent_name=_normalize_author(agent_name),
         host_id=host_id,
+        claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
     )
     if delivery is None:
         raise ValueError(f"no pending delivery found for host: {host_id}")

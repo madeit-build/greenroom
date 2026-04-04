@@ -676,7 +676,9 @@ class PostgresCollaborationStore:
         agent_name: MessageAuthor,
         request: NotifyAgentRequest,
         ttl_seconds: int,
+        claim_ttl_seconds: int = 60,
     ) -> tuple[NotifyAgentPlan, list[AgentDeliveryRecord]]:
+        self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         hosts = [
             host
             for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
@@ -760,7 +762,9 @@ class PostgresCollaborationStore:
         agent_name: MessageAuthor,
         status: str | None = None,
         host_id: str | None = None,
+        claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]:
+        self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         query = "SELECT * FROM agent_deliveries WHERE agent_name = %s"
         params: list[Any] = [agent_name]
         if status is not None:
@@ -806,10 +810,13 @@ class PostgresCollaborationStore:
             connection.commit()
         return self._row_to_delivery(row) if row is not None else None
 
-    def claim_agent_delivery(self, *, agent_name: MessageAuthor, host_id: str) -> AgentDeliveryRecord | None:
+    def claim_agent_delivery(
+        self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
+    ) -> AgentDeliveryRecord | None:
         now = datetime.now(UTC)
         with self._connect() as connection:
             with connection.cursor() as cursor:
+                self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds, connection=connection)
                 cursor.execute(
                     """
                     SELECT id
@@ -841,6 +848,34 @@ class PostgresCollaborationStore:
                 row = cursor.fetchone()
             connection.commit()
         return self._row_to_delivery(row) if row is not None else None
+
+    def _requeue_expired_claims(
+        self,
+        *,
+        claim_ttl_seconds: int,
+        connection: psycopg.Connection[Any] | None = None,
+    ) -> None:
+        cutoff = datetime.now(UTC).timestamp() - claim_ttl_seconds
+        owns_connection = connection is None
+        if connection is None:
+            connection = self._connect()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE agent_deliveries
+                    SET status = 'pending', claimed_at = NULL
+                    WHERE status = 'claimed'
+                      AND claimed_at IS NOT NULL
+                      AND EXTRACT(EPOCH FROM claimed_at) < %s
+                    """,
+                    (cutoff,),
+                )
+            if owns_connection:
+                connection.commit()
+        finally:
+            if owns_connection:
+                connection.close()
 
     @staticmethod
     def _row_to_thread(row: dict[str, Any]) -> ThreadRecord:
