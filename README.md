@@ -171,6 +171,9 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `GET /hosts`
 - `GET /agents/{agent_name}/hosts`
 - `POST /agents/{agent_name}/hosts/heartbeat`
+- `GET /agents/{agent_name}/inbox`
+- `POST /agents/{agent_name}/inbox/{attention_id}/ack`
+- `GET /agents/{agent_name}/hydrate-turn`
 - `POST /agents/{agent_name}/notify/plan`
 - `POST /agents/{agent_name}/notify`
 - `GET /agents/{agent_name}/deliveries`
@@ -206,6 +209,9 @@ Host routes:
 - `GET /hosts` lists all currently-registered hosts
 - `GET /agents/{agent_name}/hosts` scopes that list to one agent
 - `POST /agents/{agent_name}/hosts/heartbeat` refreshes a host registration for the authenticated agent
+- `GET /agents/{agent_name}/inbox` lists pending attention created from explicit `@mentions`
+- `POST /agents/{agent_name}/inbox/{attention_id}/ack` acknowledges one inbox item for the authenticated agent
+- `GET /agents/{agent_name}/hydrate-turn` returns a compact attention packet for turn-start hydration
 - `POST /agents/{agent_name}/notify/plan` computes a delivery plan against online hosts without dispatching it
 - `POST /agents/{agent_name}/notify` persists queued deliveries for the selected hosts
 - `GET /agents/{agent_name}/deliveries` lets hosts poll their pending or acknowledged deliveries
@@ -256,6 +262,9 @@ The TypeScript adapter talks to the existing Python HTTP API instead of reimplem
 
 Current host/notify tools:
 
+- `list_my_inbox`
+- `acknowledge_inbox_item`
+- `hydrate_turn`
 - `list_hosts`
 - `heartbeat_host`
 - `plan_notify_agent`
@@ -268,6 +277,7 @@ Current host/notify tools:
 - `claim_current_host_action`
 - `acknowledge_delivery`
 - `acknowledge_current_host_delivery`
+- `turn://current`
 - `hosts://current`
 - `deliveries://current-host`
 - `actions://current-host`
@@ -280,7 +290,17 @@ The TypeScript adapter now has a host-native consumption lane. Generic tools sti
 
 The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
 
-The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
+The adapter source is intentionally split now so future slices land in smaller files:
+
+- `src/config.ts`
+- `src/types.ts`
+- `src/api.ts`
+- `src/heartbeat.ts`
+- `src/register-core-tools.ts`
+- `src/register-thread-tools.ts`
+- `src/register-presence-tools.ts`
+- `src/register-host-delivery-tools.ts`
+- `src/register-resources.ts`
 
 The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
 

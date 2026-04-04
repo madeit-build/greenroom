@@ -1,0 +1,74 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { AGENT_NAME } from "./config.js";
+import { apiFetch, authHeaders } from "./api.js";
+import type { AgentAttentionRecord, HydratedTurnResponse } from "./types.js";
+
+export function registerInboxTools(server: McpServer): void {
+  server.registerTool(
+    "list_my_inbox",
+    {
+      title: "List My Inbox",
+      description: "List pending inbox items for the current agent.",
+      inputSchema: {}
+    },
+    async () => {
+      const inbox = await apiFetch<AgentAttentionRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/inbox`, {
+        headers: authHeaders()
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify(inbox) }],
+        structuredContent: { agent_name: AGENT_NAME, inbox }
+      };
+    }
+  );
+
+  server.registerTool(
+    "acknowledge_inbox_item",
+    {
+      title: "Acknowledge Inbox Item",
+      description: "Acknowledge one pending inbox item for the current agent.",
+      inputSchema: {
+        attentionId: z.string().min(1)
+      }
+    },
+    async ({ attentionId }) => {
+      const item = await apiFetch<AgentAttentionRecord>(
+        `/agents/${encodeURIComponent(AGENT_NAME)}/inbox/${encodeURIComponent(attentionId)}/ack`,
+        {
+          method: "POST",
+          headers: authHeaders()
+        }
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(item) }],
+        structuredContent: item
+      };
+    }
+  );
+
+  server.registerTool(
+    "hydrate_turn",
+    {
+      title: "Hydrate Turn",
+      description: "Fetch a compact attention packet for the current agent before starting work.",
+      inputSchema: {
+        limit: z.number().int().min(1).max(20).optional()
+      }
+    },
+    async ({ limit }) => {
+      const params = new URLSearchParams();
+      params.set("limit", String(limit ?? 5));
+      const packet = await apiFetch<HydratedTurnResponse>(
+        `/agents/${encodeURIComponent(AGENT_NAME)}/hydrate-turn?${params.toString()}`,
+        {
+          headers: authHeaders()
+        }
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(packet) }],
+        structuredContent: packet
+      };
+    }
+  );
+}
