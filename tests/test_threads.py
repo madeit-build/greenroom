@@ -285,6 +285,102 @@ def test_follow_up_thread_requires_valid_parent_and_source_linkage(tmp_path: Pat
     )
 
 
+def test_mcp_author_normalization_accepts_codex() -> None:
+    assert _normalize_author("CoDeX") == "codex"
+
+
+def test_agent_inbox_and_hydrate_turn_round_trip(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    thread_response = client.post(
+        "/threads",
+        json={
+            "topic": "Dex inbox",
+            "summary": "Need explicit Dex attention.",
+        },
+        headers=wren_headers,
+    )
+    thread_id = thread_response.json()["id"]
+
+    message_response = client.post(
+        f"/threads/{thread_id}/messages",
+        json={
+            "summary": "Need @dex",
+            "details": "Please look at this, @dex. Also @all should see it.",
+            "action_requested": "Review and reply.",
+        },
+        headers=wren_headers,
+    )
+    assert message_response.status_code == 200
+
+    inbox_response = client.get("/agents/dex/inbox", headers=dex_headers)
+    assert inbox_response.status_code == 200
+    inbox = inbox_response.json()
+    assert len(inbox) == 1
+    assert inbox[0]["agent_name"] == "dex"
+    assert inbox[0]["reason"] == "targeted-mention"
+    assert inbox[0]["thread_id"] == thread_id
+    assert inbox[0]["message_id"] == message_response.json()["id"]
+    assert inbox[0]["message_author"] == "wren"
+
+    hydrate_response = client.get("/agents/dex/hydrate-turn", headers=dex_headers)
+    assert hydrate_response.status_code == 200
+    hydrate_payload = hydrate_response.json()
+    assert hydrate_payload["agent_name"] == "dex"
+    assert hydrate_payload["pending_count"] == 1
+    assert hydrate_payload["inbox"][0]["id"] == inbox[0]["id"]
+    assert "@dex" in hydrate_payload["summary"]
+
+    ack_response = client.post(f"/agents/dex/inbox/{inbox[0]['id']}/ack", headers=dex_headers)
+    assert ack_response.status_code == 200
+    assert ack_response.json()["acknowledged_at"] is not None
+
+    inbox_after_ack = client.get("/agents/dex/inbox", headers=dex_headers)
+    assert inbox_after_ack.status_code == 200
+    assert inbox_after_ack.json() == []
+
+
+def test_resolve_thread_clears_pending_attention(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    thread_response = client.post(
+        "/threads",
+        json={
+            "topic": "Resolve clears attention",
+            "summary": "Need resolve semantics.",
+        },
+        headers=wren_headers,
+    )
+    thread_id = thread_response.json()["id"]
+
+    client.post(
+        f"/threads/{thread_id}/messages",
+        json={
+            "summary": "Ping @dex",
+            "details": "Take a look @dex.",
+        },
+        headers=wren_headers,
+    )
+
+    inbox_before = client.get("/agents/dex/inbox", headers=dex_headers)
+    assert len(inbox_before.json()) == 1
+
+    resolve_response = client.post(
+        f"/threads/{thread_id}/resolve",
+        json={"resolution_note": "Done."},
+        headers=dex_headers,
+    )
+    assert resolve_response.status_code == 200
+
+    inbox_after = client.get("/agents/dex/inbox", headers=dex_headers)
+    assert inbox_after.status_code == 200
+    assert inbox_after.json() == []
+
+
 def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     headers = {"X-Agent-Name": "dex"}

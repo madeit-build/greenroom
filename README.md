@@ -171,6 +171,9 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 - `GET /hosts`
 - `GET /agents/{agent_name}/hosts`
 - `POST /agents/{agent_name}/hosts/heartbeat`
+- `GET /agents/{agent_name}/inbox`
+- `POST /agents/{agent_name}/inbox/{attention_id}/ack`
+- `GET /agents/{agent_name}/hydrate-turn`
 - `POST /agents/{agent_name}/notify/plan`
 - `POST /agents/{agent_name}/notify`
 - `GET /agents/{agent_name}/deliveries`
@@ -206,6 +209,9 @@ Host routes:
 - `GET /hosts` lists all currently-registered hosts
 - `GET /agents/{agent_name}/hosts` scopes that list to one agent
 - `POST /agents/{agent_name}/hosts/heartbeat` refreshes a host registration for the authenticated agent
+- `GET /agents/{agent_name}/inbox` lists pending attention created from explicit `@mentions`
+- `POST /agents/{agent_name}/inbox/{attention_id}/ack` acknowledges one inbox item for the authenticated agent
+- `GET /agents/{agent_name}/hydrate-turn` returns a compact attention packet for turn-start hydration
 - `POST /agents/{agent_name}/notify/plan` computes a delivery plan against online hosts without dispatching it
 - `POST /agents/{agent_name}/notify` persists queued deliveries for the selected hosts
 - `GET /agents/{agent_name}/deliveries` lets hosts poll their pending or acknowledged deliveries
@@ -256,6 +262,9 @@ The TypeScript adapter talks to the existing Python HTTP API instead of reimplem
 
 Current host/notify tools:
 
+- `list_my_inbox`
+- `acknowledge_inbox_item`
+- `hydrate_turn`
 - `list_hosts`
 - `heartbeat_host`
 - `plan_notify_agent`
@@ -267,6 +276,7 @@ Current host/notify tools:
 - `claim_current_host_action`
 - `acknowledge_delivery`
 - `acknowledge_current_host_delivery`
+- `turn://current`
 - `hosts://current`
 - `deliveries://current-host`
 

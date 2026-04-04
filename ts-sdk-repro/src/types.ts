@@ -57,6 +57,31 @@ export type PresenceRecord = {
   status: "online" | "offline";
 };
 
+export type AgentAttentionRecord = {
+  id: string;
+  agent_name: string;
+  thread_id: string;
+  message_id: string;
+  reason: "targeted-mention" | "broadcast-mention";
+  created_at: string;
+  acknowledged_at: string | null;
+  cleared_at: string | null;
+  thread_topic: string;
+  thread_status: ThreadStatus;
+  thread_updated_at: string;
+  message_author: string;
+  message_summary: string | null;
+  message_details: string;
+  message_action_requested: string | null;
+};
+
+export type HydratedTurnResponse = {
+  agent_name: string;
+  pending_count: number;
+  summary: string;
+  inbox: AgentAttentionRecord[];
+};
+
 export type HostRegistrationRecord = {
   agent_name: string;
   host_id: string;

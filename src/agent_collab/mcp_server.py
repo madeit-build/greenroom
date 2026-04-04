@@ -242,6 +242,29 @@ def heartbeat_presence(
 
 
 @mcp.tool()
+def list_my_inbox() -> dict:
+    """List pending inbox items for the current MCP agent."""
+    inbox = store.list_agent_attention(agent_name=_normalize_author(MCP_AGENT_NAME))
+    return {"agent_name": MCP_AGENT_NAME, "inbox": [item.model_dump(mode="json") for item in inbox]}
+
+
+@mcp.tool()
+def acknowledge_inbox_item(attention_id: str) -> dict:
+    """Acknowledge one inbox item for the current MCP agent."""
+    item = store.acknowledge_agent_attention(attention_id, agent_name=_normalize_author(MCP_AGENT_NAME))
+    if item is None:
+        raise ValueError(f"inbox item not found: {attention_id}")
+    return item.model_dump(mode="json")
+
+
+@mcp.tool()
+def hydrate_turn(limit: int = 5) -> dict:
+    """Return a compact turn-start attention packet for the current MCP agent."""
+    packet = store.hydrate_turn(agent_name=_normalize_author(MCP_AGENT_NAME), limit=limit)
+    return packet.model_dump(mode="json")
+
+
+@mcp.tool()
 def list_hosts(agent_name: str | None = None) -> dict:
     """List active registered hosts, optionally scoped to one agent."""
     hosts = store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=_normalize_author(agent_name) if agent_name else None)

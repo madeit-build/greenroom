@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerCoreTools } from "./register-core-tools.js";
 import { registerHostDeliveryTools } from "./register-host-delivery-tools.js";
+import { registerInboxTools } from "./register-inbox-tools.js";
 import { registerPresenceTools } from "./register-presence-tools.js";
 import { registerResources } from "./register-resources.js";
 import { registerThreadTools } from "./register-thread-tools.js";
@@ -22,6 +23,7 @@ const server = new McpServer(
 registerCoreTools(server);
 registerThreadTools(server);
 registerPresenceTools(server);
+registerInboxTools(server);
 registerHostDeliveryTools(server);
 registerResources(server);
 
