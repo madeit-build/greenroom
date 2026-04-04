@@ -9,6 +9,15 @@ const AGENT_AVATAR = process.env.AGENT_COLLAB_MCP_AVATAR ?? "DX";
 const CURRENT_REPO = process.env.AGENT_COLLAB_MCP_CURRENT_REPO ?? null;
 const CURRENT_BRANCH = process.env.AGENT_COLLAB_MCP_CURRENT_BRANCH ?? null;
 const HEARTBEAT_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_HEARTBEAT_SECONDS ?? "30", 10);
+const HOST_HEARTBEAT_ENABLED = process.env.AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED !== "false";
+const HOST_ID = process.env.AGENT_COLLAB_MCP_HOST_ID ?? `ts-sdk-${AGENT_NAME}-${process.pid}`;
+const HOST_TYPE = process.env.AGENT_COLLAB_MCP_HOST_TYPE ?? "mcp-stdio";
+const HOST_DISPLAY_NAME = process.env.AGENT_COLLAB_MCP_HOST_DISPLAY_NAME ?? `${AGENT_NAME} MCP`;
+const HOST_PRIORITY = Number.parseInt(process.env.AGENT_COLLAB_MCP_HOST_PRIORITY ?? "100", 10);
+const HOST_CAPABILITIES = (process.env.AGENT_COLLAB_MCP_HOST_CAPABILITIES ?? "notify,claim,acknowledge")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
 
 type ThreadStatus = "open" | "resolved";
 
@@ -162,13 +171,47 @@ async function sendHeartbeat(): Promise<void> {
   });
 }
 
+async function sendHostHeartbeat(): Promise<void> {
+  if (!HOST_HEARTBEAT_ENABLED) {
+    return;
+  }
+  await apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({
+      host_id: HOST_ID,
+      host_type: HOST_TYPE,
+      display_name: HOST_DISPLAY_NAME,
+      capabilities: HOST_CAPABILITIES,
+      metadata: {
+        adapter: "ts-sdk-repro",
+        transport: "stdio",
+        pid: process.pid,
+        api_base_url: API_BASE_URL,
+        current_repo: CURRENT_REPO,
+        current_branch: CURRENT_BRANCH
+      },
+      priority: HOST_PRIORITY
+    })
+  });
+}
+
+async function sendPresenceAndHostHeartbeat(): Promise<void> {
+  const results = await Promise.allSettled([sendHeartbeat(), sendHostHeartbeat()]);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+  }
+}
+
 function startHeartbeatLoop(): void {
   const intervalMs = Math.max(5, HEARTBEAT_SECONDS) * 1000;
-  void sendHeartbeat().catch((error) => {
+  void sendPresenceAndHostHeartbeat().catch((error) => {
     console.error("Initial heartbeat failed:", error);
   });
   heartbeatTimer = setInterval(() => {
-    void sendHeartbeat().catch((error) => {
+    void sendPresenceAndHostHeartbeat().catch((error) => {
       console.error("Heartbeat failed:", error);
     });
   }, intervalMs);
