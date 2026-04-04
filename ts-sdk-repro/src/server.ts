@@ -269,6 +269,13 @@ async function buildDeliveryActionPacket(
   };
 }
 
+async function buildDeliveryActionPackets(
+  agentName: string,
+  deliveries: AgentDeliveryRecord[]
+): Promise<DeliveryActionPacket[]> {
+  return Promise.all(deliveries.map((delivery) => buildDeliveryActionPacket(agentName, delivery)));
+}
+
 server.registerTool(
   "ping",
   {
@@ -816,6 +823,38 @@ server.registerTool(
 );
 
 server.registerTool(
+  "list_current_host_actions",
+  {
+    title: "List Current Host Actions",
+    description: "List queued deliveries for this MCP adapter host as actionable thread/message packets.",
+    inputSchema: {
+      agentName: z.string().optional(),
+      status: z.enum(["pending", "claimed", "acknowledged"]).optional()
+    }
+  },
+  async ({ agentName, status }) => {
+    const effectiveAgent = agentName ?? AGENT_NAME;
+    const params = new URLSearchParams({
+      host_id: currentHostId()
+    });
+    if (status) params.set("status", status);
+    const deliveries = await apiFetch<AgentDeliveryRecord[]>(
+      `/agents/${encodeURIComponent(effectiveAgent)}/deliveries?${params.toString()}`,
+      { headers: authHeaders() }
+    );
+    const actions = await buildDeliveryActionPackets(effectiveAgent, deliveries);
+    return {
+      content: [{ type: "text", text: JSON.stringify(actions) }],
+      structuredContent: {
+        agentName: effectiveAgent,
+        hostId: currentHostId(),
+        actions
+      }
+    };
+  }
+);
+
+server.registerTool(
   "claim_delivery",
   {
     title: "Claim Delivery",
@@ -1049,6 +1088,39 @@ server.registerResource(
             agentName: AGENT_NAME,
             hostId: currentHostId(),
             deliveries
+          })
+        }
+      ]
+    };
+  }
+);
+
+server.registerResource(
+  "current-host-actions",
+  "actions://current-host",
+  {
+    title: "Current Host Actions",
+    description: "Fetch queued deliveries for this MCP adapter host as actionable work packets.",
+    mimeType: "application/json"
+  },
+  async (uri) => {
+    const params = new URLSearchParams({
+      host_id: currentHostId()
+    });
+    const deliveries = await apiFetch<AgentDeliveryRecord[]>(
+      `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries?${params.toString()}`,
+      { headers: authHeaders() }
+    );
+    const actions = await buildDeliveryActionPackets(AGENT_NAME, deliveries);
+    return {
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify({
+            agentName: AGENT_NAME,
+            hostId: currentHostId(),
+            actions
           })
         }
       ]
