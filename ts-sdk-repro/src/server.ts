@@ -6,6 +6,7 @@ import { registerInboxTools } from "./register-inbox-tools.js";
 import { registerPresenceTools } from "./register-presence-tools.js";
 import { registerResources } from "./register-resources.js";
 import { registerThreadTools } from "./register-thread-tools.js";
+import { startDeliveryPollLoop, stopDeliveryPollLoop } from "./delivery-consumer.js";
 import { startHeartbeatLoop, stopHeartbeatLoop } from "./heartbeat.js";
 
 const server = new McpServer(
@@ -31,17 +32,20 @@ async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   startHeartbeatLoop();
+  startDeliveryPollLoop(server);
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     stopHeartbeatLoop();
+    stopDeliveryPollLoop();
     process.exit(0);
   });
 }
 
 main().catch((error) => {
   stopHeartbeatLoop();
+  stopDeliveryPollLoop();
   console.error(error);
   process.exit(1);
 });

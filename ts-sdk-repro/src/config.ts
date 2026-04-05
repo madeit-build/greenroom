@@ -14,3 +14,5 @@ export const HOST_CAPABILITIES = (process.env.AGENT_COLLAB_MCP_HOST_CAPABILITIES
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
+export const DELIVERY_AUTO_CONSUME_ENABLED = process.env.AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED !== "false";
+export const DELIVERY_POLL_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS ?? "5", 10);
