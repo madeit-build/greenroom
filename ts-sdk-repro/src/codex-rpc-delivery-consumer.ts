@@ -85,6 +85,16 @@ function buildDeliveryInput(delivery: AgentDeliveryRecord): string {
   return lines.join("\n");
 }
 
+function buildUserInputItems(delivery: AgentDeliveryRecord): Array<{ type: "text"; text: string; text_elements: [] }> {
+  return [
+    {
+      type: "text",
+      text: buildDeliveryInput(delivery),
+      text_elements: []
+    }
+  ];
+}
+
 async function listHosts(): Promise<HostRegistrationRecord[]> {
   return apiFetch<HostRegistrationRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts`, {
     headers: authHeaders()
@@ -199,7 +209,7 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
   return withWebSocket(metadata.endpoint, async (socket) => {
     await sendJsonRpc(socket, "initialize", rpcInitializePayload());
 
-    const input = buildDeliveryInput(delivery);
+    const input = buildUserInputItems(delivery);
     const canSteer = host.capabilities.includes("steer") && metadata.active_turn_id;
     const mode = PREFERRED_MODE === "steer"
       ? "steer"
