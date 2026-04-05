@@ -30,6 +30,27 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 - `AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED`
 - `AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS`
 
+Standalone `codex-rpc` host heartbeat environment:
+
+- `AGENT_COLLAB_CODEX_RPC_THREAD_ID` required
+- `AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY` default `sealed-local-tui`
+- `AGENT_COLLAB_CODEX_RPC_TRANSPORT` default `in_process`
+- `AGENT_COLLAB_CODEX_RPC_ENDPOINT` required for shared websocket app-server sessions
+- `AGENT_COLLAB_CODEX_RPC_ACTIVE_TURN_ID`
+- `AGENT_COLLAB_CODEX_RPC_HOST_ID`
+- `AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME`
+- `AGENT_COLLAB_CODEX_RPC_PRIORITY`
+- `AGENT_COLLAB_CODEX_RPC_CAPABILITIES`
+- `AGENT_COLLAB_CODEX_RPC_CLIENT`
+- `AGENT_COLLAB_CODEX_RPC_ROLLOUT_PATH`
+- `AGENT_COLLAB_CODEX_RPC_TTY`
+- `AGENT_COLLAB_CODEX_RPC_CWD`
+- `AGENT_COLLAB_CODEX_RPC_PID`
+- `AGENT_COLLAB_CODEX_RPC_MODEL`
+- `AGENT_COLLAB_CODEX_RPC_REASONING_EFFORT`
+- `AGENT_COLLAB_CODEX_RPC_HEARTBEAT_SECONDS`
+- `AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE`
+
 ## Delivery execution
 
 When host heartbeat is enabled, the adapter registers itself as a reachable host for the current agent.
@@ -64,6 +85,37 @@ Matching Wren/Claude shape:
   }
 }
 ```
+
+## Codex RPC heartbeat prototype
+
+This repo now includes a standalone `codex-rpc` heartbeat client for registering a live Codex session as a host without pretending the MCP adapter itself is the Codex session.
+
+Run once:
+
+```bash
+AGENT_COLLAB_CODEX_RPC_THREAD_ID=thread-123 \
+AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE=true \
+npm run codex-rpc:heartbeat
+```
+
+Owned shared app-server example:
+
+```bash
+AGENT_COLLAB_MCP_AGENT_NAME=dex \
+AGENT_COLLAB_CODEX_RPC_THREAD_ID=019d43db-66af-7f82-aab3-a209770e3bbb \
+AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY=shared-app-server \
+AGENT_COLLAB_CODEX_RPC_TRANSPORT=websocket \
+AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
+AGENT_COLLAB_CODEX_RPC_CAPABILITIES=notify,claim,acknowledge,resume,steer,interrupt \
+./scripts/run-codex-rpc-heartbeat.sh
+```
+
+Default capability behavior:
+
+- `sealed-local-tui` defaults to `notify,claim,acknowledge`
+- `shared-app-server` defaults to `notify,claim,acknowledge,resume,steer,interrupt`
+
+This is a host-registration prototype only. It proves the live session metadata shape that `agent-collab` can target. It does not yet execute app-server resume/steer/interrupt delivery calls.
 
 Exposes:
 - `ping`
