@@ -82,6 +82,35 @@ export type HydratedTurnResponse = {
   inbox: AgentAttentionRecord[];
 };
 
+export type HostCapability =
+  | "acknowledge"
+  | "claim"
+  | "inject_turn"
+  | "interrupt"
+  | "notify"
+  | "open_thread_url"
+  | "resume"
+  | "steer";
+
+export type CodexRpcTransport = "in_process" | "stdio" | "websocket";
+
+export type CodexRpcSessionTopology = "sealed-local-tui" | "shared-app-server";
+
+export type CodexRpcHostMetadata = {
+  client: string;
+  transport: CodexRpcTransport;
+  session_topology: CodexRpcSessionTopology;
+  thread_id: string;
+  endpoint?: string;
+  active_turn_id?: string;
+  rollout_path?: string;
+  pid?: number;
+  tty?: string;
+  cwd?: string;
+  model?: string;
+  reasoning_effort?: string;
+};
+
 export type HostRegistrationRecord = {
   agent_name: string;
   host_id: string;
@@ -92,6 +121,16 @@ export type HostRegistrationRecord = {
   priority: number;
   last_seen_at: string;
   status: "online" | "offline";
+};
+
+export type HostContractRecord = {
+  host_type: string;
+  summary: string;
+  recommended_capabilities: string[];
+  required_metadata_keys: string[];
+  optional_metadata_keys: string[];
+  delivery_modes: string[];
+  notes: string[];
 };
 
 export type NotifyAgentPlan = {
