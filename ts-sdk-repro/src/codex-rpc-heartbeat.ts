@@ -3,6 +3,7 @@ import { apiFetch, authHeaders } from "./api.js";
 import type {
   CodexRpcHostMetadata,
   CodexRpcSessionTopology,
+  CodexRpcThreadStatus,
   CodexRpcTransport,
   HostCapability,
   HostRegistrationRecord
@@ -64,6 +65,7 @@ function buildMetadata(): CodexRpcHostMetadata {
     session_topology: SESSION_TOPOLOGY,
     thread_id: THREAD_ID,
     endpoint: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ENDPOINT"),
+    thread_status: (optionalStringEnv("AGENT_COLLAB_CODEX_RPC_THREAD_STATUS") as CodexRpcThreadStatus | undefined) ?? "unknown",
     active_turn_id: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ACTIVE_TURN_ID"),
     rollout_path: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ROLLOUT_PATH"),
     pid: optionalIntegerEnv("AGENT_COLLAB_CODEX_RPC_PID") ?? process.pid,
@@ -119,6 +121,8 @@ function startHeartbeatLoop(): void {
           mode: "heartbeat",
           host_id: record.host_id,
           thread_id: record.metadata["thread_id"],
+          thread_status: record.metadata["thread_status"] ?? null,
+          active_turn_id: record.metadata["active_turn_id"] ?? null,
           status: record.status,
           last_seen_at: record.last_seen_at
         }));

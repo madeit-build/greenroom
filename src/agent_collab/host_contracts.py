@@ -32,6 +32,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
         recommended_capabilities=["notify", "claim", "acknowledge", "resume", "steer", "interrupt"],
         required_metadata_keys=["client", "session_topology", "thread_id", "transport"],
         optional_metadata_keys=[
+            "thread_status",
             "active_turn_id",
             "cwd",
             "endpoint",
