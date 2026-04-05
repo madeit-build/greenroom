@@ -8,6 +8,7 @@
     "start": "node --enable-source-maps dist/server.js",
     "build": "tsc -p tsconfig.json",
     "smoke": "node scripts/smoke_test_stdio.mjs",
+    "codex-rpc:consume": "tsx src/codex-rpc-delivery-consumer.ts"
     "codex-rpc:heartbeat": "tsx src/codex-rpc-heartbeat.ts"
   },
   "dependencies": {
