@@ -88,6 +88,8 @@ Exposes:
 - `claim_current_host_action`
 - `acknowledge_delivery`
 - `acknowledge_current_host_delivery`
+- `release_delivery`
+- `release_current_host_delivery`
 - `status://agent-collab`
 - `threads://{threadId}`
 - `hosts://current`

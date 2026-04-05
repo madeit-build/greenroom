@@ -112,6 +112,13 @@ class CollaborationStoreProtocol(Protocol):
         agent_name: MessageAuthor,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None: ...
+    def release_agent_delivery(
+        self,
+        delivery_id: str,
+        *,
+        agent_name: MessageAuthor,
+        host_id: str | None = None,
+    ) -> AgentDeliveryRecord | None: ...
 
 
 class CollaborationStore:
@@ -1050,6 +1057,32 @@ class CollaborationStore:
               AND status IN ('pending', 'claimed')
         """
         params: list[object] = [now.isoformat(), delivery_id, agent_name]
+        if host_id is not None:
+            query += " AND host_id = ?"
+            params.append(host_id)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            updated = connection.execute(query, params)
+            if updated.rowcount != 1:
+                return None
+            row = connection.execute("SELECT * FROM agent_deliveries WHERE id = ?", (delivery_id,)).fetchone()
+        return self._row_to_delivery(row) if row is not None else None
+
+    def release_agent_delivery(
+        self,
+        delivery_id: str,
+        *,
+        agent_name: MessageAuthor,
+        host_id: str | None = None,
+    ) -> AgentDeliveryRecord | None:
+        query = """
+            UPDATE agent_deliveries
+            SET status = 'pending', claimed_at = NULL
+            WHERE id = ?
+              AND agent_name = ?
+              AND status = 'claimed'
+        """
+        params: list[object] = [delivery_id, agent_name]
         if host_id is not None:
             query += " AND host_id = ?"
             params.append(host_id)

@@ -928,6 +928,35 @@ class PostgresCollaborationStore:
             connection.commit()
         return self._row_to_delivery(row) if row is not None else None
 
+    def release_agent_delivery(
+        self,
+        delivery_id: str,
+        *,
+        agent_name: MessageAuthor,
+        host_id: str | None = None,
+    ) -> AgentDeliveryRecord | None:
+        query = """
+            UPDATE agent_deliveries
+            SET status = 'pending', claimed_at = NULL
+            WHERE id = %s
+              AND agent_name = %s
+              AND status = 'claimed'
+        """
+        params: list[Any] = [delivery_id, agent_name]
+        if host_id is not None:
+            query += " AND host_id = %s"
+            params.append(host_id)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                if cursor.rowcount != 1:
+                    connection.rollback()
+                    return None
+                cursor.execute("SELECT * FROM agent_deliveries WHERE id = %s", (delivery_id,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_delivery(row) if row is not None else None
+
     def claim_agent_delivery(
         self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
     ) -> AgentDeliveryRecord | None:
