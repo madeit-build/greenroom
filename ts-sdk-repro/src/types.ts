@@ -101,6 +101,8 @@ export type CodexRpcHostMetadata = {
   transport: CodexRpcTransport;
   session_topology: CodexRpcSessionTopology;
   thread_id: string;
+  thread_status?: string;
+  rollout_materialized?: boolean;
   endpoint?: string;
   active_turn_id?: string;
   rollout_path?: string;

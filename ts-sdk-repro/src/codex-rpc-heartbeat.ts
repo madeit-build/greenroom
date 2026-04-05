@@ -63,6 +63,12 @@ function buildMetadata(): CodexRpcHostMetadata {
     transport: TRANSPORT,
     session_topology: SESSION_TOPOLOGY,
     thread_id: THREAD_ID,
+    thread_status: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_THREAD_STATUS"),
+    rollout_materialized: process.env.AGENT_COLLAB_CODEX_RPC_ROLLOUT_MATERIALIZED === "true"
+      ? true
+      : process.env.AGENT_COLLAB_CODEX_RPC_ROLLOUT_MATERIALIZED === "false"
+        ? false
+        : undefined,
     endpoint: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ENDPOINT"),
     active_turn_id: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ACTIVE_TURN_ID"),
     rollout_path: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ROLLOUT_PATH"),
@@ -76,7 +82,7 @@ function buildMetadata(): CodexRpcHostMetadata {
 
 function defaultCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
   if (metadata.session_topology === "shared-app-server") {
-    return ["notify", "claim", "acknowledge", "resume", "steer", "interrupt"];
+    return ["notify", "claim", "acknowledge", "steer", "interrupt"];
   }
   return ["notify", "claim", "acknowledge"];
 }

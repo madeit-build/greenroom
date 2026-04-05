@@ -647,9 +647,11 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     detail_response = client.get("/host-contracts/codex-rpc")
     assert detail_response.status_code == 200
     payload = detail_response.json()
-    assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "resume", "steer", "interrupt"]
+    assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "steer", "interrupt"]
     assert payload["required_metadata_keys"] == ["client", "session_topology", "thread_id", "transport"]
     assert "turn-steer" in payload["delivery_modes"]
+    assert "rollout_materialized" in payload["optional_metadata_keys"]
+    assert "thread_status" in payload["optional_metadata_keys"]
 
 
 def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: Path) -> None:
@@ -661,7 +663,7 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
         json={
             "host_id": "codex-live",
             "host_type": "codex-rpc",
-            "capabilities": ["notify", "claim", "acknowledge", "resume", "steer"],
+            "capabilities": ["notify", "claim", "acknowledge", "steer"],
             "metadata": {
                 "client": "codex-tui",
                 "transport": "websocket",
@@ -669,6 +671,8 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
                 "endpoint": "ws://127.0.0.1:9887",
                 "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
                 "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
+                "thread_status": "active",
+                "rollout_materialized": False,
                 "cwd": "/Users/mattdeclercq/code/codex",
             },
         },
@@ -678,9 +682,36 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
     assert response.status_code == 200
     payload = response.json()
     assert payload["host_type"] == "codex-rpc"
-    assert payload["capabilities"] == ["notify", "claim", "acknowledge", "resume", "steer"]
+    assert payload["capabilities"] == ["notify", "claim", "acknowledge", "steer"]
     assert payload["metadata"]["transport"] == "websocket"
     assert payload["metadata"]["endpoint"] == "ws://127.0.0.1:9887"
+    assert payload["metadata"]["rollout_materialized"] is False
+
+
+def test_codex_rpc_resume_capability_requires_materialized_rollout(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    response = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-live",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "resume"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+                "rollout_materialized": False,
+            },
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "resume capability requires rollout-backed thread materialization" in response.text
 
 
 def test_codex_rpc_host_registration_requires_endpoint_for_shared_websocket_topology(tmp_path: Path) -> None:

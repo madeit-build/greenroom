@@ -5,7 +5,8 @@ This document explains how `agent-collab` can notify long-lived agents like Dex 
 It also captures the current boundary:
 
 - a local terminal Codex session exposes stable identity metadata
-- a shared app-server endpoint supports multi-client thread access and live `turn/steer`
+- a shared app-server endpoint supports multi-client thread access plus live `turn/start` and `turn/steer`
+- shared websocket threads are not yet proven rollout-backed for sibling `thread/resume` or `includeTurns: true`
 - the stock local TUI still appears to keep its app-server client private
 
 ## ELI5
@@ -24,6 +25,7 @@ For `3`, the answer depends on the host:
 - some hosts can claim work from a queue
 - a Codex session backed by a shared app-server can accept live injected input
 - the stock local terminal TUI does not yet appear to expose that shared app-server endpoint publicly
+- shared websocket Codex hosts should not be assumed `resume`-capable unless rollout materialization is proven for that topology
 
 ## Layered Model
 
@@ -354,8 +356,19 @@ This is the model we proved locally with a websocket app-server on `ws://127.0.0
 What we proved:
 
 - client A can `thread/start`
+- client A can `turn/start`
 - client B can see the live thread via `thread/loaded/list`
 - client B can `turn/steer` into client A's active turn
+
+What we did **not** prove:
+
+- sibling `thread/resume`
+- sibling `thread/read(includeTurns: true)`
+- rollout file materialization for shared websocket-created threads
+
+Current tracked upstream issue:
+
+- `openai/codex#16872`
 
 ```mermaid
 sequenceDiagram
@@ -414,15 +427,18 @@ That second case is the real target.
   - `rollout_path`
 - a shared Codex app-server supports:
   - `thread/loaded/list`
-  - `thread/resume`
   - `turn/start`
   - `turn/steer`
   - `turn/interrupt`
-- two clients against the same shared app-server can collaborate on the same live thread
+- two clients against the same shared app-server can collaborate on the same live thread in the live interaction plane
 
 ### Not proven yet
 
 - attaching a second external client to the stock local terminal TUI's in-process app-server path
+- rollout-backed sibling attach for shared websocket threads:
+  - `thread/resume`
+  - `thread/read(includeTurns: true)`
+  - on-disk rollout materialization after a completed shared `turn/start`
 
 ## Investigation Timeline
 
@@ -537,7 +553,6 @@ Minimum useful contract:
     "notify",
     "claim",
     "acknowledge",
-    "resume",
     "steer",
     "interrupt"
   ],
@@ -545,6 +560,8 @@ Minimum useful contract:
     "transport": "websocket",
     "endpoint": "ws://127.0.0.1:9887",
     "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+    "thread_status": "active",
+    "rollout_materialized": false,
     "active_turn_id": null,
     "client": "codex-tui",
     "session_topology": "shared-app-server"
@@ -556,6 +573,13 @@ This keeps the backend generic:
 
 - `agent-collab` does not need to know about VS Code
 - `agent-collab` does not need to know about terminal internals
-- it only needs to know that a host advertises `resume`, `steer`, or `interrupt`
+- it only needs to know that a host advertises the capabilities it has actually proven
+
+For shared websocket Codex hosts, the honest default is:
+
+- `turn/start`
+- `turn/steer`
+- optionally `turn/interrupt`
+- not `resume` until rollout-backed attach is verified for that host topology
 
 The adapter owns the transport details.

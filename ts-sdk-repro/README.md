@@ -48,6 +48,8 @@ Standalone `codex-rpc` host heartbeat environment:
 - `AGENT_COLLAB_CODEX_RPC_PRIORITY`
 - `AGENT_COLLAB_CODEX_RPC_CAPABILITIES`
 - `AGENT_COLLAB_CODEX_RPC_CLIENT`
+- `AGENT_COLLAB_CODEX_RPC_THREAD_STATUS`
+- `AGENT_COLLAB_CODEX_RPC_ROLLOUT_MATERIALIZED`
 - `AGENT_COLLAB_CODEX_RPC_ROLLOUT_PATH`
 - `AGENT_COLLAB_CODEX_RPC_TTY`
 - `AGENT_COLLAB_CODEX_RPC_CWD`
@@ -144,14 +146,20 @@ AGENT_COLLAB_CODEX_RPC_THREAD_ID=019d43db-66af-7f82-aab3-a209770e3bbb \
 AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY=shared-app-server \
 AGENT_COLLAB_CODEX_RPC_TRANSPORT=websocket \
 AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
-AGENT_COLLAB_CODEX_RPC_CAPABILITIES=notify,claim,acknowledge,resume,steer,interrupt \
+AGENT_COLLAB_CODEX_RPC_CAPABILITIES=notify,claim,acknowledge,steer,interrupt \
 ./scripts/run-codex-rpc-heartbeat.sh
 ```
 
 Default capability behavior:
 
 - `sealed-local-tui` defaults to `notify,claim,acknowledge`
-- `shared-app-server` defaults to `notify,claim,acknowledge,resume,steer,interrupt`
+- `shared-app-server` defaults to `notify,claim,acknowledge,steer,interrupt`
+
+Observed shared websocket limit:
+
+- `turn/start` and `turn/steer` are proven
+- rollout-backed sibling `thread/resume` is not yet assumed
+- only advertise `resume` when rollout materialization is known to work for that host topology
 
 This is a host-registration prototype only. It proves the live session metadata shape that `agent-collab` can target. It does not yet execute app-server resume/steer/interrupt delivery calls.
 

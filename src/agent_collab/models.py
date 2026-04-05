@@ -201,6 +201,8 @@ class CodexRpcHostMetadata(BaseModel):
     transport: CodexRpcTransport
     session_topology: CodexRpcSessionTopology
     thread_id: str = Field(min_length=1, max_length=200)
+    thread_status: str | None = Field(default=None, max_length=50)
+    rollout_materialized: bool | None = None
     endpoint: str | None = Field(default=None, max_length=500)
     active_turn_id: str | None = Field(default=None, max_length=200)
     rollout_path: str | None = Field(default=None, max_length=1000)
@@ -239,6 +241,8 @@ class HostHeartbeatRequest(BaseModel):
         codex_capabilities = set(self.capabilities)
         if {"resume", "steer", "interrupt", "inject_turn"} & codex_capabilities and not metadata.thread_id:
             raise ValueError("codex-rpc live-session capabilities require metadata.thread_id")
+        if "resume" in codex_capabilities and metadata.rollout_materialized is False:
+            raise ValueError("codex-rpc resume capability requires rollout-backed thread materialization")
         self.metadata = metadata.model_dump(mode="json", exclude_none=True)
         return self
 
