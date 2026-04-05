@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = str
@@ -9,6 +9,18 @@ PresenceClientType = Literal["mcp", "browser"]
 HostStatus = Literal["online", "offline"]
 DeliveryStatus = Literal["pending", "claimed", "acknowledged"]
 AttentionReason = Literal["targeted-mention", "broadcast-mention"]
+HostCapability = Literal[
+    "acknowledge",
+    "claim",
+    "inject_turn",
+    "interrupt",
+    "notify",
+    "open_thread_url",
+    "resume",
+    "steer",
+]
+CodexRpcTransport = Literal["in_process", "stdio", "websocket"]
+CodexRpcSessionTopology = Literal["sealed-local-tui", "shared-app-server"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -184,13 +196,51 @@ class BridgeStatusRecord(BaseModel):
     error: str | None = None
 
 
+class CodexRpcHostMetadata(BaseModel):
+    client: str = Field(min_length=1, max_length=100)
+    transport: CodexRpcTransport
+    session_topology: CodexRpcSessionTopology
+    thread_id: str = Field(min_length=1, max_length=200)
+    endpoint: str | None = Field(default=None, max_length=500)
+    active_turn_id: str | None = Field(default=None, max_length=200)
+    rollout_path: str | None = Field(default=None, max_length=1000)
+    pid: int | None = Field(default=None, ge=1)
+    tty: str | None = Field(default=None, max_length=200)
+    cwd: str | None = Field(default=None, max_length=1000)
+    model: str | None = Field(default=None, max_length=100)
+    reasoning_effort: str | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_transport_requirements(self) -> "CodexRpcHostMetadata":
+        if self.transport == "websocket" and not self.endpoint:
+            raise ValueError("codex-rpc websocket transport requires metadata.endpoint")
+        if self.session_topology == "shared-app-server" and not self.endpoint:
+            raise ValueError("codex-rpc shared-app-server topology requires metadata.endpoint")
+        return self
+
+
 class HostHeartbeatRequest(BaseModel):
     host_id: str = Field(min_length=1, max_length=200)
     host_type: str = Field(min_length=1, max_length=100)
     display_name: str | None = Field(default=None, max_length=200)
-    capabilities: list[str] = Field(default_factory=list)
+    capabilities: list[HostCapability | str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     priority: int = Field(default=100, ge=0, le=10000)
+
+    @model_validator(mode="after")
+    def validate_host_contract(self) -> "HostHeartbeatRequest":
+        deduped_capabilities = list(dict.fromkeys(self.capabilities))
+        self.capabilities = deduped_capabilities
+
+        if self.host_type != "codex-rpc":
+            return self
+
+        metadata = CodexRpcHostMetadata.model_validate(self.metadata)
+        codex_capabilities = set(self.capabilities)
+        if {"resume", "steer", "interrupt", "inject_turn"} & codex_capabilities and not metadata.thread_id:
+            raise ValueError("codex-rpc live-session capabilities require metadata.thread_id")
+        self.metadata = metadata.model_dump(mode="json", exclude_none=True)
+        return self
 
 
 class HostRegistrationRecord(BaseModel):
@@ -203,6 +253,16 @@ class HostRegistrationRecord(BaseModel):
     priority: int = 100
     last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     status: HostStatus = "online"
+
+
+class HostContractRecord(BaseModel):
+    host_type: str
+    summary: str
+    recommended_capabilities: list[HostCapability | str] = Field(default_factory=list)
+    required_metadata_keys: list[str] = Field(default_factory=list)
+    optional_metadata_keys: list[str] = Field(default_factory=list)
+    delivery_modes: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 class NotifyAgentRequest(BaseModel):

@@ -306,6 +306,10 @@ The older Python stdio MCP server remains in the repo as reference/debug materia
 
 ### Agent Awareness Boundary
 
+For the deeper architecture, including host registrations, delivery queueing, sealed local TUI limits, and the owned shared app-server `codex-rpc` path, see:
+
+- [`docs/async-awareness-architecture.md`](./docs/async-awareness-architecture.md)
+
 Current state:
 
 - browser/UI notifications are the supported async path for humans

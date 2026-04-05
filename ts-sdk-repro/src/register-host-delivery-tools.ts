@@ -5,12 +5,47 @@ import { apiFetch, authHeaders } from "./api.js";
 import { buildDeliveryActionPacket, currentHostId, fetchCurrentHostDeliveries } from "./helpers.js";
 import type {
   AgentDeliveryRecord,
+  HostContractRecord,
   HostRegistrationRecord,
   NotifyAgentPlan,
   NotifyAgentResult
 } from "./types.js";
 
 export function registerHostDeliveryTools(server: McpServer): void {
+  server.registerTool(
+    "list_host_contracts",
+    {
+      title: "List Host Contracts",
+      description: "List built-in host contract definitions and recommended capabilities.",
+      inputSchema: {}
+    },
+    async () => {
+      const contracts = await apiFetch<HostContractRecord[]>("/host-contracts");
+      return {
+        content: [{ type: "text", text: JSON.stringify(contracts) }],
+        structuredContent: { contracts }
+      };
+    }
+  );
+
+  server.registerTool(
+    "get_host_contract",
+    {
+      title: "Get Host Contract",
+      description: "Fetch one built-in host contract definition by host type.",
+      inputSchema: {
+        hostType: z.string().min(1)
+      }
+    },
+    async ({ hostType }) => {
+      const contract = await apiFetch<HostContractRecord>(`/host-contracts/${encodeURIComponent(hostType)}`);
+      return {
+        content: [{ type: "text", text: JSON.stringify(contract) }],
+        structuredContent: contract
+      };
+    }
+  );
+
   server.registerTool(
     "list_hosts",
     {

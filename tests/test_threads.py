@@ -636,6 +636,77 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
     assert len(pending_after_ack.json()) == 1
 
 
+def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    list_response = client.get("/host-contracts")
+    assert list_response.status_code == 200
+    contract_types = {contract["host_type"] for contract in list_response.json()}
+    assert "codex-rpc" in contract_types
+
+    detail_response = client.get("/host-contracts/codex-rpc")
+    assert detail_response.status_code == 200
+    payload = detail_response.json()
+    assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "resume", "steer", "interrupt"]
+    assert payload["required_metadata_keys"] == ["client", "session_topology", "thread_id", "transport"]
+    assert "turn-steer" in payload["delivery_modes"]
+
+
+def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    response = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-live",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "claim", "acknowledge", "resume", "steer"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+                "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
+                "cwd": "/Users/mattdeclercq/code/codex",
+            },
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["host_type"] == "codex-rpc"
+    assert payload["capabilities"] == ["notify", "claim", "acknowledge", "resume", "steer"]
+    assert payload["metadata"]["transport"] == "websocket"
+    assert payload["metadata"]["endpoint"] == "ws://127.0.0.1:9887"
+
+
+def test_codex_rpc_host_registration_requires_endpoint_for_shared_websocket_topology(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    response = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-live",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "steer"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+            },
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "metadata.endpoint" in response.text
+
+
 def test_host_can_claim_then_ack_delivery(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     dex_headers = {"X-Agent-Name": "dex"}

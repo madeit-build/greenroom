@@ -15,12 +15,14 @@ from agent_collab.config import (
     DELIVERY_CLAIM_TTL_SECONDS,
     PRESENCE_TTL_SECONDS,
 )
+from agent_collab.host_contracts import get_host_contract, list_host_contracts
 from agent_collab.models import (
     AgentAttentionRecord,
     AgentDeliveryRecord,
     BridgeEventRecord,
     BridgeRuntimeConfigRecord,
     BridgeStatusRecord,
+    HostContractRecord,
     HostHeartbeatRequest,
     HostRegistrationRecord,
     HydratedTurnResponse,
@@ -195,6 +197,19 @@ def list_presence() -> list[PresenceRecord]:
 @app.get("/hosts", response_model=list[HostRegistrationRecord])
 def list_hosts() -> list[HostRegistrationRecord]:
     return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS)
+
+
+@app.get("/host-contracts", response_model=list[HostContractRecord])
+def get_host_contracts() -> list[HostContractRecord]:
+    return list_host_contracts()
+
+
+@app.get("/host-contracts/{host_type}", response_model=HostContractRecord)
+def get_host_contract_detail(host_type: str) -> HostContractRecord:
+    contract = get_host_contract(host_type)
+    if contract is None:
+        raise HTTPException(status_code=404, detail="Host contract not found.")
+    return contract
 
 
 @app.get("/agents/{agent_name}/hosts", response_model=list[HostRegistrationRecord])
