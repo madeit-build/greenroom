@@ -693,6 +693,56 @@ def test_host_can_claim_then_ack_delivery(tmp_path: Path) -> None:
     assert second_claim.status_code == 404
 
 
+def test_host_can_release_claimed_delivery_back_to_pending(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "terminal-1",
+            "host_type": "terminal",
+            "capabilities": ["notify"],
+            "priority": 10,
+        },
+        headers=dex_headers,
+    )
+
+    notify_response = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex, but not yet.",
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+    assert notify_response.status_code == 200
+    delivery_id = notify_response.json()["deliveries"][0]["id"]
+
+    claim_response = client.post(
+        "/agents/dex/deliveries/claim",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert claim_response.status_code == 200
+    assert claim_response.json()["status"] == "claimed"
+
+    release_response = client.post(
+        f"/agents/dex/deliveries/{delivery_id}/release",
+        params={"host_id": "terminal-1"},
+        headers=dex_headers,
+    )
+    assert release_response.status_code == 200
+    assert release_response.json()["status"] == "pending"
+    assert release_response.json()["claimed_at"] is None
+
+    pending_list = client.get("/agents/dex/deliveries", params={"status": "pending", "host_id": "terminal-1"})
+    assert pending_list.status_code == 200
+    assert [delivery["id"] for delivery in pending_list.json()] == [delivery_id]
+
+
 def test_stale_claim_is_requeued_on_next_queue_operation(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     dex_headers = {"X-Agent-Name": "dex"}

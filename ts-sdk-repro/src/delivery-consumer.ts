@@ -35,6 +35,16 @@ async function acknowledgeCurrentHostDelivery(deliveryId: string, agentName: str
   );
 }
 
+async function releaseCurrentHostDelivery(deliveryId: string, agentName: string): Promise<void> {
+  await apiFetch<AgentDeliveryRecord>(
+    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentHostId())}`,
+    {
+      method: "POST",
+      headers: authHeaders()
+    }
+  );
+}
+
 function formatDeliveryNotification(packet: DeliveryActionPacket): string {
   const lines = [
     `agent-collab delivery for @${packet.agentName}`,
@@ -83,8 +93,13 @@ async function consumeCurrentHostDeliveries(server: McpServer): Promise<void> {
       return;
     }
 
-    await deliverClaimedAction(server, packet);
-    await acknowledgeCurrentHostDelivery(packet.delivery.id, AGENT_NAME);
+    try {
+      await deliverClaimedAction(server, packet);
+      await acknowledgeCurrentHostDelivery(packet.delivery.id, AGENT_NAME);
+    } catch (error) {
+      await releaseCurrentHostDelivery(packet.delivery.id, AGENT_NAME);
+      throw error;
+    }
   } catch (error) {
     console.error("Current-host delivery consume failed:", error);
   } finally {

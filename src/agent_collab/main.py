@@ -320,6 +320,22 @@ async def acknowledge_agent_delivery(
     return delivery
 
 
+@app.post("/agents/{agent_name}/deliveries/{delivery_id}/release", response_model=AgentDeliveryRecord)
+async def release_agent_delivery(
+    agent_name: str,
+    delivery_id: str,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    host_id: str | None = Query(default=None),
+) -> AgentDeliveryRecord:
+    if agent_name != current_agent_name:
+        raise HTTPException(status_code=403, detail="Agent identity mismatch.")
+    delivery = store.release_agent_delivery(delivery_id, agent_name=agent_name, host_id=host_id)
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="Claimed delivery not found.")
+    await broadcast_delivery_change()
+    return delivery
+
+
 @app.get("/agents/{agent_name}/inbox", response_model=list[AgentAttentionRecord])
 def list_agent_inbox(
     agent_name: str,

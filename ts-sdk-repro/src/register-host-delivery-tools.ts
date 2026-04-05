@@ -336,4 +336,61 @@ export function registerHostDeliveryTools(server: McpServer): void {
       };
     }
   );
+
+  server.registerTool(
+    "release_delivery",
+    {
+      title: "Release Delivery",
+      description: "Release one claimed delivery back to pending for the current agent.",
+      inputSchema: {
+        deliveryId: z.string().min(1),
+        hostId: z.string().optional(),
+        agentName: z.string().optional()
+      }
+    },
+    async ({ deliveryId, hostId, agentName }) => {
+      const effectiveAgent = agentName ?? AGENT_NAME;
+      const suffix = hostId ? `?host_id=${encodeURIComponent(hostId)}` : "";
+      const delivery = await apiFetch<AgentDeliveryRecord>(
+        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/release${suffix}`,
+        {
+          method: "POST",
+          headers: authHeaders()
+        }
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(delivery) }],
+        structuredContent: delivery
+      };
+    }
+  );
+
+  server.registerTool(
+    "release_current_host_delivery",
+    {
+      title: "Release Current Host Delivery",
+      description: "Release one claimed delivery back to pending for this MCP adapter host.",
+      inputSchema: {
+        deliveryId: z.string().min(1),
+        agentName: z.string().optional()
+      }
+    },
+    async ({ deliveryId, agentName }) => {
+      const effectiveAgent = agentName ?? AGENT_NAME;
+      const delivery = await apiFetch<AgentDeliveryRecord>(
+        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentHostId())}`,
+        {
+          method: "POST",
+          headers: authHeaders()
+        }
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(delivery) }],
+        structuredContent: {
+          hostId: currentHostId(),
+          delivery
+        }
+      };
+    }
+  );
 }
