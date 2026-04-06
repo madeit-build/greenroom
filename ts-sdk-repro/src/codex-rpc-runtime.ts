@@ -3,11 +3,15 @@ import { apiFetch, authHeaders } from "./api.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
+  DELIVERY_MODE_START,
+  DELIVERY_MODE_STEER,
   CAPABILITY_INTERRUPT,
   CAPABILITY_NOTIFY,
   CAPABILITY_RESUME,
   CAPABILITY_STEER,
   CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  HEARTBEAT_MODE_HEARTBEAT,
+  HEARTBEAT_MODE_STARTUP,
   HOST_TYPE_CODEX_RPC,
   STATE_ACTIVE,
   STATE_IDLE,
@@ -115,7 +119,7 @@ function selectDeliveryMode(
   activeTurnId: string | undefined,
   threadActiveFlags: string[],
   delivery: AgentDeliveryRecord
-): "start" | "steer" {
+): typeof DELIVERY_MODE_START | typeof DELIVERY_MODE_STEER {
   if (delivery.required_capabilities.includes(CAPABILITY_RESUME)) {
     throw new Error(
       `codex-rpc shared runtime cannot satisfy resume-required delivery ${delivery.id}`
@@ -136,15 +140,15 @@ function selectDeliveryMode(
   }
 
   if (PREFERRED_MODE === "start") {
-    return "start";
+    return DELIVERY_MODE_START;
   }
   if (PREFERRED_MODE === CAPABILITY_STEER && canSteer) {
-    return "steer";
+    return DELIVERY_MODE_STEER;
   }
   if (canSteer) {
-    return "steer";
+    return DELIVERY_MODE_STEER;
   }
-  return "start";
+  return DELIVERY_MODE_START;
 }
 
 async function listHosts(): Promise<HostRegistrationRecord[]> {
@@ -187,7 +191,7 @@ class CodexRpcRuntime {
     }
 
     await this.connect();
-    await this.sendHeartbeat("startup");
+    await this.sendHeartbeat(HEARTBEAT_MODE_STARTUP);
 
     if (RUNTIME_ONCE) {
       await this.consumeOnce();
@@ -327,7 +331,7 @@ class CodexRpcRuntime {
 
     this.heartbeatFlushTimer = setTimeout(() => {
       this.heartbeatFlushTimer = null;
-      void this.sendHeartbeat("heartbeat").catch((error) => {
+      void this.sendHeartbeat(HEARTBEAT_MODE_HEARTBEAT).catch((error) => {
         console.error("Codex RPC heartbeat flush failed:", error);
       });
     }, 100);
@@ -390,7 +394,9 @@ class CodexRpcRuntime {
     });
   }
 
-  private async sendHeartbeat(mode: "startup" | "heartbeat"): Promise<void> {
+  private async sendHeartbeat(
+    mode: typeof HEARTBEAT_MODE_STARTUP | typeof HEARTBEAT_MODE_HEARTBEAT
+  ): Promise<void> {
     await this.attachToThread();
     await this.refreshThreadState();
 
@@ -425,7 +431,7 @@ class CodexRpcRuntime {
   private startHeartbeatLoop(): void {
     const intervalMs = Math.max(5, HEARTBEAT_SECONDS) * 1000;
     this.heartbeatTimer = setInterval(() => {
-      void this.sendHeartbeat("heartbeat").catch((error) => {
+      void this.sendHeartbeat(HEARTBEAT_MODE_HEARTBEAT).catch((error) => {
         console.error("Codex RPC heartbeat failed:", error);
       });
     }, intervalMs);
@@ -483,7 +489,7 @@ class CodexRpcRuntime {
     const mode = selectDeliveryMode(host, this.state.activeTurnId, this.state.threadActiveFlags, delivery);
     const input = buildCodexRpcUserInputItems(delivery);
 
-    if (mode === "steer") {
+    if (mode === DELIVERY_MODE_STEER) {
       const response = await this.sendRequest<RpcTurnSteerResult>("turn/steer", {
         threadId: THREAD_ID,
         expectedTurnId: this.state.activeTurnId,

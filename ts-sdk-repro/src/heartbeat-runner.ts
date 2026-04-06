@@ -1,6 +1,14 @@
+import {
+  HEARTBEAT_MODE_HEARTBEAT,
+  HEARTBEAT_MODE_ONCE,
+  HEARTBEAT_MODE_STARTUP,
+} from "./constants.js";
 import type { HostRegistrationRecord } from "./types.js";
 
-type HeartbeatMode = "once" | "startup" | "heartbeat";
+type HeartbeatMode =
+  | typeof HEARTBEAT_MODE_ONCE
+  | typeof HEARTBEAT_MODE_STARTUP
+  | typeof HEARTBEAT_MODE_HEARTBEAT;
 
 type RunHeartbeatLoopOptions = {
   heartbeatOnce: boolean;
@@ -33,7 +41,7 @@ export async function runHeartbeatLoop(options: RunHeartbeatLoopOptions): Promis
     heartbeatTimer = setInterval(() => {
       void options.sendHeartbeat()
         .then((record) => {
-          logHeartbeat("heartbeat", record);
+          logHeartbeat(HEARTBEAT_MODE_HEARTBEAT, record);
         })
         .catch((error) => {
           options.onError(error);
@@ -51,7 +59,7 @@ export async function runHeartbeatLoop(options: RunHeartbeatLoopOptions): Promis
 
   try {
     const record = await options.sendHeartbeat();
-    logHeartbeat(options.heartbeatOnce ? "once" : "startup", record);
+    logHeartbeat(options.heartbeatOnce ? HEARTBEAT_MODE_ONCE : HEARTBEAT_MODE_STARTUP, record);
 
     if (!options.heartbeatOnce) {
       startHeartbeatLoop();
