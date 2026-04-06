@@ -95,6 +95,39 @@ function buildUserInputItems(delivery: AgentDeliveryRecord): Array<{ type: "text
   ];
 }
 
+function selectDeliveryMode(
+  host: HostRegistrationRecord,
+  metadata: CodexRpcHostMetadata,
+  delivery: AgentDeliveryRecord
+): "start" | "steer" {
+  if (
+    delivery.required_capabilities.includes("resume") &&
+    metadata.session_topology === "shared-app-server"
+  ) {
+    throw new Error(
+      `codex-rpc host ${host.host_id} uses shared-app-server topology and cannot satisfy resume-required delivery ${delivery.id}`
+    );
+  }
+
+  const canSteer = host.capabilities.includes("steer") && Boolean(metadata.active_turn_id);
+  if (delivery.required_capabilities.includes("steer") && !canSteer) {
+    throw new Error(
+      `codex-rpc host ${host.host_id} cannot satisfy steer-required delivery ${delivery.id} without metadata.active_turn_id`
+    );
+  }
+
+  if (PREFERRED_MODE === "start") {
+    return "start";
+  }
+  if (PREFERRED_MODE === "steer" && canSteer) {
+    return "steer";
+  }
+  if (canSteer) {
+    return "steer";
+  }
+  return "start";
+}
+
 async function listHosts(): Promise<HostRegistrationRecord[]> {
   return apiFetch<HostRegistrationRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts`, {
     headers: authHeaders()
@@ -210,14 +243,7 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
     await sendJsonRpc(socket, "initialize", rpcInitializePayload());
 
     const input = buildUserInputItems(delivery);
-    const canSteer = host.capabilities.includes("steer") && metadata.active_turn_id;
-    const mode = PREFERRED_MODE === "steer"
-      ? "steer"
-      : PREFERRED_MODE === "start"
-        ? "start"
-        : canSteer
-          ? "steer"
-          : "start";
+    const mode = selectDeliveryMode(host, metadata, delivery);
 
     if (mode === "steer") {
       await sendJsonRpc(socket, "turn/steer", {

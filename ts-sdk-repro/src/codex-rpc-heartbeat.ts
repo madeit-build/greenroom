@@ -76,7 +76,7 @@ function buildMetadata(): CodexRpcHostMetadata {
 
 function defaultCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
   if (metadata.session_topology === "shared-app-server") {
-    return ["notify", "claim", "acknowledge", "resume", "steer", "interrupt"];
+    return ["notify", "claim", "acknowledge", "steer", "interrupt"];
   }
   return ["notify", "claim", "acknowledge"];
 }

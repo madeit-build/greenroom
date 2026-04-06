@@ -325,6 +325,8 @@ The practical architecture boundary is:
 3. if real agent-side async awareness ever matters, it will likely require optional per-client bridge shims rather than pure MCP server-push
 4. those shims may be asymmetric, with one client gaining a usable injection path before another
 
+For `codex-rpc` specifically, shared websocket sessions are currently treated as `turn/start` + `turn/steer` capable, but not rollout-backed `resume` capable by default.
+
 That bridge/shim direction is intentionally parked as a future extension point, not current roadmap work. The daemon/process-lifecycle cost is not justified until there is a real use case involving longer autonomous agent sessions where human relay becomes a bottleneck.
 
 Relevant reference:
