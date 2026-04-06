@@ -95,6 +95,10 @@ function buildUserInputItems(delivery: AgentDeliveryRecord): Array<{ type: "text
   ];
 }
 
+function isWaitingOnApproval(metadata: CodexRpcHostMetadata): boolean {
+  return metadata.thread_active_flags?.includes("waitingOnApproval") ?? false;
+}
+
 function selectDeliveryMode(
   host: HostRegistrationRecord,
   metadata: CodexRpcHostMetadata,
@@ -109,8 +113,14 @@ function selectDeliveryMode(
     );
   }
 
-  const canSteer = host.capabilities.includes("steer") && Boolean(metadata.active_turn_id);
+  const approvalBlocked = isWaitingOnApproval(metadata);
+  const canSteer = host.capabilities.includes("steer") && Boolean(metadata.active_turn_id) && !approvalBlocked;
   if (delivery.required_capabilities.includes("steer") && !canSteer) {
+    if (approvalBlocked) {
+      throw new Error(
+        `codex-rpc host ${host.host_id} cannot satisfy steer-required delivery ${delivery.id} while thread is waitingOnApproval`
+      );
+    }
     throw new Error(
       `codex-rpc host ${host.host_id} cannot satisfy steer-required delivery ${delivery.id} without metadata.active_turn_id`
     );

@@ -560,5 +560,6 @@ For shared websocket topology, this keeps the backend honest:
 - it only needs to know that a host advertises the capabilities it can actually satisfy
 - shared websocket hosts should default to `steer` and `interrupt`, not `resume`, until rollout-backed attach is proven
 - `thread_active_flags` lets routing and UX distinguish `active` from narrower states like `waitingOnApproval`
+- shared websocket hosts in `waitingOnApproval` should not be treated as steer-eligible until the approval state clears
 
 The adapter owns the transport details.

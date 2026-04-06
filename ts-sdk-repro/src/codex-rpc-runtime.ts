@@ -211,9 +211,14 @@ function buildUserInputItems(delivery: AgentDeliveryRecord): Array<{ type: "text
   ];
 }
 
+function isWaitingOnApproval(threadActiveFlags: string[]): boolean {
+  return threadActiveFlags.includes("waitingOnApproval");
+}
+
 function selectDeliveryMode(
   host: HostRegistrationRecord,
   activeTurnId: string | undefined,
+  threadActiveFlags: string[],
   delivery: AgentDeliveryRecord
 ): "start" | "steer" {
   if (delivery.required_capabilities.includes("resume")) {
@@ -222,8 +227,14 @@ function selectDeliveryMode(
     );
   }
 
-  const canSteer = host.capabilities.includes("steer") && Boolean(activeTurnId);
+  const approvalBlocked = isWaitingOnApproval(threadActiveFlags);
+  const canSteer = host.capabilities.includes("steer") && Boolean(activeTurnId) && !approvalBlocked;
   if (delivery.required_capabilities.includes("steer") && !canSteer) {
+    if (approvalBlocked) {
+      throw new Error(
+        `codex-rpc runtime cannot satisfy steer-required delivery ${delivery.id} while thread is waitingOnApproval`
+      );
+    }
     throw new Error(
       `codex-rpc runtime cannot satisfy steer-required delivery ${delivery.id} without active_turn_id`
     );
@@ -615,7 +626,7 @@ class CodexRpcRuntime {
     if (metadata.thread_id !== THREAD_ID) {
       throw new Error(`Host ${host.host_id} thread mismatch: ${metadata.thread_id} != ${THREAD_ID}`);
     }
-    const mode = selectDeliveryMode(host, this.state.activeTurnId, delivery);
+    const mode = selectDeliveryMode(host, this.state.activeTurnId, this.state.threadActiveFlags, delivery);
     const input = buildUserInputItems(delivery);
 
     if (mode === "steer") {

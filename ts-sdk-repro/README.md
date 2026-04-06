@@ -120,6 +120,7 @@ Current runtime limits:
 - shared app-server topology only
 - best-effort attach only; it keeps running even if `thread/resume` fails
 - no `interrupt` delivery path yet
+- `waitingOnApproval` is treated as active-but-not-steerable for `steer`-required work
 
 Runtime example:
 
