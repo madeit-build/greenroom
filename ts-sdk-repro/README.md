@@ -281,11 +281,12 @@ It does the honest Claude-safe thing:
 - poll and claim queued deliveries for that host
 - print hydrated action packets for queue-read workflows
 - optionally auto-ack after printing when `AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK=true`
+- if `AGENT_COLLAB_CLAUDE_CODE_METADATA_PATH` is set, watch that JSON file and send an immediate heartbeat on metadata changes
 
 Current runtime limits:
 - no live-session injection path
 - no `steer`, `resume`, or `interrupt`
-- `approval_state` still comes from explicit env/config, not runtime discovery
+- `approval_state` still comes from explicit env/config or an external metadata snapshot, not native runtime discovery
 
 Runtime example:
 
