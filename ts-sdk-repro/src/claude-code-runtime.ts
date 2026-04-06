@@ -1,12 +1,14 @@
 import { AGENT_NAME } from "./config.js";
 import {
   buildClaudeCodeHeartbeatPayload,
+  CLAUDE_CODE_METADATA_PATH,
   CLAUDE_CODE_HEARTBEAT_SECONDS,
   CLAUDE_CODE_HOST_ID,
   sendClaudeCodeHeartbeat
 } from "./claude-code.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseIntegerEnv } from "./env.js";
+import { watch, type FSWatcher } from "node:fs";
 import {
   acknowledgeDeliveryForHost,
   buildDeliveryActionPacketForHost,
@@ -17,10 +19,13 @@ import {
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_DELIVERY_POLL_SECONDS", 5);
 const AUTO_ACK = process.env.AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK === "true";
 const RUNTIME_ONCE = process.env.AGENT_COLLAB_CLAUDE_CODE_RUNTIME_ONCE === "true";
+const METADATA_RELOAD_DEBOUNCE_MS = 250;
 
 class ClaudeCodeRuntime {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private stopPolling: (() => void) | null = null;
+  private metadataWatcher: FSWatcher | null = null;
+  private metadataReloadTimer: NodeJS.Timeout | null = null;
 
   private readonly consumeOnce = withInFlightGuard(async (): Promise<void> => {
     try {
@@ -59,12 +64,7 @@ class ClaudeCodeRuntime {
   });
 
   async start(): Promise<void> {
-    const record = await sendClaudeCodeHeartbeat();
-    console.log(JSON.stringify({
-      ok: true,
-      mode: RUNTIME_ONCE ? "once" : "startup",
-      ...buildClaudeCodeHeartbeatPayload(record)
-    }));
+    await this.sendAndLogHeartbeat(RUNTIME_ONCE ? "once" : "startup");
 
     if (RUNTIME_ONCE) {
       await this.consumeOnce();
@@ -72,6 +72,7 @@ class ClaudeCodeRuntime {
     }
 
     this.startHeartbeatLoop();
+    this.startMetadataWatcher();
     this.startPollLoop();
   }
 
@@ -84,24 +85,54 @@ class ClaudeCodeRuntime {
       this.stopPolling();
       this.stopPolling = null;
     }
+    if (this.metadataWatcher) {
+      this.metadataWatcher.close();
+      this.metadataWatcher = null;
+    }
+    if (this.metadataReloadTimer) {
+      clearTimeout(this.metadataReloadTimer);
+      this.metadataReloadTimer = null;
+    }
+  }
+
+  private async sendAndLogHeartbeat(mode: "startup" | "heartbeat" | "metadata_reload" | "once"): Promise<void> {
+    const record = await sendClaudeCodeHeartbeat();
+    console.log(JSON.stringify({
+      ok: true,
+      mode,
+      ...buildClaudeCodeHeartbeatPayload(record)
+    }));
   }
 
   private startHeartbeatLoop(): void {
     const intervalMs = Math.max(5, CLAUDE_CODE_HEARTBEAT_SECONDS) * 1000;
     this.heartbeatTimer = setInterval(() => {
-      void sendClaudeCodeHeartbeat()
-        .then((record) => {
-          console.log(JSON.stringify({
-            ok: true,
-            mode: "heartbeat",
-            ...buildClaudeCodeHeartbeatPayload(record)
-          }));
-        })
+      void this.sendAndLogHeartbeat("heartbeat")
         .catch((error) => {
           console.error("Claude Code runtime heartbeat failed:", error);
         });
     }, intervalMs);
     this.heartbeatTimer.unref?.();
+  }
+
+  private startMetadataWatcher(): void {
+    if (!CLAUDE_CODE_METADATA_PATH) {
+      return;
+    }
+
+    this.metadataWatcher = watch(CLAUDE_CODE_METADATA_PATH, () => {
+      if (this.metadataReloadTimer) {
+        clearTimeout(this.metadataReloadTimer);
+      }
+      this.metadataReloadTimer = setTimeout(() => {
+        this.metadataReloadTimer = null;
+        void this.sendAndLogHeartbeat("metadata_reload")
+          .catch((error) => {
+            console.error("Claude Code runtime metadata reload heartbeat failed:", error);
+          });
+      }, METADATA_RELOAD_DEBOUNCE_MS);
+      this.metadataReloadTimer.unref?.();
+    });
   }
 
   private startPollLoop(): void {
