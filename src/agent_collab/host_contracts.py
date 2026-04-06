@@ -74,6 +74,14 @@ def get_host_contract(host_type: str) -> HostContractRecord | None:
     return HOST_CONTRACTS.get(host_type)
 
 
+def codex_rpc_host_is_waiting_on_approval(host: HostRegistrationRecord) -> bool:
+    if host.host_type != "codex-rpc":
+        return False
+
+    metadata = CodexRpcHostMetadata.model_validate(host.metadata)
+    return "waitingOnApproval" in metadata.thread_active_flags
+
+
 def host_supports_required_capabilities(host: HostRegistrationRecord, required_capabilities: list[str]) -> bool:
     if not all(capability in host.capabilities for capability in required_capabilities):
         return False
@@ -83,6 +91,8 @@ def host_supports_required_capabilities(host: HostRegistrationRecord, required_c
 
     metadata = CodexRpcHostMetadata.model_validate(host.metadata)
     if metadata.session_topology == "shared-app-server" and "resume" in required_capabilities:
+        return False
+    if "steer" in required_capabilities and codex_rpc_host_is_waiting_on_approval(host):
         return False
 
     return True

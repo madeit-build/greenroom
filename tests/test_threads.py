@@ -834,6 +834,47 @@ def test_shared_codex_rpc_hosts_do_not_match_resume_required_notifications(tmp_p
     assert payload["selected_hosts"] == []
 
 
+def test_shared_codex_rpc_hosts_do_not_match_steer_required_notifications_while_waiting_on_approval(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-shared",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "claim", "acknowledge", "steer"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+                "thread_status": "active",
+                "thread_active_flags": ["waitingOnApproval"],
+                "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
+            },
+        },
+        headers=dex_headers,
+    )
+
+    response = client.post(
+        "/agents/dex/notify/plan",
+        json={
+            "reason": "handoff",
+            "summary": "Need steer into the active turn.",
+            "required_capabilities": ["steer"],
+        },
+        headers=wren_headers,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["matched_host_count"] == 0
+    assert payload["selected_hosts"] == []
+
+
 def test_host_can_release_claimed_delivery_back_to_pending(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     dex_headers = {"X-Agent-Name": "dex"}
