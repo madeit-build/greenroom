@@ -82,6 +82,26 @@ def codex_rpc_host_is_waiting_on_approval(host: HostRegistrationRecord) -> bool:
     return "waitingOnApproval" in metadata.thread_active_flags
 
 
+def select_notification_hosts(
+    hosts: list[HostRegistrationRecord],
+    *,
+    required_capabilities: list[str],
+    fanout: str,
+) -> list[HostRegistrationRecord]:
+    if fanout == "all":
+        return hosts
+
+    if not hosts:
+        return []
+
+    if set(required_capabilities) <= {"notify"} and codex_rpc_host_is_waiting_on_approval(hosts[0]):
+        browser_hosts = [host for host in hosts if host.host_type == "browser" and "notify" in host.capabilities]
+        if browser_hosts:
+            return browser_hosts[:1]
+
+    return hosts[:1]
+
+
 def host_supports_required_capabilities(host: HostRegistrationRecord, required_capabilities: list[str]) -> bool:
     if not all(capability in host.capabilities for capability in required_capabilities):
         return False

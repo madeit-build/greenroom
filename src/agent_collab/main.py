@@ -15,7 +15,12 @@ from agent_collab.config import (
     DELIVERY_CLAIM_TTL_SECONDS,
     PRESENCE_TTL_SECONDS,
 )
-from agent_collab.host_contracts import get_host_contract, host_supports_required_capabilities, list_host_contracts
+from agent_collab.host_contracts import (
+    get_host_contract,
+    host_supports_required_capabilities,
+    list_host_contracts,
+    select_notification_hosts,
+)
 from agent_collab.models import (
     AgentAttentionRecord,
     AgentDeliveryRecord,
@@ -252,7 +257,11 @@ def plan_agent_notification(
         if host.status == "online"
         and host_supports_required_capabilities(host, request.required_capabilities)
     ]
-    selected_hosts = hosts if request.fanout == "all" else hosts[:1]
+    selected_hosts = select_notification_hosts(
+        hosts,
+        required_capabilities=request.required_capabilities,
+        fanout=request.fanout,
+    )
     return NotifyAgentPlan(
         agent_name=agent_name,
         reason=request.reason,

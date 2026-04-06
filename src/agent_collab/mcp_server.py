@@ -19,7 +19,7 @@ from agent_collab.config import (
     MCP_HEARTBEAT_SECONDS,
     PRESENCE_TTL_SECONDS,
 )
-from agent_collab.host_contracts import host_supports_required_capabilities
+from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
 from agent_collab.main import build_store
 from agent_collab.models import (
     HostHeartbeatRequest,
@@ -328,7 +328,11 @@ def plan_notify_agent(
         if host.status == "online"
         and host_supports_required_capabilities(host, plan.required_capabilities)
     ]
-    selected_hosts = hosts if plan.fanout == "all" else hosts[:1]
+    selected_hosts = select_notification_hosts(
+        hosts,
+        required_capabilities=plan.required_capabilities,
+        fanout=plan.fanout,
+    )
     return {
         "agent_name": agent_name,
         "reason": plan.reason,
