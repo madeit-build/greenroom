@@ -1,6 +1,7 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
+import { runHeartbeatLoop } from "./heartbeat-runner.js";
 import type {
   ClaudeCodeApprovalState,
   ClaudeCodeHostMetadata,
@@ -18,8 +19,6 @@ const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PRIORITY", 120);
 const CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ?? "claude-code";
 const TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? "stdio") as ClaudeCodeTransport;
 const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? "sealed-local-cli") as ClaudeCodeSessionTopology;
-
-let heartbeatTimer: NodeJS.Timeout | null = null;
 
 function buildMetadata(): ClaudeCodeHostMetadata {
   return {
@@ -65,63 +64,25 @@ async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord> {
   });
 }
 
-function startHeartbeatLoop(): void {
-  const intervalMs = Math.max(5, HEARTBEAT_SECONDS) * 1000;
-  heartbeatTimer = setInterval(() => {
-    void sendClaudeCodeHeartbeat()
-      .then((record) => {
-        console.log(JSON.stringify({
-          ok: true,
-          mode: "heartbeat",
-          host_id: record.host_id,
-          session_id: record.metadata["session_id"] ?? null,
-          approval_state: record.metadata["approval_state"] ?? null,
-          status: record.status,
-          last_seen_at: record.last_seen_at
-        }));
-      })
-      .catch((error) => {
-        console.error("Claude Code heartbeat failed:", error);
-      });
-  }, intervalMs);
-  heartbeatTimer.unref?.();
-}
-
-function stopHeartbeatLoop(): void {
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
-}
-
 async function main(): Promise<void> {
-  const record = await sendClaudeCodeHeartbeat();
-  console.log(JSON.stringify({
-    ok: true,
-    mode: HEARTBEAT_ONCE ? "once" : "startup",
-    agent_name: record.agent_name,
-    host_id: record.host_id,
-    host_type: record.host_type,
-    status: record.status,
-    metadata: record.metadata
-  }));
-
-  if (HEARTBEAT_ONCE) {
-    return;
-  }
-
-  startHeartbeatLoop();
-}
-
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    stopHeartbeatLoop();
-    process.exit(0);
+  await runHeartbeatLoop({
+    heartbeatOnce: HEARTBEAT_ONCE,
+    heartbeatSeconds: HEARTBEAT_SECONDS,
+    sendHeartbeat: sendClaudeCodeHeartbeat,
+    buildHeartbeatPayload: (record) => ({
+      agent_name: record.agent_name,
+      host_id: record.host_id,
+      host_type: record.host_type,
+      status: record.status,
+      metadata: record.metadata,
+      session_id: record.metadata["session_id"] ?? null,
+      approval_state: record.metadata["approval_state"] ?? null,
+      last_seen_at: record.last_seen_at
+    }),
+    onError: (error) => {
+      console.error("Claude Code heartbeat failed:", error);
+    }
   });
 }
 
-main().catch((error) => {
-  stopHeartbeatLoop();
-  console.error(error);
-  process.exit(1);
-});
+void main();

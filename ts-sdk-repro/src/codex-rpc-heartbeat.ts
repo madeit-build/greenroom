@@ -1,6 +1,7 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
+import { runHeartbeatLoop } from "./heartbeat-runner.js";
 import type {
   CodexRpcHostMetadata,
   CodexRpcSessionTopology,
@@ -19,8 +20,6 @@ const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
 const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? "in_process") as CodexRpcTransport;
 const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ?? "sealed-local-tui") as CodexRpcSessionTopology;
 const THREAD_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_THREAD_ID");
-
-let heartbeatTimer: NodeJS.Timeout | null = null;
 
 function buildMetadata(): CodexRpcHostMetadata {
   return {
@@ -79,62 +78,24 @@ async function sendCodexRpcHeartbeat(): Promise<HostRegistrationRecord> {
   });
 }
 
-function startHeartbeatLoop(): void {
-  const intervalMs = Math.max(5, HEARTBEAT_SECONDS) * 1000;
-  heartbeatTimer = setInterval(() => {
-    void sendCodexRpcHeartbeat()
-      .then((record) => {
-        console.log(JSON.stringify({
-          ok: true,
-          mode: "heartbeat",
-          host_id: record.host_id,
-          thread_id: record.metadata["thread_id"],
-          status: record.status,
-          last_seen_at: record.last_seen_at
-        }));
-      })
-      .catch((error) => {
-        console.error("Codex RPC heartbeat failed:", error);
-      });
-  }, intervalMs);
-  heartbeatTimer.unref?.();
-}
-
-function stopHeartbeatLoop(): void {
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
-}
-
 async function main(): Promise<void> {
-  const record = await sendCodexRpcHeartbeat();
-  console.log(JSON.stringify({
-    ok: true,
-    mode: HEARTBEAT_ONCE ? "once" : "startup",
-    agent_name: record.agent_name,
-    host_id: record.host_id,
-    host_type: record.host_type,
-    status: record.status,
-    metadata: record.metadata
-  }));
-
-  if (HEARTBEAT_ONCE) {
-    return;
-  }
-
-  startHeartbeatLoop();
-}
-
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    stopHeartbeatLoop();
-    process.exit(0);
+  await runHeartbeatLoop({
+    heartbeatOnce: HEARTBEAT_ONCE,
+    heartbeatSeconds: HEARTBEAT_SECONDS,
+    sendHeartbeat: sendCodexRpcHeartbeat,
+    buildHeartbeatPayload: (record) => ({
+      agent_name: record.agent_name,
+      host_id: record.host_id,
+      host_type: record.host_type,
+      status: record.status,
+      metadata: record.metadata,
+      thread_id: record.metadata["thread_id"],
+      last_seen_at: record.last_seen_at
+    }),
+    onError: (error) => {
+      console.error("Codex RPC heartbeat failed:", error);
+    }
   });
 }
 
-main().catch((error) => {
-  stopHeartbeatLoop();
-  console.error(error);
-  process.exit(1);
-});
+void main();
