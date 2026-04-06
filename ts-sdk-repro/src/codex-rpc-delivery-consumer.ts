@@ -1,6 +1,13 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import {
+  CAPABILITY_RESUME,
+  CAPABILITY_STEER,
+  CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  HOST_TYPE_CODEX_RPC,
+  STATE_WAITING_ON_APPROVAL,
+} from "./constants.js";
+import {
   buildCodexRpcInitializePayload,
   buildCodexRpcUserInputItems,
   type JsonRpcMessage,
@@ -30,7 +37,7 @@ function asCodexRpcMetadata(host: HostRegistrationRecord): CodexRpcHostMetadata 
 }
 
 function isWaitingOnApproval(metadata: CodexRpcHostMetadata): boolean {
-  return metadata.thread_active_flags?.includes("waitingOnApproval") ?? false;
+  return metadata.thread_active_flags?.includes(STATE_WAITING_ON_APPROVAL) ?? false;
 }
 
 function selectDeliveryMode(
@@ -39,8 +46,8 @@ function selectDeliveryMode(
   delivery: AgentDeliveryRecord
 ): "start" | "steer" {
   if (
-    delivery.required_capabilities.includes("resume") &&
-    metadata.session_topology === "shared-app-server"
+    delivery.required_capabilities.includes(CAPABILITY_RESUME) &&
+    metadata.session_topology === CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER
   ) {
     throw new Error(
       `codex-rpc host ${host.host_id} uses shared-app-server topology and cannot satisfy resume-required delivery ${delivery.id}`
@@ -48,8 +55,8 @@ function selectDeliveryMode(
   }
 
   const approvalBlocked = isWaitingOnApproval(metadata);
-  const canSteer = host.capabilities.includes("steer") && Boolean(metadata.active_turn_id) && !approvalBlocked;
-  if (delivery.required_capabilities.includes("steer") && !canSteer) {
+  const canSteer = host.capabilities.includes(CAPABILITY_STEER) && Boolean(metadata.active_turn_id) && !approvalBlocked;
+  if (delivery.required_capabilities.includes(CAPABILITY_STEER) && !canSteer) {
     if (approvalBlocked) {
       throw new Error(
         `codex-rpc host ${host.host_id} cannot satisfy steer-required delivery ${delivery.id} while thread is waitingOnApproval`
@@ -63,7 +70,7 @@ function selectDeliveryMode(
   if (PREFERRED_MODE === "start") {
     return "start";
   }
-  if (PREFERRED_MODE === "steer" && canSteer) {
+  if (PREFERRED_MODE === CAPABILITY_STEER && canSteer) {
     return "steer";
   }
   if (canSteer) {
@@ -84,7 +91,7 @@ async function getCurrentCodexRpcHost(): Promise<HostRegistrationRecord> {
   if (!host) {
     throw new Error(`No host registration found for host_id=${HOST_ID}`);
   }
-  if (host.host_type !== "codex-rpc") {
+  if (host.host_type !== HOST_TYPE_CODEX_RPC) {
     throw new Error(`Host ${HOST_ID} is ${host.host_type}, expected codex-rpc`);
   }
   return host;

@@ -3,6 +3,25 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from agent_collab.constants import (
+    CAPABILITY_ACKNOWLEDGE,
+    CAPABILITY_CLAIM,
+    CAPABILITY_INJECT_TURN,
+    CAPABILITY_INTERRUPT,
+    CAPABILITY_NOTIFY,
+    CAPABILITY_OPEN_THREAD_URL,
+    CAPABILITY_RESUME,
+    CAPABILITY_STEER,
+    CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE,
+    CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+    HOST_TYPE_CLAUDE_CODE,
+    HOST_TYPE_CODEX_RPC,
+    STATE_ACTIVE,
+    STATE_IDLE,
+    STATE_UNKNOWN,
+    STATE_WAITING_ON_APPROVAL,
+)
+
 ThreadStatus = Literal["open", "resolved"]
 MessageAuthor = str
 PresenceClientType = Literal["mcp", "browser"]
@@ -10,22 +29,22 @@ HostStatus = Literal["online", "offline"]
 DeliveryStatus = Literal["pending", "claimed", "acknowledged"]
 AttentionReason = Literal["targeted-mention", "broadcast-mention"]
 HostCapability = Literal[
-    "acknowledge",
-    "claim",
-    "inject_turn",
-    "interrupt",
-    "notify",
-    "open_thread_url",
-    "resume",
-    "steer",
+    CAPABILITY_ACKNOWLEDGE,
+    CAPABILITY_CLAIM,
+    CAPABILITY_INJECT_TURN,
+    CAPABILITY_INTERRUPT,
+    CAPABILITY_NOTIFY,
+    CAPABILITY_OPEN_THREAD_URL,
+    CAPABILITY_RESUME,
+    CAPABILITY_STEER,
 ]
 CodexRpcTransport = Literal["in_process", "stdio", "websocket"]
 CodexRpcSessionTopology = Literal["sealed-local-tui", "shared-app-server"]
-CodexRpcThreadStatus = Literal["unknown", "idle", "active"]
+CodexRpcThreadStatus = Literal[STATE_UNKNOWN, STATE_IDLE, STATE_ACTIVE]
 ClaudeCodeTransport = Literal["ipc", "stdio", "websocket"]
 ClaudeCodeSessionTopology = Literal["sealed-local-cli", "shared-bridge"]
-ClaudeCodeApprovalState = Literal["unknown", "idle", "waitingOnApproval"]
-ClaudeCodeSessionState = Literal["unknown", "idle", "active"]
+ClaudeCodeApprovalState = Literal[STATE_UNKNOWN, STATE_IDLE, STATE_WAITING_ON_APPROVAL]
+ClaudeCodeSessionState = Literal[STATE_UNKNOWN, STATE_IDLE, STATE_ACTIVE]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -221,7 +240,7 @@ class CodexRpcHostMetadata(BaseModel):
     def validate_transport_requirements(self) -> "CodexRpcHostMetadata":
         if self.transport == "websocket" and not self.endpoint:
             raise ValueError("codex-rpc websocket transport requires metadata.endpoint")
-        if self.session_topology == "shared-app-server" and not self.endpoint:
+        if self.session_topology == CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER and not self.endpoint:
             raise ValueError("codex-rpc shared-app-server topology requires metadata.endpoint")
         return self
 
@@ -242,7 +261,7 @@ class ClaudeCodeHostMetadata(BaseModel):
     def validate_transport_requirements(self) -> "ClaudeCodeHostMetadata":
         if self.transport == "websocket" and not self.endpoint:
             raise ValueError("claude-code websocket transport requires metadata.endpoint")
-        if self.session_topology == "shared-bridge" and not self.endpoint:
+        if self.session_topology == CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE and not self.endpoint:
             raise ValueError("claude-code shared-bridge topology requires metadata.endpoint")
         return self
 
@@ -260,13 +279,13 @@ class HostHeartbeatRequest(BaseModel):
         deduped_capabilities = list(dict.fromkeys(self.capabilities))
         self.capabilities = deduped_capabilities
 
-        if self.host_type != "codex-rpc":
-            if self.host_type != "claude-code":
+        if self.host_type != HOST_TYPE_CODEX_RPC:
+            if self.host_type != HOST_TYPE_CLAUDE_CODE:
                 return self
 
             metadata = ClaudeCodeHostMetadata.model_validate(self.metadata)
             claude_capabilities = set(self.capabilities)
-            if {"resume", "steer", "interrupt", "inject_turn"} & claude_capabilities:
+            if {CAPABILITY_RESUME, CAPABILITY_STEER, CAPABILITY_INTERRUPT, CAPABILITY_INJECT_TURN} & claude_capabilities:
                 raise ValueError(
                     "claude-code live-session injection capabilities are not proven yet"
                 )
@@ -275,11 +294,11 @@ class HostHeartbeatRequest(BaseModel):
 
         metadata = CodexRpcHostMetadata.model_validate(self.metadata)
         codex_capabilities = set(self.capabilities)
-        if metadata.session_topology == "shared-app-server" and "resume" in codex_capabilities:
+        if metadata.session_topology == CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER and CAPABILITY_RESUME in codex_capabilities:
             raise ValueError(
                 "codex-rpc shared-app-server topology cannot advertise resume until rollout-backed attach is proven"
             )
-        if {"resume", "steer", "interrupt", "inject_turn"} & codex_capabilities and not metadata.thread_id:
+        if {CAPABILITY_RESUME, CAPABILITY_STEER, CAPABILITY_INTERRUPT, CAPABILITY_INJECT_TURN} & codex_capabilities and not metadata.thread_id:
             raise ValueError("codex-rpc live-session capabilities require metadata.thread_id")
         self.metadata = metadata.model_dump(mode="json", exclude_none=True)
         return self

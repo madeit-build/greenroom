@@ -1,5 +1,12 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import {
+  CAPABILITY_ACKNOWLEDGE,
+  CAPABILITY_CLAIM,
+  CAPABILITY_NOTIFY,
+  CLAUDE_CODE_CLIENT as DEFAULT_CLAUDE_CODE_CLIENT,
+  CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI,
+} from "./constants.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
 import { readFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
@@ -17,10 +24,10 @@ export const CLAUDE_CODE_HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUD
 export const CLAUDE_CODE_HOST_ID = process.env.AGENT_COLLAB_CLAUDE_CODE_HOST_ID ?? `claude-code-${AGENT_NAME}-${process.pid}`;
 export const CLAUDE_CODE_DISPLAY_NAME = process.env.AGENT_COLLAB_CLAUDE_CODE_DISPLAY_NAME ?? `${AGENT_NAME} Claude Code`;
 export const CLAUDE_CODE_PRIORITY = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PRIORITY", 120);
-export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ?? "claude-code";
+export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ?? DEFAULT_CLAUDE_CODE_CLIENT;
 export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? "stdio") as ClaudeCodeTransport;
 export const CLAUDE_CODE_SESSION_TOPOLOGY =
-  (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? "sealed-local-cli") as ClaudeCodeSessionTopology;
+  (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI) as ClaudeCodeSessionTopology;
 export const CLAUDE_CODE_METADATA_PATH = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_METADATA_PATH");
 export const CLAUDE_CODE_METADATA_DIR = CLAUDE_CODE_METADATA_PATH ? dirname(CLAUDE_CODE_METADATA_PATH) : undefined;
 export const CLAUDE_CODE_METADATA_BASENAME = CLAUDE_CODE_METADATA_PATH ? basename(CLAUDE_CODE_METADATA_PATH) : undefined;
@@ -91,7 +98,7 @@ export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata>
 }
 
 function defaultClaudeCodeCapabilities(): HostCapability[] {
-  return ["notify", "claim", "acknowledge"];
+  return [CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE];
 }
 
 export function parseClaudeCodeCapabilities(): HostCapability[] {
