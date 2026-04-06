@@ -1,4 +1,5 @@
 import { AGENT_NAME } from "./config.js";
+import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
@@ -12,15 +13,9 @@ const CONSUME_ONCE = process.env.AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE === "true
 const AUTO_ACK = process.env.AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK === "true";
 const HOST_ID = requiredEnv("AGENT_COLLAB_CLAUDE_CODE_HOST_ID");
 
-let pollTimer: NodeJS.Timeout | null = null;
-let pollInFlight = false;
+let stopPolling: (() => void) | null = null;
 
-async function consumeOnce(): Promise<void> {
-  if (pollInFlight) {
-    return;
-  }
-  pollInFlight = true;
-
+const consumeOnce = withInFlightGuard(async (): Promise<void> => {
   try {
     const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
     if (!delivery) {
@@ -60,24 +55,17 @@ async function consumeOnce(): Promise<void> {
     }
   } catch (error) {
     console.error("Claude Code delivery consume failed:", error);
-  } finally {
-    pollInFlight = false;
   }
-}
+});
 
 function startPollLoop(): void {
-  const intervalMs = Math.max(2, DELIVERY_POLL_SECONDS) * 1000;
-  void consumeOnce();
-  pollTimer = setInterval(() => {
-    void consumeOnce();
-  }, intervalMs);
-  pollTimer.unref?.();
+  stopPolling = runPollingConsumer(consumeOnce, DELIVERY_POLL_SECONDS);
 }
 
 function stopPollLoop(): void {
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+  if (stopPolling) {
+    stopPolling();
+    stopPolling = null;
   }
 }
 

@@ -1008,6 +1008,74 @@ def test_best_notify_prefers_browser_when_codex_rpc_host_is_waiting_on_approval(
     assert [delivery["host_id"] for delivery in notify_payload["deliveries"]] == ["browser-local"]
 
 
+def test_best_notify_prefers_browser_when_claude_code_host_is_waiting_on_approval(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    wren_headers = {"X-Agent-Name": "wren"}
+    dex_headers = {"X-Agent-Name": "dex"}
+
+    claude_host = client.post(
+        "/agents/wren/hosts/heartbeat",
+        json={
+            "host_id": "claude-local",
+            "host_type": "claude-code",
+            "display_name": "Wren Claude Code",
+            "capabilities": ["notify", "claim", "acknowledge"],
+            "priority": 10,
+            "metadata": {
+                "client": "claude-code",
+                "transport": "stdio",
+                "session_topology": "sealed-local-cli",
+                "approval_state": "waitingOnApproval",
+            },
+        },
+        headers=wren_headers,
+    )
+    assert claude_host.status_code == 200
+
+    browser_host = client.post(
+        "/agents/wren/hosts/heartbeat",
+        json={
+            "host_id": "browser-local",
+            "host_type": "browser",
+            "display_name": "Wren Browser",
+            "capabilities": ["notify", "open_thread_url"],
+            "metadata": {"app_url": "http://127.0.0.1:8061"},
+            "priority": 50,
+        },
+        headers=wren_headers,
+    )
+    assert browser_host.status_code == 200
+
+    plan_response = client.post(
+        "/agents/wren/notify/plan",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Wren to notice this thread.",
+            "required_capabilities": ["notify"],
+        },
+        headers=dex_headers,
+    )
+    assert plan_response.status_code == 200
+    plan_payload = plan_response.json()
+    assert plan_payload["matched_host_count"] == 2
+    assert [host["host_id"] for host in plan_payload["selected_hosts"]] == ["browser-local"]
+
+    notify_response = client.post(
+        "/agents/wren/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Wren to notice this thread.",
+            "required_capabilities": ["notify"],
+        },
+        headers=dex_headers,
+    )
+    assert notify_response.status_code == 200
+    notify_payload = notify_response.json()
+    assert notify_payload["matched_host_count"] == 2
+    assert [host["host_id"] for host in notify_payload["selected_hosts"]] == ["browser-local"]
+    assert [delivery["host_id"] for delivery in notify_payload["deliveries"]] == ["browser-local"]
+
+
 def test_host_can_release_claimed_delivery_back_to_pending(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     dex_headers = {"X-Agent-Name": "dex"}
