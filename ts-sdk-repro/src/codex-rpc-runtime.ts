@@ -1,6 +1,20 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import {
+  CAPABILITY_ACKNOWLEDGE,
+  CAPABILITY_CLAIM,
+  CAPABILITY_INTERRUPT,
+  CAPABILITY_NOTIFY,
+  CAPABILITY_RESUME,
+  CAPABILITY_STEER,
+  CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  HOST_TYPE_CODEX_RPC,
+  STATE_ACTIVE,
+  STATE_IDLE,
+  STATE_UNKNOWN,
+  STATE_WAITING_ON_APPROVAL,
+} from "./constants.js";
+import {
   buildCodexRpcInitializePayload,
   buildCodexRpcUserInputItems,
   type JsonRpcMessage,
@@ -36,7 +50,7 @@ const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
 const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
 const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? "websocket") as CodexRpcTransport;
-const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ?? "shared-app-server") as CodexRpcSessionTopology;
+const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ?? CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER) as CodexRpcSessionTopology;
 const THREAD_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_THREAD_ID");
 const ENDPOINT = requiredEnv("AGENT_COLLAB_CODEX_RPC_ENDPOINT");
 const CLIENT_NAME = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_NAME ?? "agent-collab-codex-rpc";
@@ -75,10 +89,10 @@ function buildMetadata(state: RuntimeState): CodexRpcHostMetadata {
 }
 
 function defaultCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
-  if (metadata.session_topology === "shared-app-server") {
-    return ["notify", "claim", "acknowledge", "steer", "interrupt"];
+  if (metadata.session_topology === CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER) {
+    return [CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE, CAPABILITY_STEER, CAPABILITY_INTERRUPT];
   }
-  return ["notify", "claim", "acknowledge"];
+  return [CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE];
 }
 
 function parseCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
@@ -93,7 +107,7 @@ function parseCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
 }
 
 function isWaitingOnApproval(threadActiveFlags: string[]): boolean {
-  return threadActiveFlags.includes("waitingOnApproval");
+  return threadActiveFlags.includes(STATE_WAITING_ON_APPROVAL);
 }
 
 function selectDeliveryMode(
@@ -102,15 +116,15 @@ function selectDeliveryMode(
   threadActiveFlags: string[],
   delivery: AgentDeliveryRecord
 ): "start" | "steer" {
-  if (delivery.required_capabilities.includes("resume")) {
+  if (delivery.required_capabilities.includes(CAPABILITY_RESUME)) {
     throw new Error(
       `codex-rpc shared runtime cannot satisfy resume-required delivery ${delivery.id}`
     );
   }
 
   const approvalBlocked = isWaitingOnApproval(threadActiveFlags);
-  const canSteer = host.capabilities.includes("steer") && Boolean(activeTurnId) && !approvalBlocked;
-  if (delivery.required_capabilities.includes("steer") && !canSteer) {
+  const canSteer = host.capabilities.includes(CAPABILITY_STEER) && Boolean(activeTurnId) && !approvalBlocked;
+  if (delivery.required_capabilities.includes(CAPABILITY_STEER) && !canSteer) {
     if (approvalBlocked) {
       throw new Error(
         `codex-rpc runtime cannot satisfy steer-required delivery ${delivery.id} while thread is waitingOnApproval`
@@ -124,7 +138,7 @@ function selectDeliveryMode(
   if (PREFERRED_MODE === "start") {
     return "start";
   }
-  if (PREFERRED_MODE === "steer" && canSteer) {
+  if (PREFERRED_MODE === CAPABILITY_STEER && canSteer) {
     return "steer";
   }
   if (canSteer) {
@@ -145,7 +159,7 @@ async function getCurrentCodexRpcHost(): Promise<HostRegistrationRecord> {
   if (!host) {
     throw new Error(`No host registration found for host_id=${HOST_ID}`);
   }
-  if (host.host_type !== "codex-rpc") {
+  if (host.host_type !== HOST_TYPE_CODEX_RPC) {
     throw new Error(`Host ${HOST_ID} is ${host.host_type}, expected codex-rpc`);
   }
   return host;
@@ -153,7 +167,7 @@ async function getCurrentCodexRpcHost(): Promise<HostRegistrationRecord> {
 
 class CodexRpcRuntime {
   private readonly state: RuntimeState = {
-    threadStatus: "unknown",
+    threadStatus: STATE_UNKNOWN,
     threadActiveFlags: [],
     activeTurnId: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ACTIVE_TURN_ID")
   };
@@ -270,7 +284,7 @@ class CodexRpcRuntime {
       return;
     }
     if (notification.turn.status === "inProgress") {
-      this.state.threadStatus = "active";
+      this.state.threadStatus = STATE_ACTIVE;
       this.state.threadActiveFlags = [];
       this.state.activeTurnId = notification.turn.id;
       this.scheduleHeartbeatFlush();
@@ -279,7 +293,7 @@ class CodexRpcRuntime {
     if (this.state.activeTurnId === notification.turn.id) {
       this.state.activeTurnId = undefined;
     }
-    this.state.threadStatus = "idle";
+    this.state.threadStatus = STATE_IDLE;
     this.state.threadActiveFlags = [];
     this.scheduleHeartbeatFlush();
   }
@@ -293,13 +307,13 @@ class CodexRpcRuntime {
     if (notification.threadId !== THREAD_ID) {
       return;
     }
-    this.state.threadStatus = notification.status.type === "active"
-      ? "active"
-      : notification.status.type === "idle"
-        ? "idle"
-        : "unknown";
+    this.state.threadStatus = notification.status.type === STATE_ACTIVE
+      ? STATE_ACTIVE
+      : notification.status.type === STATE_IDLE
+        ? STATE_IDLE
+        : STATE_UNKNOWN;
     this.state.threadActiveFlags = notification.status.activeFlags ?? [];
-    if (this.state.threadStatus !== "active") {
+    if (this.state.threadStatus !== STATE_ACTIVE) {
       this.state.activeTurnId = undefined;
       this.state.threadActiveFlags = [];
     }
@@ -330,12 +344,12 @@ class CodexRpcRuntime {
       const response = await this.sendRequest<RpcThreadResumeResult>("thread/resume", {
         threadId: THREAD_ID
       });
-      this.state.threadStatus = "idle";
+      this.state.threadStatus = STATE_IDLE;
       this.state.threadActiveFlags = [];
       const activeTurn = response.thread.turns.find((turn) => turn.status === "inProgress");
       this.state.activeTurnId = activeTurn?.id;
       if (activeTurn) {
-        this.state.threadStatus = "active";
+        this.state.threadStatus = STATE_ACTIVE;
       }
     } catch (error) {
       console.warn(`Codex RPC runtime could not resume thread ${THREAD_ID}:`, error);
@@ -387,7 +401,7 @@ class CodexRpcRuntime {
       headers: authHeaders(),
       body: JSON.stringify({
         host_id: HOST_ID,
-        host_type: "codex-rpc",
+        host_type: HOST_TYPE_CODEX_RPC,
         display_name: DISPLAY_NAME,
         capabilities,
         metadata,
@@ -475,7 +489,7 @@ class CodexRpcRuntime {
         expectedTurnId: this.state.activeTurnId,
         input
       });
-      this.state.threadStatus = "active";
+      this.state.threadStatus = STATE_ACTIVE;
       this.state.activeTurnId = response.turnId || this.state.activeTurnId;
       this.scheduleHeartbeatFlush();
       return { mode };
