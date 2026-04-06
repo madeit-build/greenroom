@@ -207,6 +207,16 @@ AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE=true \
 npm run codex-rpc:heartbeat
 ```
 
+## Claude Code shape
+
+`agent-collab` also now exposes a first-class `claude-code` host contract for Wren-style sessions.
+
+Current stance:
+
+- `claude-code` is valid for identity plus durable queue-read semantics
+- `claude-code` does not yet advertise `steer`, `resume`, `interrupt`, or `inject_turn`
+- if a sanctioned Claude control surface is proven later, those capabilities can be added without changing the broader host model
+
 Exposes:
 - `ping`
 - `list_threads`

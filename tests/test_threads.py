@@ -654,6 +654,68 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     assert "turn-steer" in payload["delivery_modes"]
     assert any("resume" in note.lower() for note in payload["notes"])
 
+    claude_detail_response = client.get("/host-contracts/claude-code")
+    assert claude_detail_response.status_code == 200
+    claude_payload = claude_detail_response.json()
+    assert claude_payload["recommended_capabilities"] == ["notify", "claim", "acknowledge"]
+    assert claude_payload["required_metadata_keys"] == ["client", "session_topology", "transport"]
+    assert "approval_state" in claude_payload["optional_metadata_keys"]
+    assert "external-bridge-future" in claude_payload["delivery_modes"]
+    assert any("not proven" in note.lower() for note in claude_payload["notes"])
+
+
+def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "wren"}
+
+    response = client.post(
+        "/agents/wren/hosts/heartbeat",
+        json={
+            "host_id": "claude-local",
+            "host_type": "claude-code",
+            "capabilities": ["notify", "claim", "acknowledge"],
+            "metadata": {
+                "client": "claude-code",
+                "transport": "stdio",
+                "session_topology": "sealed-local-cli",
+                "session_id": "session-wren-1",
+                "cwd": "/Users/mattdeclercq/code/codex",
+                "transcript_path": "/tmp/claude-session.log",
+                "approval_state": "idle",
+            },
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["host_type"] == "claude-code"
+    assert payload["metadata"]["transport"] == "stdio"
+    assert payload["metadata"]["approval_state"] == "idle"
+
+
+def test_claude_code_host_registration_rejects_unproven_live_session_capabilities(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "wren"}
+
+    response = client.post(
+        "/agents/wren/hosts/heartbeat",
+        json={
+            "host_id": "claude-local",
+            "host_type": "claude-code",
+            "capabilities": ["notify", "steer"],
+            "metadata": {
+                "client": "claude-code",
+                "transport": "stdio",
+                "session_topology": "sealed-local-cli",
+            },
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "not proven yet" in response.text
+
 
 def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: Path) -> None:
     client = build_client(tmp_path)

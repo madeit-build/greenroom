@@ -22,6 +22,9 @@ HostCapability = Literal[
 CodexRpcTransport = Literal["in_process", "stdio", "websocket"]
 CodexRpcSessionTopology = Literal["sealed-local-tui", "shared-app-server"]
 CodexRpcThreadStatus = Literal["unknown", "idle", "active"]
+ClaudeCodeTransport = Literal["ipc", "stdio", "websocket"]
+ClaudeCodeSessionTopology = Literal["sealed-local-cli", "shared-bridge"]
+ClaudeCodeApprovalState = Literal["unknown", "idle", "waitingOnApproval"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -222,6 +225,26 @@ class CodexRpcHostMetadata(BaseModel):
         return self
 
 
+class ClaudeCodeHostMetadata(BaseModel):
+    client: str = Field(min_length=1, max_length=100)
+    transport: ClaudeCodeTransport
+    session_topology: ClaudeCodeSessionTopology
+    session_id: str | None = Field(default=None, max_length=200)
+    endpoint: str | None = Field(default=None, max_length=500)
+    cwd: str | None = Field(default=None, max_length=1000)
+    pid: int | None = Field(default=None, ge=1)
+    transcript_path: str | None = Field(default=None, max_length=1000)
+    approval_state: ClaudeCodeApprovalState | None = None
+
+    @model_validator(mode="after")
+    def validate_transport_requirements(self) -> "ClaudeCodeHostMetadata":
+        if self.transport == "websocket" and not self.endpoint:
+            raise ValueError("claude-code websocket transport requires metadata.endpoint")
+        if self.session_topology == "shared-bridge" and not self.endpoint:
+            raise ValueError("claude-code shared-bridge topology requires metadata.endpoint")
+        return self
+
+
 class HostHeartbeatRequest(BaseModel):
     host_id: str = Field(min_length=1, max_length=200)
     host_type: str = Field(min_length=1, max_length=100)
@@ -236,6 +259,16 @@ class HostHeartbeatRequest(BaseModel):
         self.capabilities = deduped_capabilities
 
         if self.host_type != "codex-rpc":
+            if self.host_type != "claude-code":
+                return self
+
+            metadata = ClaudeCodeHostMetadata.model_validate(self.metadata)
+            claude_capabilities = set(self.capabilities)
+            if {"resume", "steer", "interrupt", "inject_turn"} & claude_capabilities:
+                raise ValueError(
+                    "claude-code live-session injection capabilities are not proven yet"
+                )
+            self.metadata = metadata.model_dump(mode="json", exclude_none=True)
             return self
 
         metadata = CodexRpcHostMetadata.model_validate(self.metadata)

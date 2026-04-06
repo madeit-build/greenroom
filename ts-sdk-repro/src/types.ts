@@ -115,6 +115,24 @@ export type CodexRpcHostMetadata = {
   reasoning_effort?: string;
 };
 
+export type ClaudeCodeTransport = "ipc" | "stdio" | "websocket";
+
+export type ClaudeCodeSessionTopology = "sealed-local-cli" | "shared-bridge";
+
+export type ClaudeCodeApprovalState = "unknown" | "idle" | "waitingOnApproval";
+
+export type ClaudeCodeHostMetadata = {
+  client: string;
+  transport: ClaudeCodeTransport;
+  session_topology: ClaudeCodeSessionTopology;
+  session_id?: string;
+  endpoint?: string;
+  cwd?: string;
+  pid?: number;
+  transcript_path?: string;
+  approval_state?: ClaudeCodeApprovalState;
+};
+
 export type HostRegistrationRecord = {
   agent_name: string;
   host_id: string;

@@ -51,6 +51,26 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
             "Do not assume rollout-backed resume on shared websocket hosts until upstream materialization is fixed.",
         ],
     ),
+    "claude-code": HostContractRecord(
+        host_type="claude-code",
+        summary="Claude Code host contract for Wren-style sessions where queue-read and identity are real, but live injection is not yet proven.",
+        recommended_capabilities=["notify", "claim", "acknowledge"],
+        required_metadata_keys=["client", "session_topology", "transport"],
+        optional_metadata_keys=[
+            "approval_state",
+            "cwd",
+            "endpoint",
+            "pid",
+            "session_id",
+            "transcript_path",
+        ],
+        delivery_modes=["queue-read", "external-bridge-future"],
+        notes=[
+            "Use this for Claude Code identity and durable queue access; live-session injection is not proven yet.",
+            "Shared bridge topology should include an endpoint when a reusable bridge exists.",
+            "Do not advertise steer, resume, interrupt, or inject_turn until a sanctioned Claude control surface is proven.",
+        ],
+    ),
     "terminal": HostContractRecord(
         host_type="terminal",
         summary="Generic terminal host metadata for agents reachable through a shell or PTY-like environment.",
