@@ -1,5 +1,18 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import {
+  buildCodexRpcInitializePayload,
+  buildCodexRpcUserInputItems,
+  type JsonRpcMessage,
+  type JsonRpcNotification,
+  openCodexRpcWebSocket,
+  type RpcThreadReadResult,
+  type RpcThreadResumeResult,
+  type RpcTurn,
+  type RpcTurnNotification,
+  type RpcTurnStartResult,
+  type RpcTurnSteerResult
+} from "./codex-rpc.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
@@ -30,67 +43,6 @@ const CLIENT_NAME = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_NAME ?? "agent-col
 const CLIENT_VERSION = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_VERSION ?? "0.1.0";
 const PREFERRED_MODE = process.env.AGENT_COLLAB_CODEX_RPC_DELIVERY_MODE ?? "auto";
 const RUNTIME_ONCE = process.env.AGENT_COLLAB_CODEX_RPC_RUNTIME_ONCE === "true";
-
-type JsonRpcSuccess<T> = {
-  jsonrpc: "2.0";
-  id: number;
-  result: T;
-};
-
-type JsonRpcFailure = {
-  jsonrpc: "2.0";
-  id: number;
-  error: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
-};
-
-type JsonRpcNotification = {
-  jsonrpc: "2.0";
-  method: string;
-  params?: unknown;
-};
-
-type JsonRpcMessage<T> = JsonRpcSuccess<T> | JsonRpcFailure | JsonRpcNotification;
-
-type RpcTurn = {
-  id: string;
-  status: "completed" | "interrupted" | "failed" | "inProgress";
-  items: unknown[];
-  error: unknown;
-};
-
-type RpcTurnNotification = {
-  threadId: string;
-  turn: RpcTurn;
-};
-
-type RpcThreadResumeResult = {
-  thread: {
-    id: string;
-    turns: RpcTurn[];
-  };
-};
-
-type RpcThreadReadResult = {
-  thread: {
-    id: string;
-    status: {
-      type: "active" | "idle" | "notLoaded" | "systemError";
-      activeFlags?: string[];
-    };
-  };
-};
-
-type RpcTurnStartResult = {
-  turn: RpcTurn;
-};
-
-type RpcTurnSteerResult = {
-  turnId: string;
-};
 
 type PendingRequest = {
   resolve: (value: any) => void;
@@ -138,46 +90,6 @@ function parseCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean) as HostCapability[];
-}
-
-function rpcInitializePayload() {
-  return {
-    clientInfo: {
-      name: CLIENT_NAME,
-      version: CLIENT_VERSION
-    },
-    capabilities: {
-      experimentalApi: true
-    }
-  };
-}
-
-function buildDeliveryInput(delivery: AgentDeliveryRecord): string {
-  const lines = [
-    "New agent-collab attention.",
-    `Reason: ${delivery.reason}`,
-    `Summary: ${delivery.summary}`
-  ];
-  if (delivery.action_requested) {
-    lines.push(`Action requested: ${delivery.action_requested}`);
-  }
-  if (delivery.details) {
-    lines.push("", delivery.details);
-  }
-  if (delivery.thread_url) {
-    lines.push("", `Thread URL: ${delivery.thread_url}`);
-  }
-  return lines.join("\n");
-}
-
-function buildUserInputItems(delivery: AgentDeliveryRecord): Array<{ type: "text"; text: string; text_elements: [] }> {
-  return [
-    {
-      type: "text",
-      text: buildDeliveryInput(delivery),
-      text_elements: []
-    }
-  ];
 }
 
 function isWaitingOnApproval(threadActiveFlags: string[]): boolean {
@@ -300,11 +212,7 @@ class CodexRpcRuntime {
       return;
     }
 
-    const socket = new WebSocket(ENDPOINT);
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("error", () => reject(new Error(`Failed to connect to ${ENDPOINT}`)), { once: true });
-    });
+    const socket = await openCodexRpcWebSocket(ENDPOINT);
 
     socket.addEventListener("message", (event) => {
       this.handleMessage(event);
@@ -315,7 +223,7 @@ class CodexRpcRuntime {
     });
 
     this.socket = socket;
-    await this.sendRequest("initialize", rpcInitializePayload());
+    await this.sendRequest("initialize", buildCodexRpcInitializePayload(CLIENT_NAME, CLIENT_VERSION));
     await this.attachToThread();
   }
 
@@ -559,7 +467,7 @@ class CodexRpcRuntime {
       throw new Error(`Host ${host.host_id} thread mismatch: ${metadata.thread_id} != ${THREAD_ID}`);
     }
     const mode = selectDeliveryMode(host, this.state.activeTurnId, this.state.threadActiveFlags, delivery);
-    const input = buildUserInputItems(delivery);
+    const input = buildCodexRpcUserInputItems(delivery);
 
     if (mode === "steer") {
       const response = await this.sendRequest<RpcTurnSteerResult>("turn/steer", {

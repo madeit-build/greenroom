@@ -1,5 +1,11 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import {
+  buildCodexRpcInitializePayload,
+  buildCodexRpcUserInputItems,
+  type JsonRpcMessage,
+  withCodexRpcWebSocket
+} from "./codex-rpc.js";
 import { parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
@@ -19,66 +25,8 @@ let pollTimer: NodeJS.Timeout | null = null;
 let pollInFlight = false;
 let nextRequestId = 1;
 
-type JsonRpcSuccess<T> = {
-  jsonrpc: "2.0";
-  id: number;
-  result: T;
-};
-
-type JsonRpcFailure = {
-  jsonrpc: "2.0";
-  id: number;
-  error: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
-};
-
-type JsonRpcMessage<T> = JsonRpcSuccess<T> | JsonRpcFailure | { jsonrpc: "2.0"; method: string; params?: unknown };
-
 function asCodexRpcMetadata(host: HostRegistrationRecord): CodexRpcHostMetadata {
   return host.metadata as CodexRpcHostMetadata;
-}
-
-function rpcInitializePayload() {
-  return {
-    clientInfo: {
-      name: CLIENT_NAME,
-      version: CLIENT_VERSION
-    },
-    capabilities: {
-      experimentalApi: true
-    }
-  };
-}
-
-function buildDeliveryInput(delivery: AgentDeliveryRecord): string {
-  const lines = [
-    "New agent-collab attention.",
-    `Reason: ${delivery.reason}`,
-    `Summary: ${delivery.summary}`
-  ];
-  if (delivery.action_requested) {
-    lines.push(`Action requested: ${delivery.action_requested}`);
-  }
-  if (delivery.details) {
-    lines.push("", delivery.details);
-  }
-  if (delivery.thread_url) {
-    lines.push("", `Thread URL: ${delivery.thread_url}`);
-  }
-  return lines.join("\n");
-}
-
-function buildUserInputItems(delivery: AgentDeliveryRecord): Array<{ type: "text"; text: string; text_elements: [] }> {
-  return [
-    {
-      type: "text",
-      text: buildDeliveryInput(delivery),
-      text_elements: []
-    }
-  ];
 }
 
 function isWaitingOnApproval(metadata: CodexRpcHostMetadata): boolean {
@@ -175,20 +123,6 @@ async function sendJsonRpc<T>(socket: WebSocket, method: string, params?: unknow
   });
 }
 
-async function withWebSocket<T>(endpoint: string, fn: (socket: WebSocket) => Promise<T>): Promise<T> {
-  const socket = new WebSocket(endpoint);
-  await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new Error(`Failed to connect to ${endpoint}`)), { once: true });
-  });
-
-  try {
-    return await fn(socket);
-  } finally {
-    socket.close();
-  }
-}
-
 async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentDeliveryRecord): Promise<{ mode: string }> {
   const metadata = asCodexRpcMetadata(host);
   if (!metadata.endpoint) {
@@ -198,10 +132,10 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
     throw new Error(`codex-rpc delivery executor currently supports websocket transport only, got ${metadata.transport}`);
   }
 
-  return withWebSocket(metadata.endpoint, async (socket) => {
-    await sendJsonRpc(socket, "initialize", rpcInitializePayload());
+  return withCodexRpcWebSocket(metadata.endpoint, async (socket) => {
+    await sendJsonRpc(socket, "initialize", buildCodexRpcInitializePayload(CLIENT_NAME, CLIENT_VERSION));
 
-    const input = buildUserInputItems(delivery);
+    const input = buildCodexRpcUserInputItems(delivery);
     const mode = selectDeliveryMode(host, metadata, delivery);
 
     if (mode === "steer") {
