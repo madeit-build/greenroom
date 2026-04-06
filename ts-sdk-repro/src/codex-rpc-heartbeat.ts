@@ -1,5 +1,6 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import type {
   CodexRpcHostMetadata,
   CodexRpcSessionTopology,
@@ -20,43 +21,6 @@ const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ??
 const THREAD_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_THREAD_ID");
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
-
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) {
-    throw new Error(`${name} is required`);
-  }
-  return value;
-}
-
-function parseIntegerEnv(name: string, fallback: number): number {
-  const rawValue = process.env[name];
-  if (!rawValue) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
-
-function optionalStringEnv(name: string): string | undefined {
-  const value = process.env[name]?.trim();
-  return value ? value : undefined;
-}
-
-function optionalIntegerEnv(name: string): number | undefined {
-  const rawValue = process.env[name]?.trim();
-  if (!rawValue) {
-    return undefined;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
 
 function buildMetadata(): CodexRpcHostMetadata {
   return {

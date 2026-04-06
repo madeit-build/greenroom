@@ -1,5 +1,11 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { parseIntegerEnv, requiredEnv } from "./env.js";
+import {
+  acknowledgeDeliveryForHost,
+  claimDeliveryForHost,
+  releaseDeliveryForHost
+} from "./helpers.js";
 import type { AgentDeliveryRecord, CodexRpcHostMetadata, HostRegistrationRecord } from "./types.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS", 5);
@@ -30,26 +36,6 @@ type JsonRpcFailure = {
 };
 
 type JsonRpcMessage<T> = JsonRpcSuccess<T> | JsonRpcFailure | { jsonrpc: "2.0"; method: string; params?: unknown };
-
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) {
-    throw new Error(`${name} is required`);
-  }
-  return value;
-}
-
-function parseIntegerEnv(name: string, fallback: number): number {
-  const rawValue = process.env[name];
-  if (!rawValue) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
 
 function asCodexRpcMetadata(host: HostRegistrationRecord): CodexRpcHostMetadata {
   return host.metadata as CodexRpcHostMetadata;
@@ -156,43 +142,6 @@ async function getCurrentCodexRpcHost(): Promise<HostRegistrationRecord> {
   return host;
 }
 
-async function claimCurrentDelivery(): Promise<AgentDeliveryRecord | null> {
-  try {
-    return await apiFetch<AgentDeliveryRecord>(
-      `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/claim?host_id=${encodeURIComponent(HOST_ID)}`,
-      {
-        method: "POST",
-        headers: authHeaders()
-      }
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("404 ")) {
-      return null;
-    }
-    throw error;
-  }
-}
-
-async function acknowledgeDelivery(deliveryId: string): Promise<void> {
-  await apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(HOST_ID)}`,
-    {
-      method: "POST",
-      headers: authHeaders()
-    }
-  );
-}
-
-async function releaseDelivery(deliveryId: string): Promise<void> {
-  await apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(HOST_ID)}`,
-    {
-      method: "POST",
-      headers: authHeaders()
-    }
-  );
-}
-
 async function sendJsonRpc<T>(socket: WebSocket, method: string, params?: unknown): Promise<T> {
   const requestId = nextRequestId++;
   const payload = JSON.stringify({
@@ -278,7 +227,7 @@ async function consumeOnce(): Promise<void> {
   }
   pollInFlight = true;
   try {
-    const delivery = await claimCurrentDelivery();
+    const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
     if (!delivery) {
       return;
     }
@@ -286,7 +235,7 @@ async function consumeOnce(): Promise<void> {
     try {
       const host = await getCurrentCodexRpcHost();
       const result = await deliverViaCodexRpc(host, delivery);
-      await acknowledgeDelivery(delivery.id);
+      await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
       console.log(JSON.stringify({
         ok: true,
         delivery_id: delivery.id,
@@ -295,7 +244,7 @@ async function consumeOnce(): Promise<void> {
         mode: result.mode
       }));
     } catch (error) {
-      await releaseDelivery(delivery.id);
+      await releaseDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
       throw error;
     }
   } catch (error) {

@@ -1,5 +1,6 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
 import type {
   ClaudeCodeApprovalState,
   ClaudeCodeHostMetadata,
@@ -19,35 +20,6 @@ const TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? "stdio") as
 const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? "sealed-local-cli") as ClaudeCodeSessionTopology;
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
-
-function parseIntegerEnv(name: string, fallback: number): number {
-  const rawValue = process.env[name];
-  if (!rawValue) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
-
-function optionalStringEnv(name: string): string | undefined {
-  const value = process.env[name]?.trim();
-  return value ? value : undefined;
-}
-
-function optionalIntegerEnv(name: string): number | undefined {
-  const rawValue = process.env[name]?.trim();
-  if (!rawValue) {
-    return undefined;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
 
 function buildMetadata(): ClaudeCodeHostMetadata {
   return {

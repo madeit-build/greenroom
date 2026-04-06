@@ -1,6 +1,11 @@
 import { AGENT_NAME } from "./config.js";
-import { apiFetch, authHeaders } from "./api.js";
-import type { AgentDeliveryRecord, DeliveryActionPacket, ThreadDetail } from "./types.js";
+import { parseIntegerEnv, requiredEnv } from "./env.js";
+import {
+  acknowledgeDeliveryForHost,
+  buildDeliveryActionPacketForHost,
+  claimDeliveryForHost,
+  releaseDeliveryForHost
+} from "./helpers.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_DELIVERY_POLL_SECONDS", 5);
 const CONSUME_ONCE = process.env.AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE === "true";
@@ -10,88 +15,6 @@ const HOST_ID = requiredEnv("AGENT_COLLAB_CLAUDE_CODE_HOST_ID");
 let pollTimer: NodeJS.Timeout | null = null;
 let pollInFlight = false;
 
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) {
-    throw new Error(`${name} is required`);
-  }
-  return value;
-}
-
-function parseIntegerEnv(name: string, fallback: number): number {
-  const rawValue = process.env[name];
-  if (!rawValue) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
-
-async function claimCurrentDelivery(): Promise<AgentDeliveryRecord | null> {
-  try {
-    return await apiFetch<AgentDeliveryRecord>(
-      `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/claim?host_id=${encodeURIComponent(HOST_ID)}`,
-      {
-        method: "POST",
-        headers: authHeaders()
-      }
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("404 ")) {
-      return null;
-    }
-    throw error;
-  }
-}
-
-async function acknowledgeDelivery(deliveryId: string): Promise<AgentDeliveryRecord> {
-  return apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(HOST_ID)}`,
-    {
-      method: "POST",
-      headers: authHeaders()
-    }
-  );
-}
-
-async function releaseDelivery(deliveryId: string): Promise<AgentDeliveryRecord> {
-  return apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(HOST_ID)}`,
-    {
-      method: "POST",
-      headers: authHeaders()
-    }
-  );
-}
-
-async function buildActionPacket(delivery: AgentDeliveryRecord): Promise<DeliveryActionPacket> {
-  if (!delivery.thread_id) {
-    return {
-      agentName: AGENT_NAME,
-      hostId: HOST_ID,
-      delivery,
-      thread: null,
-      message: null
-    };
-  }
-
-  const thread = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(delivery.thread_id)}`);
-  const message = delivery.message_id
-    ? thread.messages.find((candidate) => candidate.id === delivery.message_id) ?? null
-    : null;
-
-  return {
-    agentName: AGENT_NAME,
-    hostId: HOST_ID,
-    delivery,
-    thread,
-    message
-  };
-}
-
 async function consumeOnce(): Promise<void> {
   if (pollInFlight) {
     return;
@@ -99,7 +22,7 @@ async function consumeOnce(): Promise<void> {
   pollInFlight = true;
 
   try {
-    const delivery = await claimCurrentDelivery();
+    const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
     if (!delivery) {
       console.log(JSON.stringify({
         ok: true,
@@ -111,7 +34,7 @@ async function consumeOnce(): Promise<void> {
     }
 
     try {
-      const packet = await buildActionPacket(delivery);
+      const packet = await buildDeliveryActionPacketForHost(AGENT_NAME, HOST_ID, delivery);
 
       if (!AUTO_ACK) {
         console.log(JSON.stringify({
@@ -123,7 +46,7 @@ async function consumeOnce(): Promise<void> {
         return;
       }
 
-      const acknowledged = await acknowledgeDelivery(delivery.id);
+      const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
       console.log(JSON.stringify({
         ok: true,
         mode: "acknowledged",
@@ -132,7 +55,7 @@ async function consumeOnce(): Promise<void> {
         delivery: acknowledged
       }));
     } catch (error) {
-      await releaseDelivery(delivery.id);
+      await releaseDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
       throw error;
     }
   } catch (error) {
