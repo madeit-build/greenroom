@@ -649,6 +649,7 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     payload = detail_response.json()
     assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "steer", "interrupt"]
     assert payload["required_metadata_keys"] == ["client", "session_topology", "thread_id", "transport"]
+    assert "thread_status" in payload["optional_metadata_keys"]
     assert "turn-steer" in payload["delivery_modes"]
     assert any("resume" in note.lower() for note in payload["notes"])
 
@@ -669,6 +670,7 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
                 "session_topology": "shared-app-server",
                 "endpoint": "ws://127.0.0.1:9887",
                 "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+                "thread_status": "active",
                 "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
                 "cwd": "/Users/mattdeclercq/code/codex",
             },
@@ -682,6 +684,7 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
     assert payload["capabilities"] == ["notify", "claim", "acknowledge", "steer"]
     assert payload["metadata"]["transport"] == "websocket"
     assert payload["metadata"]["endpoint"] == "ws://127.0.0.1:9887"
+    assert payload["metadata"]["thread_status"] == "active"
 
 
 def test_codex_rpc_shared_app_server_rejects_resume_capability(tmp_path: Path) -> None:

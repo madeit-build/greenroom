@@ -32,6 +32,7 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 - `AGENT_COLLAB_CODEX_RPC_HOST_ID`
 - `AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS`
 - `AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE`
+- `AGENT_COLLAB_CODEX_RPC_RUNTIME_ONCE`
 - `AGENT_COLLAB_CODEX_RPC_CLIENT_NAME`
 - `AGENT_COLLAB_CODEX_RPC_CLIENT_VERSION`
 - `AGENT_COLLAB_CODEX_RPC_DELIVERY_MODE`
@@ -42,6 +43,7 @@ Standalone `codex-rpc` host heartbeat environment:
 - `AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY` default `sealed-local-tui`
 - `AGENT_COLLAB_CODEX_RPC_TRANSPORT` default `in_process`
 - `AGENT_COLLAB_CODEX_RPC_ENDPOINT` required for shared websocket app-server sessions
+- `AGENT_COLLAB_CODEX_RPC_THREAD_STATUS` optional manual status hint for one-shot heartbeat mode
 - `AGENT_COLLAB_CODEX_RPC_ACTIVE_TURN_ID`
 - `AGENT_COLLAB_CODEX_RPC_HOST_ID`
 - `AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME`
@@ -101,6 +103,44 @@ Mode selection:
 - `start` always uses `turn/start`
 - `steer` forces `turn/steer`
 
+## Codex RPC runtime
+
+This repo also includes a long-lived `codex-rpc` runtime for shared app-server sessions.
+
+It keeps one websocket connection open, best-effort attempts `thread/resume`, listens for turn lifecycle notifications, heartbeats fresh host metadata, and consumes deliveries over the same connection.
+
+That means:
+- `active_turn_id` no longer has to be manually staged just to make `turn/steer` usable
+- the same process can advertise the live Codex session and execute deliveries into it
+- `thread_status` is heartbeated even when rollout-backed attach is still flaky
+
+Current runtime limits:
+- websocket transport only
+- shared app-server topology only
+- best-effort attach only; it keeps running even if `thread/resume` fails
+- no `interrupt` delivery path yet
+
+Runtime example:
+
+```bash
+AGENT_COLLAB_MCP_AGENT_NAME=dex \
+AGENT_COLLAB_CODEX_RPC_HOST_ID=codex-rpc-dex-shared \
+AGENT_COLLAB_CODEX_RPC_THREAD_ID=019d43db-66af-7f82-aab3-a209770e3bbb \
+AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY=shared-app-server \
+AGENT_COLLAB_CODEX_RPC_TRANSPORT=websocket \
+AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
+./scripts/run-codex-rpc-runtime.sh
+```
+
+One-shot runtime probe:
+
+```bash
+AGENT_COLLAB_CODEX_RPC_RUNTIME_ONCE=true \
+AGENT_COLLAB_CODEX_RPC_THREAD_ID=thread-123 \
+AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
+npm run codex-rpc:runtime
+```
+
 ## Codex config shape
 
 ```toml
@@ -144,16 +184,16 @@ AGENT_COLLAB_CODEX_RPC_THREAD_ID=019d43db-66af-7f82-aab3-a209770e3bbb \
 AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY=shared-app-server \
 AGENT_COLLAB_CODEX_RPC_TRANSPORT=websocket \
 AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
-AGENT_COLLAB_CODEX_RPC_CAPABILITIES=notify,claim,acknowledge,resume,steer,interrupt \
+AGENT_COLLAB_CODEX_RPC_CAPABILITIES=notify,claim,acknowledge,steer,interrupt \
 ./scripts/run-codex-rpc-heartbeat.sh
 ```
 
 Default capability behavior:
 
 - `sealed-local-tui` defaults to `notify,claim,acknowledge`
-- `shared-app-server` defaults to `notify,claim,acknowledge,resume,steer,interrupt`
+- `shared-app-server` defaults to `notify,claim,acknowledge,steer,interrupt`
 
-This is a host-registration prototype only. It proves the live session metadata shape that `agent-collab` can target. It does not yet execute app-server resume/steer/interrupt delivery calls.
+The standalone heartbeat script is still useful when you only want to advertise a live session. The runtime is the stronger path when you want `agent-collab` to keep `thread_status` and `active_turn_id` fresh while also executing deliveries into that shared Codex thread.
 
 Exposes:
 - `ping`

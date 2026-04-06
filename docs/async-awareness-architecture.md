@@ -544,6 +544,7 @@ Minimum useful contract:
     "transport": "websocket",
     "endpoint": "ws://127.0.0.1:9887",
     "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+    "thread_status": "active",
     "active_turn_id": null,
     "client": "codex-tui",
     "session_topology": "shared-app-server"

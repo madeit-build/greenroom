@@ -21,6 +21,7 @@ HostCapability = Literal[
 ]
 CodexRpcTransport = Literal["in_process", "stdio", "websocket"]
 CodexRpcSessionTopology = Literal["sealed-local-tui", "shared-app-server"]
+CodexRpcThreadStatus = Literal["unknown", "idle", "active"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -202,6 +203,7 @@ class CodexRpcHostMetadata(BaseModel):
     session_topology: CodexRpcSessionTopology
     thread_id: str = Field(min_length=1, max_length=200)
     endpoint: str | None = Field(default=None, max_length=500)
+    thread_status: CodexRpcThreadStatus | None = None
     active_turn_id: str | None = Field(default=None, max_length=200)
     rollout_path: str | None = Field(default=None, max_length=1000)
     pid: int | None = Field(default=None, ge=1)

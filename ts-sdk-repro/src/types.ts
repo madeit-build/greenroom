@@ -96,12 +96,15 @@ export type CodexRpcTransport = "in_process" | "stdio" | "websocket";
 
 export type CodexRpcSessionTopology = "sealed-local-tui" | "shared-app-server";
 
+export type CodexRpcThreadStatus = "unknown" | "idle" | "active";
+
 export type CodexRpcHostMetadata = {
   client: string;
   transport: CodexRpcTransport;
   session_topology: CodexRpcSessionTopology;
   thread_id: string;
   endpoint?: string;
+  thread_status?: CodexRpcThreadStatus;
   active_turn_id?: string;
   rollout_path?: string;
   pid?: number;
