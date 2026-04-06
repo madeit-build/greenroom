@@ -1,6 +1,7 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
+import { readFile } from "node:fs/promises";
 import type {
   ClaudeCodeApprovalState,
   ClaudeCodeHostMetadata,
@@ -18,18 +19,58 @@ export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ??
 export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? "stdio") as ClaudeCodeTransport;
 export const CLAUDE_CODE_SESSION_TOPOLOGY =
   (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? "sealed-local-cli") as ClaudeCodeSessionTopology;
+export const CLAUDE_CODE_METADATA_PATH = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_METADATA_PATH");
 
-export function buildClaudeCodeMetadata(): ClaudeCodeHostMetadata {
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function asInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+}
+
+async function loadClaudeCodeMetadataSnapshot(): Promise<Partial<ClaudeCodeHostMetadata>> {
+  if (!CLAUDE_CODE_METADATA_PATH) {
+    return {};
+  }
+
+  const rawValue = await readFile(CLAUDE_CODE_METADATA_PATH, "utf8");
+  const parsed = JSON.parse(rawValue) as Record<string, unknown>;
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
+    throw new Error(`${CLAUDE_CODE_METADATA_PATH} must contain a JSON object`);
+  }
+
   return {
-    client: CLAUDE_CODE_CLIENT,
-    transport: CLAUDE_CODE_TRANSPORT,
-    session_topology: CLAUDE_CODE_SESSION_TOPOLOGY,
-    session_id: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_ID"),
-    endpoint: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_ENDPOINT"),
-    cwd: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_CWD") ?? process.cwd(),
-    pid: optionalIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PID") ?? process.pid,
-    transcript_path: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_TRANSCRIPT_PATH"),
-    approval_state: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE") as ClaudeCodeApprovalState | undefined
+    client: asString(parsed.client),
+    transport: asString(parsed.transport) as ClaudeCodeTransport | undefined,
+    session_topology: asString(parsed.session_topology) as ClaudeCodeSessionTopology | undefined,
+    session_id: asString(parsed.session_id),
+    endpoint: asString(parsed.endpoint),
+    cwd: asString(parsed.cwd),
+    pid: asInteger(parsed.pid),
+    transcript_path: asString(parsed.transcript_path),
+    approval_state: asString(parsed.approval_state) as ClaudeCodeApprovalState | undefined
+  };
+}
+
+export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata> {
+  const snapshot = await loadClaudeCodeMetadataSnapshot();
+
+  return {
+    client: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_CLIENT") ?? snapshot.client ?? CLAUDE_CODE_CLIENT,
+    transport: (optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_TRANSPORT") as ClaudeCodeTransport | undefined)
+      ?? snapshot.transport
+      ?? CLAUDE_CODE_TRANSPORT,
+    session_topology: (optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY") as ClaudeCodeSessionTopology | undefined)
+      ?? snapshot.session_topology
+      ?? CLAUDE_CODE_SESSION_TOPOLOGY,
+    session_id: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_ID") ?? snapshot.session_id,
+    endpoint: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_ENDPOINT") ?? snapshot.endpoint,
+    cwd: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_CWD") ?? snapshot.cwd ?? process.cwd(),
+    pid: optionalIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PID") ?? snapshot.pid ?? process.pid,
+    transcript_path: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_TRANSCRIPT_PATH") ?? snapshot.transcript_path,
+    approval_state: (optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE") as ClaudeCodeApprovalState | undefined)
+      ?? snapshot.approval_state
   };
 }
 
@@ -49,6 +90,7 @@ export function parseClaudeCodeCapabilities(): HostCapability[] {
 }
 
 export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord> {
+  const metadata = await buildClaudeCodeMetadata();
   return apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
     method: "POST",
     headers: authHeaders(),
@@ -57,7 +99,7 @@ export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord>
       host_type: "claude-code",
       display_name: CLAUDE_CODE_DISPLAY_NAME,
       capabilities: parseClaudeCodeCapabilities(),
-      metadata: buildClaudeCodeMetadata(),
+      metadata,
       priority: CLAUDE_CODE_PRIORITY
     })
   });
