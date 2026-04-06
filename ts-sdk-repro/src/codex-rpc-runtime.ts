@@ -73,7 +73,7 @@ type RpcTurnStartResult = {
 };
 
 type RpcTurnSteerResult = {
-  turn: RpcTurn;
+  turnId: string;
 };
 
 type PendingRequest = {
@@ -292,6 +292,7 @@ class CodexRpcRuntime {
 
   private socket: WebSocket | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private heartbeatFlushTimer: NodeJS.Timeout | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private pollInFlight = false;
   private nextRequestId = 1;
@@ -319,6 +320,10 @@ class CodexRpcRuntime {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.heartbeatFlushTimer) {
+      clearTimeout(this.heartbeatFlushTimer);
+      this.heartbeatFlushTimer = null;
     }
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
@@ -400,12 +405,14 @@ class CodexRpcRuntime {
     if (notification.turn.status === "inProgress") {
       this.state.threadStatus = "active";
       this.state.activeTurnId = notification.turn.id;
+      this.scheduleHeartbeatFlush();
       return;
     }
     if (this.state.activeTurnId === notification.turn.id) {
       this.state.activeTurnId = undefined;
     }
     this.state.threadStatus = "idle";
+    this.scheduleHeartbeatFlush();
   }
 
   private updateThreadStatus(
@@ -422,6 +429,21 @@ class CodexRpcRuntime {
     if (this.state.threadStatus !== "active") {
       this.state.activeTurnId = undefined;
     }
+    this.scheduleHeartbeatFlush();
+  }
+
+  private scheduleHeartbeatFlush(): void {
+    if (RUNTIME_ONCE || this.heartbeatFlushTimer) {
+      return;
+    }
+
+    this.heartbeatFlushTimer = setTimeout(() => {
+      this.heartbeatFlushTimer = null;
+      void this.sendHeartbeat("heartbeat").catch((error) => {
+        console.error("Codex RPC heartbeat flush failed:", error);
+      });
+    }, 100);
+    this.heartbeatFlushTimer.unref?.();
   }
 
   private async attachToThread(): Promise<void> {
@@ -561,10 +583,9 @@ class CodexRpcRuntime {
         expectedTurnId: this.state.activeTurnId,
         input
       });
-      this.updateTurnState({
-        threadId: THREAD_ID,
-        turn: response.turn
-      });
+      this.state.threadStatus = "active";
+      this.state.activeTurnId = response.turnId || this.state.activeTurnId;
+      this.scheduleHeartbeatFlush();
       return { mode };
     }
 
