@@ -1,5 +1,6 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
@@ -15,8 +16,7 @@ const CLIENT_NAME = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_NAME ?? "agent-col
 const CLIENT_VERSION = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_VERSION ?? "0.1.0";
 const PREFERRED_MODE = process.env.AGENT_COLLAB_CODEX_RPC_DELIVERY_MODE ?? "auto";
 
-let pollTimer: NodeJS.Timeout | null = null;
-let pollInFlight = false;
+let stopPolling: (() => void) | null = null;
 let nextRequestId = 1;
 
 type JsonRpcSuccess<T> = {
@@ -221,11 +221,7 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
   });
 }
 
-async function consumeOnce(): Promise<void> {
-  if (pollInFlight) {
-    return;
-  }
-  pollInFlight = true;
+const consumeOnce = withInFlightGuard(async (): Promise<void> => {
   try {
     const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
     if (!delivery) {
@@ -249,24 +245,17 @@ async function consumeOnce(): Promise<void> {
     }
   } catch (error) {
     console.error("Codex RPC delivery consume failed:", error);
-  } finally {
-    pollInFlight = false;
   }
-}
+});
 
 function startPollLoop(): void {
-  const intervalMs = Math.max(2, DELIVERY_POLL_SECONDS) * 1000;
-  void consumeOnce();
-  pollTimer = setInterval(() => {
-    void consumeOnce();
-  }, intervalMs);
-  pollTimer.unref?.();
+  stopPolling = runPollingConsumer(consumeOnce, DELIVERY_POLL_SECONDS);
 }
 
 function stopPollLoop(): void {
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+  if (stopPolling) {
+    stopPolling();
+    stopPolling = null;
   }
 }
 
