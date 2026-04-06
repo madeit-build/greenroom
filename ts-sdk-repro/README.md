@@ -217,6 +217,24 @@ Current stance:
 - `claude-code` does not yet advertise `steer`, `resume`, `interrupt`, or `inject_turn`
 - if a sanctioned Claude control surface is proven later, those capabilities can be added without changing the broader host model
 
+One-shot heartbeat example:
+
+```bash
+AGENT_COLLAB_MCP_AGENT_NAME=wren \
+AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE=idle \
+AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE=true \
+npm run claude-code:heartbeat
+```
+
+Wrapper example:
+
+```bash
+AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_TRANSCRIPT_PATH=/tmp/claude-session.log \
+./scripts/run-claude-code-heartbeat.sh
+```
+
 Exposes:
 - `ping`
 - `list_threads`
