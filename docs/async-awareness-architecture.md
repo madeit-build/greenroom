@@ -545,6 +545,7 @@ Minimum useful contract:
     "endpoint": "ws://127.0.0.1:9887",
     "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
     "thread_status": "active",
+    "thread_active_flags": ["waitingOnApproval"],
     "active_turn_id": null,
     "client": "codex-tui",
     "session_topology": "shared-app-server"
@@ -558,5 +559,6 @@ For shared websocket topology, this keeps the backend honest:
 - `agent-collab` does not need to know about terminal internals
 - it only needs to know that a host advertises the capabilities it can actually satisfy
 - shared websocket hosts should default to `steer` and `interrupt`, not `resume`, until rollout-backed attach is proven
+- `thread_active_flags` lets routing and UX distinguish `active` from narrower states like `waitingOnApproval`
 
 The adapter owns the transport details.
