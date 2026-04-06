@@ -561,5 +561,6 @@ For shared websocket topology, this keeps the backend honest:
 - shared websocket hosts should default to `steer` and `interrupt`, not `resume`, until rollout-backed attach is proven
 - `thread_active_flags` lets routing and UX distinguish `active` from narrower states like `waitingOnApproval`
 - shared websocket hosts in `waitingOnApproval` should not be treated as steer-eligible until the approval state clears
+- for plain `notify` work, `fanout=best` can prefer a visible browser host over an approval-blocked `codex-rpc` host so attention still reaches Dex
 
 The adapter owns the transport details.

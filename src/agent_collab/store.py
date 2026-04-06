@@ -28,7 +28,7 @@ from agent_collab.models import (
     ThreadRecord,
     default_avatar_for_agent,
 )
-from agent_collab.host_contracts import host_supports_required_capabilities
+from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 
 
@@ -950,7 +950,11 @@ class CollaborationStore:
             if host.status == "online"
             and host_supports_required_capabilities(host, request.required_capabilities)
         ]
-        selected_hosts = hosts if request.fanout == "all" else hosts[:1]
+        selected_hosts = select_notification_hosts(
+            hosts,
+            required_capabilities=request.required_capabilities,
+            fanout=request.fanout,
+        )
         created_at = datetime.now(UTC)
         deliveries: list[AgentDeliveryRecord] = []
         with self._connect() as connection:

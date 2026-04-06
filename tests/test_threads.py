@@ -875,6 +875,77 @@ def test_shared_codex_rpc_hosts_do_not_match_steer_required_notifications_while_
     assert payload["selected_hosts"] == []
 
 
+def test_best_notify_prefers_browser_when_codex_rpc_host_is_waiting_on_approval(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    codex_host = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-shared",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "claim", "acknowledge", "steer"],
+            "priority": 10,
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+                "thread_status": "active",
+                "thread_active_flags": ["waitingOnApproval"],
+                "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
+            },
+        },
+        headers=dex_headers,
+    )
+    assert codex_host.status_code == 200
+
+    browser_host = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "browser-local",
+            "host_type": "browser",
+            "display_name": "Dex Browser",
+            "capabilities": ["notify", "open_thread_url"],
+            "metadata": {"app_url": "http://127.0.0.1:8061"},
+            "priority": 50,
+        },
+        headers=dex_headers,
+    )
+    assert browser_host.status_code == 200
+
+    plan_response = client.post(
+        "/agents/dex/notify/plan",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex to notice this thread.",
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+    assert plan_response.status_code == 200
+    plan_payload = plan_response.json()
+    assert plan_payload["matched_host_count"] == 2
+    assert [host["host_id"] for host in plan_payload["selected_hosts"]] == ["browser-local"]
+
+    notify_response = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex to notice this thread.",
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+    assert notify_response.status_code == 200
+    notify_payload = notify_response.json()
+    assert notify_payload["matched_host_count"] == 2
+    assert [host["host_id"] for host in notify_payload["selected_hosts"]] == ["browser-local"]
+    assert [delivery["host_id"] for delivery in notify_payload["deliveries"]] == ["browser-local"]
+
+
 def test_host_can_release_claimed_delivery_back_to_pending(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     dex_headers = {"X-Agent-Name": "dex"}

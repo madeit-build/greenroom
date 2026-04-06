@@ -121,6 +121,7 @@ Current runtime limits:
 - best-effort attach only; it keeps running even if `thread/resume` fails
 - no `interrupt` delivery path yet
 - `waitingOnApproval` is treated as active-but-not-steerable for `steer`-required work
+- backend `fanout=best` routing can prefer a browser host for plain `notify` work when the codex-rpc thread is approval-blocked
 
 Runtime example:
 
