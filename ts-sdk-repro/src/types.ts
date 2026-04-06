@@ -105,6 +105,7 @@ export type CodexRpcHostMetadata = {
   thread_id: string;
   endpoint?: string;
   thread_status?: CodexRpcThreadStatus;
+  thread_active_flags?: string[];
   active_turn_id?: string;
   rollout_path?: string;
   pid?: number;

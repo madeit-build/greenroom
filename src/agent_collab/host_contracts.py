@@ -33,6 +33,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
         required_metadata_keys=["client", "session_topology", "thread_id", "transport"],
         optional_metadata_keys=[
             "thread_status",
+            "thread_active_flags",
             "active_turn_id",
             "cwd",
             "endpoint",

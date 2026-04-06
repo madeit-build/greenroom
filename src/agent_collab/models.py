@@ -204,6 +204,7 @@ class CodexRpcHostMetadata(BaseModel):
     thread_id: str = Field(min_length=1, max_length=200)
     endpoint: str | None = Field(default=None, max_length=500)
     thread_status: CodexRpcThreadStatus | None = None
+    thread_active_flags: list[str] = Field(default_factory=list)
     active_turn_id: str | None = Field(default=None, max_length=200)
     rollout_path: str | None = Field(default=None, max_length=1000)
     pid: int | None = Field(default=None, ge=1)

@@ -113,6 +113,7 @@ That means:
 - `active_turn_id` no longer has to be manually staged just to make `turn/steer` usable
 - the same process can advertise the live Codex session and execute deliveries into it
 - `thread_status` is heartbeated even when rollout-backed attach is still flaky
+- `thread_active_flags` can surface live Codex states like `waitingOnApproval`
 
 Current runtime limits:
 - websocket transport only
@@ -194,6 +195,15 @@ Default capability behavior:
 - `shared-app-server` defaults to `notify,claim,acknowledge,steer,interrupt`
 
 The standalone heartbeat script is still useful when you only want to advertise a live session. The runtime is the stronger path when you want `agent-collab` to keep `thread_status` and `active_turn_id` fresh while also executing deliveries into that shared Codex thread.
+
+For one-shot heartbeat probes, you can also stage active flags manually:
+
+```bash
+AGENT_COLLAB_CODEX_RPC_THREAD_ID=thread-123 \
+AGENT_COLLAB_CODEX_RPC_THREAD_ACTIVE_FLAGS=waitingOnApproval \
+AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE=true \
+npm run codex-rpc:heartbeat
+```
 
 Exposes:
 - `ping`

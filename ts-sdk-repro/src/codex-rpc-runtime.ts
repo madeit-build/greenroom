@@ -68,6 +68,16 @@ type RpcThreadResumeResult = {
   };
 };
 
+type RpcThreadReadResult = {
+  thread: {
+    id: string;
+    status: {
+      type: "active" | "idle" | "notLoaded" | "systemError";
+      activeFlags?: string[];
+    };
+  };
+};
+
 type RpcTurnStartResult = {
   turn: RpcTurn;
 };
@@ -83,6 +93,7 @@ type PendingRequest = {
 
 type RuntimeState = {
   threadStatus: CodexRpcThreadStatus;
+  threadActiveFlags: string[];
   activeTurnId?: string;
 };
 
@@ -131,6 +142,7 @@ function buildMetadata(state: RuntimeState): CodexRpcHostMetadata {
     thread_id: THREAD_ID,
     endpoint: ENDPOINT,
     thread_status: state.threadStatus,
+    thread_active_flags: state.threadActiveFlags,
     active_turn_id: state.activeTurnId,
     rollout_path: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ROLLOUT_PATH"),
     pid: optionalIntegerEnv("AGENT_COLLAB_CODEX_RPC_PID") ?? process.pid,
@@ -287,6 +299,7 @@ async function releaseDelivery(deliveryId: string): Promise<void> {
 class CodexRpcRuntime {
   private readonly state: RuntimeState = {
     threadStatus: "unknown",
+    threadActiveFlags: [],
     activeTurnId: optionalStringEnv("AGENT_COLLAB_CODEX_RPC_ACTIVE_TURN_ID")
   };
 
@@ -393,7 +406,10 @@ class CodexRpcRuntime {
     }
     if (message.method === "thread/status/changed") {
       this.updateThreadStatus(
-        message.params as { threadId: string; status: { type: "active" | "idle" | "notLoaded" | "systemError" } }
+        message.params as {
+          threadId: string;
+          status: { type: "active" | "idle" | "notLoaded" | "systemError"; activeFlags?: string[] };
+        }
       );
     }
   }
@@ -404,6 +420,7 @@ class CodexRpcRuntime {
     }
     if (notification.turn.status === "inProgress") {
       this.state.threadStatus = "active";
+      this.state.threadActiveFlags = [];
       this.state.activeTurnId = notification.turn.id;
       this.scheduleHeartbeatFlush();
       return;
@@ -412,11 +429,15 @@ class CodexRpcRuntime {
       this.state.activeTurnId = undefined;
     }
     this.state.threadStatus = "idle";
+    this.state.threadActiveFlags = [];
     this.scheduleHeartbeatFlush();
   }
 
   private updateThreadStatus(
-    notification: { threadId: string; status: { type: "active" | "idle" | "notLoaded" | "systemError" } }
+    notification: {
+      threadId: string;
+      status: { type: "active" | "idle" | "notLoaded" | "systemError"; activeFlags?: string[] };
+    }
   ): void {
     if (notification.threadId !== THREAD_ID) {
       return;
@@ -426,8 +447,10 @@ class CodexRpcRuntime {
       : notification.status.type === "idle"
         ? "idle"
         : "unknown";
+    this.state.threadActiveFlags = notification.status.activeFlags ?? [];
     if (this.state.threadStatus !== "active") {
       this.state.activeTurnId = undefined;
+      this.state.threadActiveFlags = [];
     }
     this.scheduleHeartbeatFlush();
   }
@@ -457,6 +480,7 @@ class CodexRpcRuntime {
         threadId: THREAD_ID
       });
       this.state.threadStatus = "idle";
+      this.state.threadActiveFlags = [];
       const activeTurn = response.thread.turns.find((turn) => turn.status === "inProgress");
       this.state.activeTurnId = activeTurn?.id;
       if (activeTurn) {
@@ -464,6 +488,21 @@ class CodexRpcRuntime {
       }
     } catch (error) {
       console.warn(`Codex RPC runtime could not resume thread ${THREAD_ID}:`, error);
+    }
+  }
+
+  private async refreshThreadState(): Promise<void> {
+    try {
+      const response = await this.sendRequest<RpcThreadReadResult>("thread/read", {
+        threadId: THREAD_ID,
+        includeTurns: false
+      });
+      this.updateThreadStatus({
+        threadId: response.thread.id,
+        status: response.thread.status
+      });
+    } catch {
+      // Best effort only. Live notifications may still keep the runtime honest.
     }
   }
 
@@ -488,6 +527,7 @@ class CodexRpcRuntime {
 
   private async sendHeartbeat(mode: "startup" | "heartbeat"): Promise<void> {
     await this.attachToThread();
+    await this.refreshThreadState();
 
     const metadata = buildMetadata(this.state);
     const capabilities = parseCapabilities(metadata);
@@ -510,6 +550,7 @@ class CodexRpcRuntime {
       host_id: record.host_id,
       thread_id: record.metadata["thread_id"],
       thread_status: record.metadata["thread_status"] ?? null,
+      thread_active_flags: record.metadata["thread_active_flags"] ?? [],
       active_turn_id: record.metadata["active_turn_id"] ?? null,
       status: record.status,
       last_seen_at: record.last_seen_at
