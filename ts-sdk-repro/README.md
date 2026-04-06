@@ -227,6 +227,34 @@ AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE=true \
 npm run claude-code:heartbeat
 ```
 
+Optional metadata snapshot input:
+
+- `AGENT_COLLAB_CLAUDE_CODE_METADATA_PATH`
+
+If set, the heartbeat/runtime will read a JSON object from that path and merge it into the host metadata before sending the heartbeat. Explicit Claude env vars still win over file values.
+
+Supported snapshot keys:
+- `client`
+- `transport`
+- `session_topology`
+- `session_id`
+- `endpoint`
+- `cwd`
+- `pid`
+- `transcript_path`
+- `approval_state`
+
+Snapshot example:
+
+```json
+{
+  "session_id": "session-wren-1",
+  "cwd": "/Users/mattdeclercq/code/codex",
+  "transcript_path": "/tmp/wren-transcript.jsonl",
+  "approval_state": "idle"
+}
+```
+
 Queue-read consumer example:
 
 ```bash
