@@ -120,6 +120,7 @@ export type ClaudeCodeTransport = "ipc" | "stdio" | "websocket";
 export type ClaudeCodeSessionTopology = "sealed-local-cli" | "shared-bridge";
 
 export type ClaudeCodeApprovalState = "unknown" | "idle" | "waitingOnApproval";
+export type ClaudeCodeSessionState = "unknown" | "idle" | "active";
 
 export type ClaudeCodeHostMetadata = {
   client: string;
@@ -131,6 +132,7 @@ export type ClaudeCodeHostMetadata = {
   pid?: number;
   transcript_path?: string;
   approval_state?: ClaudeCodeApprovalState;
+  session_state?: ClaudeCodeSessionState;
 };
 
 export type HostRegistrationRecord = {

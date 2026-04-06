@@ -62,6 +62,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
             "endpoint",
             "pid",
             "session_id",
+            "session_state",
             "transcript_path",
         ],
         delivery_modes=["queue-read", "external-bridge-future"],
