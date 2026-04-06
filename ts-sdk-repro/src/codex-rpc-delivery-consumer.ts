@@ -6,6 +6,7 @@ import {
   CAPABILITY_RESUME,
   CAPABILITY_STEER,
   CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  CODEX_RPC_TRANSPORT_WEBSOCKET,
   HOST_TYPE_CODEX_RPC,
   STATE_WAITING_ON_APPROVAL,
 } from "./constants.js";
@@ -137,7 +138,7 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
   if (!metadata.endpoint) {
     throw new Error(`codex-rpc host ${host.host_id} is missing metadata.endpoint`);
   }
-  if (metadata.transport !== "websocket") {
+  if (metadata.transport !== CODEX_RPC_TRANSPORT_WEBSOCKET) {
     throw new Error(`codex-rpc delivery executor currently supports websocket transport only, got ${metadata.transport}`);
   }
 

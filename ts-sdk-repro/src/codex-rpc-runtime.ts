@@ -10,6 +10,7 @@ import {
   CAPABILITY_RESUME,
   CAPABILITY_STEER,
   CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  CODEX_RPC_TRANSPORT_WEBSOCKET,
   HEARTBEAT_MODE_HEARTBEAT,
   HEARTBEAT_MODE_STARTUP,
   HOST_TYPE_CODEX_RPC,
@@ -53,7 +54,7 @@ const HOST_ID = process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${AGENT
 const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT_NAME} Codex RPC`;
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
 const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
-const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? "websocket") as CodexRpcTransport;
+const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? CODEX_RPC_TRANSPORT_WEBSOCKET) as CodexRpcTransport;
 const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ?? CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER) as CodexRpcSessionTopology;
 const THREAD_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_THREAD_ID");
 const ENDPOINT = requiredEnv("AGENT_COLLAB_CODEX_RPC_ENDPOINT");
@@ -186,7 +187,7 @@ class CodexRpcRuntime {
   private attachAttempted = false;
 
   async start(): Promise<void> {
-    if (TRANSPORT !== "websocket") {
+    if (TRANSPORT !== CODEX_RPC_TRANSPORT_WEBSOCKET) {
       throw new Error(`codex-rpc runtime currently supports websocket transport only, got ${TRANSPORT}`);
     }
 

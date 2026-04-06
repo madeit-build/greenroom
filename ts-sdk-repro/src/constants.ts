@@ -1,6 +1,7 @@
 export const HOST_TYPE_BROWSER = "browser";
 export const HOST_TYPE_CODEX_RPC = "codex-rpc";
 export const HOST_TYPE_CLAUDE_CODE = "claude-code";
+export const HOST_TYPE_TERMINAL = "terminal";
 
 export const PRESENCE_CLIENT_TYPE_MCP = "mcp";
 export const PRESENCE_CLIENT_TYPE_BROWSER = "browser";
@@ -8,17 +9,21 @@ export const PRESENCE_CLIENT_TYPE_BROWSER = "browser";
 export const CAPABILITY_NOTIFY = "notify";
 export const CAPABILITY_CLAIM = "claim";
 export const CAPABILITY_ACKNOWLEDGE = "acknowledge";
+export const CAPABILITY_INJECT_TURN = "inject_turn";
+export const CAPABILITY_OPEN_THREAD_URL = "open_thread_url";
 export const CAPABILITY_STEER = "steer";
 export const CAPABILITY_INTERRUPT = "interrupt";
 export const CAPABILITY_RESUME = "resume";
 
 export const CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER = "shared-app-server";
+export const CODEX_RPC_SESSION_TOPOLOGY_SEALED_LOCAL_TUI = "sealed-local-tui";
 export const CODEX_RPC_TRANSPORT_IN_PROCESS = "in_process";
 export const CODEX_RPC_TRANSPORT_STDIO = "stdio";
 export const CODEX_RPC_TRANSPORT_WEBSOCKET = "websocket";
 
 export const CLAUDE_CODE_CLIENT = "claude-code";
 export const CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI = "sealed-local-cli";
+export const CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE = "shared-bridge";
 export const CLAUDE_CODE_TRANSPORT_IPC = "ipc";
 export const CLAUDE_CODE_TRANSPORT_STDIO = "stdio";
 export const CLAUDE_CODE_TRANSPORT_WEBSOCKET = "websocket";
