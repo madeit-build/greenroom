@@ -564,3 +564,34 @@ For shared websocket topology, this keeps the backend honest:
 - for plain `notify` work, `fanout=best` can prefer a visible browser host over an approval-blocked `codex-rpc` host so attention still reaches Dex
 
 The adapter owns the transport details.
+
+## Proposed `claude-code` Host Metadata
+
+The Wren-side contract should start more conservatively than `codex-rpc`.
+
+```json
+{
+  "host_type": "claude-code",
+  "display_name": "Wren Claude Session",
+  "priority": 100,
+  "capabilities": [
+    "notify",
+    "claim",
+    "acknowledge"
+  ],
+  "metadata": {
+    "client": "claude-code",
+    "transport": "stdio",
+    "session_topology": "sealed-local-cli",
+    "session_id": "session-wren-1",
+    "approval_state": "idle",
+    "cwd": "/Users/mattdeclercq/code/codex"
+  }
+}
+```
+
+Why this shape is intentionally narrower:
+
+- it gives Wren a first-class identity and queue contract now
+- it does not assume Claude Code already has a sanctioned live-session injection seam
+- if a reusable Claude bridge/control surface is proven later, the host can grow into stronger capabilities without redesigning the rest of `agent-collab`
