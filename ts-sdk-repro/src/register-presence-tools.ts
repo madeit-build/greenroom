@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { AGENT_AVATAR, CURRENT_BRANCH, CURRENT_REPO } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { PRESENCE_CLIENT_TYPE_MCP } from "./constants.js";
 import type { PresenceRecord } from "./types.js";
 
 export function registerPresenceTools(server: McpServer): void {
@@ -21,7 +22,7 @@ export function registerPresenceTools(server: McpServer): void {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
-          client_type: "mcp",
+          client_type: PRESENCE_CLIENT_TYPE_MCP,
           current_repo: repo ?? CURRENT_REPO,
           current_branch: branch ?? CURRENT_BRANCH,
           avatar: avatar ?? AGENT_AVATAR
