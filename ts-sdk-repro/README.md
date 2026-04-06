@@ -227,6 +227,27 @@ AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE=true \
 npm run claude-code:heartbeat
 ```
 
+If you have a local `claw` binary that supports structured status output, the heartbeat can also probe live session metadata automatically:
+
+```bash
+AGENT_COLLAB_MCP_AGENT_NAME=wren \
+AGENT_COLLAB_CLAUDE_CODE_BIN=/Users/mattdeclercq/code/made-it/claw-code/rust/target/debug/claw \
+AGENT_COLLAB_CLAUDE_CODE_RESUME_REF=latest \
+AGENT_COLLAB_CLAUDE_CODE_STATUS_CWD=/path/to/wren/workspace \
+AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE=true \
+npm run claude-code:heartbeat
+```
+
+That probe currently harvests:
+- `cwd`
+- `transcript_path`
+- `session_id` derived from the current session file
+
+Probe limits:
+- it depends on a local `claw` binary that supports `--output-format json --resume ... /status`
+- it does not derive `approval_state`; that still needs an explicit env value today
+- disable it with `AGENT_COLLAB_CLAUDE_CODE_STATUS_PROBE_ENABLED=false`
+
 Queue-read consumer example:
 
 ```bash
