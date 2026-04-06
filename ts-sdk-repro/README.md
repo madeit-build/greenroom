@@ -240,6 +240,7 @@ Supported snapshot keys:
 - `transport`
 - `session_topology`
 - `session_id`
+- `session_state`
 - `endpoint`
 - `cwd`
 - `pid`
@@ -251,6 +252,7 @@ Snapshot example:
 ```json
 {
   "session_id": "session-wren-1",
+  "session_state": "active",
   "cwd": "/Users/mattdeclercq/code/codex",
   "transcript_path": "/tmp/wren-transcript.jsonl",
   "approval_state": "idle"
@@ -288,7 +290,7 @@ It does the honest Claude-safe thing:
 Current runtime limits:
 - no live-session injection path
 - no `steer`, `resume`, or `interrupt`
-- `approval_state` still comes from explicit env/config or an external metadata snapshot, not native runtime discovery
+- `approval_state` and `session_state` still come from explicit env/config or an external metadata snapshot, not native runtime discovery
 
 Runtime example:
 

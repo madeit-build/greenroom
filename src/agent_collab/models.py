@@ -25,6 +25,7 @@ CodexRpcThreadStatus = Literal["unknown", "idle", "active"]
 ClaudeCodeTransport = Literal["ipc", "stdio", "websocket"]
 ClaudeCodeSessionTopology = Literal["sealed-local-cli", "shared-bridge"]
 ClaudeCodeApprovalState = Literal["unknown", "idle", "waitingOnApproval"]
+ClaudeCodeSessionState = Literal["unknown", "idle", "active"]
 
 
 def default_avatar_for_agent(agent_name: str) -> str:
@@ -235,6 +236,7 @@ class ClaudeCodeHostMetadata(BaseModel):
     pid: int | None = Field(default=None, ge=1)
     transcript_path: str | None = Field(default=None, max_length=1000)
     approval_state: ClaudeCodeApprovalState | None = None
+    session_state: ClaudeCodeSessionState | None = None
 
     @model_validator(mode="after")
     def validate_transport_requirements(self) -> "ClaudeCodeHostMetadata":

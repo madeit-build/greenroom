@@ -660,6 +660,7 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     assert claude_payload["recommended_capabilities"] == ["notify", "claim", "acknowledge"]
     assert claude_payload["required_metadata_keys"] == ["client", "session_topology", "transport"]
     assert "approval_state" in claude_payload["optional_metadata_keys"]
+    assert "session_state" in claude_payload["optional_metadata_keys"]
     assert "external-bridge-future" in claude_payload["delivery_modes"]
     assert any("not proven" in note.lower() for note in claude_payload["notes"])
 
@@ -679,6 +680,7 @@ def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path)
                 "transport": "stdio",
                 "session_topology": "sealed-local-cli",
                 "session_id": "session-wren-1",
+                "session_state": "active",
                 "cwd": "/Users/mattdeclercq/code/codex",
                 "transcript_path": "/tmp/claude-session.log",
                 "approval_state": "idle",
@@ -692,6 +694,7 @@ def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path)
     assert payload["host_type"] == "claude-code"
     assert payload["metadata"]["transport"] == "stdio"
     assert payload["metadata"]["approval_state"] == "idle"
+    assert payload["metadata"]["session_state"] == "active"
 
 
 def test_claude_code_host_registration_rejects_unproven_live_session_capabilities(tmp_path: Path) -> None:

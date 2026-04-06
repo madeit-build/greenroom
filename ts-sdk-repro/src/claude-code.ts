@@ -6,6 +6,7 @@ import { basename, dirname } from "node:path";
 import type {
   ClaudeCodeApprovalState,
   ClaudeCodeHostMetadata,
+  ClaudeCodeSessionState,
   ClaudeCodeSessionTopology,
   ClaudeCodeTransport,
   HostCapability,
@@ -61,7 +62,8 @@ async function loadClaudeCodeMetadataSnapshot(): Promise<Partial<ClaudeCodeHostM
     cwd: asString(parsed.cwd),
     pid: asInteger(parsed.pid),
     transcript_path: asString(parsed.transcript_path),
-    approval_state: asString(parsed.approval_state) as ClaudeCodeApprovalState | undefined
+    approval_state: asString(parsed.approval_state) as ClaudeCodeApprovalState | undefined,
+    session_state: asString(parsed.session_state) as ClaudeCodeSessionState | undefined
   };
 }
 
@@ -82,7 +84,9 @@ export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata>
     pid: optionalIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PID") ?? snapshot.pid ?? process.pid,
     transcript_path: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_TRANSCRIPT_PATH") ?? snapshot.transcript_path,
     approval_state: (optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE") as ClaudeCodeApprovalState | undefined)
-      ?? snapshot.approval_state
+      ?? snapshot.approval_state,
+    session_state: (optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_STATE") as ClaudeCodeSessionState | undefined)
+      ?? snapshot.session_state
   };
 }
 
@@ -126,6 +130,7 @@ export function buildClaudeCodeHeartbeatPayload(record: HostRegistrationRecord):
     metadata: record.metadata,
     session_id: record.metadata["session_id"] ?? null,
     approval_state: record.metadata["approval_state"] ?? null,
+    session_state: record.metadata["session_state"] ?? null,
     transcript_path: record.metadata["transcript_path"] ?? null,
     cwd: record.metadata["cwd"] ?? null,
     last_seen_at: record.last_seen_at
