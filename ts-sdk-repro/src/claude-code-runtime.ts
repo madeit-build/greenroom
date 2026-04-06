@@ -8,6 +8,12 @@ import {
   CLAUDE_CODE_HOST_ID,
   sendClaudeCodeHeartbeat
 } from "./claude-code.js";
+import {
+  HEARTBEAT_MODE_HEARTBEAT,
+  HEARTBEAT_MODE_METADATA_RELOAD,
+  HEARTBEAT_MODE_ONCE,
+  HEARTBEAT_MODE_STARTUP,
+} from "./constants.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseIntegerEnv } from "./env.js";
 import { watch, type FSWatcher } from "node:fs";
@@ -66,7 +72,7 @@ class ClaudeCodeRuntime {
   });
 
   async start(): Promise<void> {
-    await this.sendAndLogHeartbeat(RUNTIME_ONCE ? "once" : "startup");
+    await this.sendAndLogHeartbeat(RUNTIME_ONCE ? HEARTBEAT_MODE_ONCE : HEARTBEAT_MODE_STARTUP);
 
     if (RUNTIME_ONCE) {
       await this.consumeOnce();
@@ -97,7 +103,13 @@ class ClaudeCodeRuntime {
     }
   }
 
-  private async sendAndLogHeartbeat(mode: "startup" | "heartbeat" | "metadata_reload" | "once"): Promise<void> {
+  private async sendAndLogHeartbeat(
+    mode:
+      | typeof HEARTBEAT_MODE_STARTUP
+      | typeof HEARTBEAT_MODE_HEARTBEAT
+      | typeof HEARTBEAT_MODE_METADATA_RELOAD
+      | typeof HEARTBEAT_MODE_ONCE
+  ): Promise<void> {
     const record = await sendClaudeCodeHeartbeat();
     console.log(JSON.stringify({
       ok: true,
@@ -109,7 +121,7 @@ class ClaudeCodeRuntime {
   private startHeartbeatLoop(): void {
     const intervalMs = Math.max(5, CLAUDE_CODE_HEARTBEAT_SECONDS) * 1000;
     this.heartbeatTimer = setInterval(() => {
-      void this.sendAndLogHeartbeat("heartbeat")
+      void this.sendAndLogHeartbeat(HEARTBEAT_MODE_HEARTBEAT)
         .catch((error) => {
           console.error("Claude Code runtime heartbeat failed:", error);
         });
@@ -131,7 +143,7 @@ class ClaudeCodeRuntime {
       }
       this.metadataReloadTimer = setTimeout(() => {
         this.metadataReloadTimer = null;
-        void this.sendAndLogHeartbeat("metadata_reload")
+        void this.sendAndLogHeartbeat(HEARTBEAT_MODE_METADATA_RELOAD)
           .catch((error) => {
             console.error("Claude Code runtime metadata reload heartbeat failed:", error);
           });

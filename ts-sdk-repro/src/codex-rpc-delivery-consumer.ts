@@ -1,6 +1,8 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import {
+  DELIVERY_MODE_START,
+  DELIVERY_MODE_STEER,
   CAPABILITY_RESUME,
   CAPABILITY_STEER,
   CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
@@ -44,7 +46,7 @@ function selectDeliveryMode(
   host: HostRegistrationRecord,
   metadata: CodexRpcHostMetadata,
   delivery: AgentDeliveryRecord
-): "start" | "steer" {
+): typeof DELIVERY_MODE_START | typeof DELIVERY_MODE_STEER {
   if (
     delivery.required_capabilities.includes(CAPABILITY_RESUME) &&
     metadata.session_topology === CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER
@@ -68,15 +70,15 @@ function selectDeliveryMode(
   }
 
   if (PREFERRED_MODE === "start") {
-    return "start";
+    return DELIVERY_MODE_START;
   }
   if (PREFERRED_MODE === CAPABILITY_STEER && canSteer) {
-    return "steer";
+    return DELIVERY_MODE_STEER;
   }
   if (canSteer) {
-    return "steer";
+    return DELIVERY_MODE_STEER;
   }
-  return "start";
+  return DELIVERY_MODE_START;
 }
 
 async function listHosts(): Promise<HostRegistrationRecord[]> {
@@ -145,7 +147,7 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
     const input = buildCodexRpcUserInputItems(delivery);
     const mode = selectDeliveryMode(host, metadata, delivery);
 
-    if (mode === "steer") {
+    if (mode === DELIVERY_MODE_STEER) {
       await sendJsonRpc(socket, "turn/steer", {
         threadId: metadata.thread_id,
         expectedTurnId: metadata.active_turn_id,

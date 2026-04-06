@@ -18,3 +18,11 @@ export const STATE_UNKNOWN = "unknown";
 export const STATE_IDLE = "idle";
 export const STATE_ACTIVE = "active";
 export const STATE_WAITING_ON_APPROVAL = "waitingOnApproval";
+
+export const DELIVERY_MODE_START = "start";
+export const DELIVERY_MODE_STEER = "steer";
+
+export const HEARTBEAT_MODE_ONCE = "once";
+export const HEARTBEAT_MODE_STARTUP = "startup";
+export const HEARTBEAT_MODE_HEARTBEAT = "heartbeat";
+export const HEARTBEAT_MODE_METADATA_RELOAD = "metadata_reload";
