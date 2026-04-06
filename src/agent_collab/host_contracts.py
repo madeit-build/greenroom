@@ -111,6 +111,14 @@ def claude_code_host_is_waiting_on_approval(host: HostRegistrationRecord) -> boo
     return metadata.approval_state == "waitingOnApproval"
 
 
+def claude_code_host_is_active(host: HostRegistrationRecord) -> bool:
+    if host.host_type != "claude-code":
+        return False
+
+    metadata = ClaudeCodeHostMetadata.model_validate(host.metadata)
+    return metadata.session_state == "active"
+
+
 def host_is_waiting_on_approval(host: HostRegistrationRecord) -> bool:
     return codex_rpc_host_is_waiting_on_approval(host) or claude_code_host_is_waiting_on_approval(host)
 
@@ -128,6 +136,11 @@ def select_notification_hosts(
         return []
 
     if set(required_capabilities) <= {"notify"} and host_is_waiting_on_approval(hosts[0]):
+        browser_hosts = [host for host in hosts if host.host_type == "browser" and "notify" in host.capabilities]
+        if browser_hosts:
+            return browser_hosts[:1]
+
+    if set(required_capabilities) <= {"notify"} and hosts[0].host_type == "claude-code" and not claude_code_host_is_active(hosts[0]):
         browser_hosts = [host for host in hosts if host.host_type == "browser" and "notify" in host.capabilities]
         if browser_hosts:
             return browser_hosts[:1]
