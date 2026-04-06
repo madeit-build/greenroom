@@ -244,6 +244,37 @@ AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK=true \
 ./scripts/run-claude-code-consumer.sh
 ```
 
+## Claude Code runtime
+
+This repo also includes a long-lived `claude-code` runtime for Wren-style sessions.
+
+It does the honest Claude-safe thing:
+- heartbeat one `claude-code` host identity on a timer
+- poll and claim queued deliveries for that host
+- print hydrated action packets for queue-read workflows
+- optionally auto-ack after printing when `AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK=true`
+
+Current runtime limits:
+- no live-session injection path
+- no `steer`, `resume`, or `interrupt`
+- `approval_state` still comes from explicit env/config, not runtime discovery
+
+Runtime example:
+
+```bash
+AGENT_COLLAB_MCP_AGENT_NAME=wren \
+AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
+./scripts/run-claude-code-runtime.sh
+```
+
+One-shot runtime probe:
+
+```bash
+AGENT_COLLAB_CLAUDE_CODE_RUNTIME_ONCE=true \
+AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
+npm run claude-code:runtime
+```
+
 Exposes:
 - `ping`
 - `list_threads`
