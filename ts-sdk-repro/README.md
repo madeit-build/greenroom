@@ -217,6 +217,33 @@ Current stance:
 - `claude-code` does not yet advertise `steer`, `resume`, `interrupt`, or `inject_turn`
 - if a sanctioned Claude control surface is proven later, those capabilities can be added without changing the broader host model
 
+One-shot heartbeat example:
+
+```bash
+AGENT_COLLAB_MCP_AGENT_NAME=wren \
+AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE=idle \
+AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE=true \
+npm run claude-code:heartbeat
+```
+
+Queue-read consumer example:
+
+```bash
+AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE=true \
+./scripts/run-claude-code-consumer.sh
+```
+
+If you want the helper to auto-ack after printing the hydrated action packet:
+
+```bash
+AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE=true \
+AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK=true \
+./scripts/run-claude-code-consumer.sh
+```
+
 Exposes:
 - `ping`
 - `list_threads`
