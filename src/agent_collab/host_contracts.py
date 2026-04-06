@@ -11,6 +11,14 @@ from agent_collab.constants import (
     HOST_TYPE_CODEX_RPC,
     HOST_TYPE_MCP_STDIO,
     HOST_TYPE_TERMINAL,
+    DELIVERY_MODE_BANNER,
+    DELIVERY_MODE_DEEP_LINK,
+    DELIVERY_MODE_EXTERNAL_BRIDGE_FUTURE,
+    DELIVERY_MODE_MCP_NOTIFICATION,
+    DELIVERY_MODE_QUEUE_READ,
+    DELIVERY_MODE_TURN_INTERRUPT,
+    DELIVERY_MODE_TURN_START,
+    DELIVERY_MODE_TURN_STEER,
     STATE_ACTIVE,
     STATE_WAITING_ON_APPROVAL,
 )
@@ -24,7 +32,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
         recommended_capabilities=[CAPABILITY_NOTIFY, CAPABILITY_OPEN_THREAD_URL],
         required_metadata_keys=[],
         optional_metadata_keys=["app_url", "client_id"],
-        delivery_modes=["banner", "deep-link"],
+        delivery_modes=[DELIVERY_MODE_BANNER, DELIVERY_MODE_DEEP_LINK],
         notes=[
             "Best for visible async awareness and direct thread deep links.",
             "Not sufficient by itself for live in-session model injection.",
@@ -36,7 +44,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
         recommended_capabilities=[CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE],
         required_metadata_keys=[],
         optional_metadata_keys=["adapter", "transport", "pid", "current_repo", "current_branch"],
-        delivery_modes=["queue-read", "mcp-notification"],
+        delivery_modes=[DELIVERY_MODE_QUEUE_READ, DELIVERY_MODE_MCP_NOTIFICATION],
         notes=[
             "Useful as a durable read-side for action packets.",
             "Does not imply direct live-session turn injection.",
@@ -59,7 +67,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
             "rollout_path",
             "tty",
         ],
-        delivery_modes=["turn-start", "turn-steer", "turn-interrupt"],
+        delivery_modes=[DELIVERY_MODE_TURN_START, DELIVERY_MODE_TURN_STEER, DELIVERY_MODE_TURN_INTERRUPT],
         notes=[
             "Shared app-server topology supports multi-client live-thread access.",
             "Sealed local TUI topology can still register identity, but may not expose a public attach seam.",
@@ -81,7 +89,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
             "session_state",
             "transcript_path",
         ],
-        delivery_modes=["queue-read", "external-bridge-future"],
+        delivery_modes=[DELIVERY_MODE_QUEUE_READ, DELIVERY_MODE_EXTERNAL_BRIDGE_FUTURE],
         notes=[
             "Use this for Claude Code identity and durable queue access; live-session injection is not proven yet.",
             "Shared bridge topology should include an endpoint when a reusable bridge exists.",
@@ -94,7 +102,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
         recommended_capabilities=[CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE],
         required_metadata_keys=[],
         optional_metadata_keys=["cwd", "pid", "tty", "tmux_pane"],
-        delivery_modes=["queue-read"],
+        delivery_modes=[DELIVERY_MODE_QUEUE_READ],
         notes=[
             "Terminal identity is useful even when injection is not yet supported.",
             "Prefer a sanctioned control channel over PTY scraping when possible.",

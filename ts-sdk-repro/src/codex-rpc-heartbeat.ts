@@ -1,5 +1,15 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import {
+  CAPABILITY_ACKNOWLEDGE,
+  CAPABILITY_CLAIM,
+  CAPABILITY_INTERRUPT,
+  CAPABILITY_NOTIFY,
+  CAPABILITY_STEER,
+  CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  CODEX_RPC_TRANSPORT_IN_PROCESS,
+  HOST_TYPE_CODEX_RPC,
+} from "./constants.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import { runHeartbeatLoop } from "./heartbeat-runner.js";
 import type {
@@ -17,7 +27,7 @@ const HOST_ID = process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${AGENT
 const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT_NAME} Codex RPC`;
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
 const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
-const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? "in_process") as CodexRpcTransport;
+const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? CODEX_RPC_TRANSPORT_IN_PROCESS) as CodexRpcTransport;
 const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ?? "sealed-local-tui") as CodexRpcSessionTopology;
 const THREAD_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_THREAD_ID");
 
@@ -44,10 +54,10 @@ function buildMetadata(): CodexRpcHostMetadata {
 }
 
 function defaultCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
-  if (metadata.session_topology === "shared-app-server") {
-    return ["notify", "claim", "acknowledge", "steer", "interrupt"];
+  if (metadata.session_topology === CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER) {
+    return [CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE, CAPABILITY_STEER, CAPABILITY_INTERRUPT];
   }
-  return ["notify", "claim", "acknowledge"];
+  return [CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE];
 }
 
 function parseCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
@@ -69,7 +79,7 @@ async function sendCodexRpcHeartbeat(): Promise<HostRegistrationRecord> {
     headers: authHeaders(),
     body: JSON.stringify({
       host_id: HOST_ID,
-      host_type: "codex-rpc",
+      host_type: HOST_TYPE_CODEX_RPC,
       display_name: DISPLAY_NAME,
       capabilities,
       metadata,

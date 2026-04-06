@@ -6,6 +6,8 @@ import {
   CAPABILITY_NOTIFY,
   CLAUDE_CODE_CLIENT as DEFAULT_CLAUDE_CODE_CLIENT,
   CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI,
+  CLAUDE_CODE_TRANSPORT_STDIO,
+  HOST_TYPE_CLAUDE_CODE,
 } from "./constants.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
 import { readFile } from "node:fs/promises";
@@ -25,7 +27,7 @@ export const CLAUDE_CODE_HOST_ID = process.env.AGENT_COLLAB_CLAUDE_CODE_HOST_ID 
 export const CLAUDE_CODE_DISPLAY_NAME = process.env.AGENT_COLLAB_CLAUDE_CODE_DISPLAY_NAME ?? `${AGENT_NAME} Claude Code`;
 export const CLAUDE_CODE_PRIORITY = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PRIORITY", 120);
 export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ?? DEFAULT_CLAUDE_CODE_CLIENT;
-export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? "stdio") as ClaudeCodeTransport;
+export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? CLAUDE_CODE_TRANSPORT_STDIO) as ClaudeCodeTransport;
 export const CLAUDE_CODE_SESSION_TOPOLOGY =
   (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI) as ClaudeCodeSessionTopology;
 export const CLAUDE_CODE_METADATA_PATH = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_METADATA_PATH");
@@ -119,7 +121,7 @@ export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord>
     headers: authHeaders(),
     body: JSON.stringify({
       host_id: CLAUDE_CODE_HOST_ID,
-      host_type: "claude-code",
+      host_type: HOST_TYPE_CLAUDE_CODE,
       display_name: CLAUDE_CODE_DISPLAY_NAME,
       capabilities: parseClaudeCodeCapabilities(),
       metadata,

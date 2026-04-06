@@ -20,6 +20,7 @@ from agent_collab.config import (
     PRESENCE_TTL_SECONDS,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
+from agent_collab.constants import PRESENCE_CLIENT_TYPE_MCP
 from agent_collab.main import build_store
 from agent_collab.models import (
     HostHeartbeatRequest,
@@ -47,7 +48,7 @@ def _heartbeat_loop() -> None:
         store.heartbeat_presence(
             agent_name=_normalize_author(MCP_AGENT_NAME),
             request=PresenceHeartbeatRequest(
-                client_type="mcp",
+                client_type=PRESENCE_CLIENT_TYPE_MCP,
                 current_repo=MCP_CURRENT_REPO,
                 current_branch=MCP_CURRENT_BRANCH,
                 avatar=MCP_AVATAR,

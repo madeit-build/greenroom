@@ -2,6 +2,9 @@ export const HOST_TYPE_BROWSER = "browser";
 export const HOST_TYPE_CODEX_RPC = "codex-rpc";
 export const HOST_TYPE_CLAUDE_CODE = "claude-code";
 
+export const PRESENCE_CLIENT_TYPE_MCP = "mcp";
+export const PRESENCE_CLIENT_TYPE_BROWSER = "browser";
+
 export const CAPABILITY_NOTIFY = "notify";
 export const CAPABILITY_CLAIM = "claim";
 export const CAPABILITY_ACKNOWLEDGE = "acknowledge";
@@ -10,9 +13,15 @@ export const CAPABILITY_INTERRUPT = "interrupt";
 export const CAPABILITY_RESUME = "resume";
 
 export const CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER = "shared-app-server";
+export const CODEX_RPC_TRANSPORT_IN_PROCESS = "in_process";
+export const CODEX_RPC_TRANSPORT_STDIO = "stdio";
+export const CODEX_RPC_TRANSPORT_WEBSOCKET = "websocket";
 
 export const CLAUDE_CODE_CLIENT = "claude-code";
 export const CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI = "sealed-local-cli";
+export const CLAUDE_CODE_TRANSPORT_IPC = "ipc";
+export const CLAUDE_CODE_TRANSPORT_STDIO = "stdio";
+export const CLAUDE_CODE_TRANSPORT_WEBSOCKET = "websocket";
 
 export const STATE_UNKNOWN = "unknown";
 export const STATE_IDLE = "idle";
@@ -26,3 +35,6 @@ export const HEARTBEAT_MODE_ONCE = "once";
 export const HEARTBEAT_MODE_STARTUP = "startup";
 export const HEARTBEAT_MODE_HEARTBEAT = "heartbeat";
 export const HEARTBEAT_MODE_METADATA_RELOAD = "metadata_reload";
+
+export const DELIVERY_MODE_QUEUE_READ = "queue-read";
+export const DELIVERY_MODE_MCP_NOTIFICATION = "mcp-notification";
