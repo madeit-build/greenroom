@@ -233,6 +233,8 @@ Optional metadata snapshot input:
 
 If set, the heartbeat/runtime will read a JSON object from that path and merge it into the host metadata before sending the heartbeat. Explicit Claude env vars still win over file values.
 
+If the snapshot file does not exist yet, the runtime falls back to env/default metadata and keeps running. When the file is later created or atomically replaced, the runtime watcher will pick that up and heartbeat the new metadata.
+
 Supported snapshot keys:
 - `client`
 - `transport`
