@@ -10,14 +10,15 @@ export function currentHostId(): string {
   return HOST_ID;
 }
 
-export async function buildDeliveryActionPacket(
+export async function buildDeliveryActionPacketForHost(
   agentName: string,
+  hostId: string,
   delivery: AgentDeliveryRecord
 ): Promise<DeliveryActionPacket> {
   if (!delivery.thread_id) {
     return {
       agentName,
-      hostId: currentHostId(),
+      hostId,
       delivery,
       thread: null,
       message: null
@@ -31,11 +32,18 @@ export async function buildDeliveryActionPacket(
 
   return {
     agentName,
-    hostId: currentHostId(),
+    hostId,
     delivery,
     thread,
     message
   };
+}
+
+export async function buildDeliveryActionPacket(
+  agentName: string,
+  delivery: AgentDeliveryRecord
+): Promise<DeliveryActionPacket> {
+  return buildDeliveryActionPacketForHost(agentName, currentHostId(), delivery);
 }
 
 export async function fetchCurrentHostDeliveries(
@@ -51,6 +59,51 @@ export async function fetchCurrentHostDeliveries(
   return apiFetch<AgentDeliveryRecord[]>(
     `/agents/${encodeURIComponent(agentName)}/deliveries?${params.toString()}`,
     { headers: authHeaders() }
+  );
+}
+
+export async function claimDeliveryForHost(agentName: string, hostId: string): Promise<AgentDeliveryRecord | null> {
+  try {
+    return await apiFetch<AgentDeliveryRecord>(
+      `/agents/${encodeURIComponent(agentName)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
+      {
+        method: "POST",
+        headers: authHeaders()
+      }
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("404 ")) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function acknowledgeDeliveryForHost(
+  agentName: string,
+  hostId: string,
+  deliveryId: string
+): Promise<AgentDeliveryRecord> {
+  return apiFetch<AgentDeliveryRecord>(
+    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(hostId)}`,
+    {
+      method: "POST",
+      headers: authHeaders()
+    }
+  );
+}
+
+export async function releaseDeliveryForHost(
+  agentName: string,
+  hostId: string,
+  deliveryId: string
+): Promise<AgentDeliveryRecord> {
+  return apiFetch<AgentDeliveryRecord>(
+    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(hostId)}`,
+    {
+      method: "POST",
+      headers: authHeaders()
+    }
   );
 }
 

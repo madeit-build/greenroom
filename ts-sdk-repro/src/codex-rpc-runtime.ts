@@ -1,5 +1,11 @@
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
+import {
+  acknowledgeDeliveryForHost,
+  claimDeliveryForHost,
+  releaseDeliveryForHost
+} from "./helpers.js";
 import type {
   AgentDeliveryRecord,
   CodexRpcHostMetadata,
@@ -96,43 +102,6 @@ type RuntimeState = {
   threadActiveFlags: string[];
   activeTurnId?: string;
 };
-
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) {
-    throw new Error(`${name} is required`);
-  }
-  return value;
-}
-
-function parseIntegerEnv(name: string, fallback: number): number {
-  const rawValue = process.env[name];
-  if (!rawValue) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
-
-function optionalStringEnv(name: string): string | undefined {
-  const value = process.env[name]?.trim();
-  return value ? value : undefined;
-}
-
-function optionalIntegerEnv(name: string): number | undefined {
-  const rawValue = process.env[name]?.trim();
-  if (!rawValue) {
-    return undefined;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  if (Number.isNaN(parsed)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  return parsed;
-}
 
 function buildMetadata(state: RuntimeState): CodexRpcHostMetadata {
   return {
@@ -268,43 +237,6 @@ async function getCurrentCodexRpcHost(): Promise<HostRegistrationRecord> {
     throw new Error(`Host ${HOST_ID} is ${host.host_type}, expected codex-rpc`);
   }
   return host;
-}
-
-async function claimCurrentDelivery(): Promise<AgentDeliveryRecord | null> {
-  try {
-    return await apiFetch<AgentDeliveryRecord>(
-      `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/claim?host_id=${encodeURIComponent(HOST_ID)}`,
-      {
-        method: "POST",
-        headers: authHeaders()
-      }
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("404 ")) {
-      return null;
-    }
-    throw error;
-  }
-}
-
-async function acknowledgeDelivery(deliveryId: string): Promise<void> {
-  await apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(HOST_ID)}`,
-    {
-      method: "POST",
-      headers: authHeaders()
-    }
-  );
-}
-
-async function releaseDelivery(deliveryId: string): Promise<void> {
-  await apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(AGENT_NAME)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(HOST_ID)}`,
-    {
-      method: "POST",
-      headers: authHeaders()
-    }
-  );
 }
 
 class CodexRpcRuntime {
@@ -593,7 +525,7 @@ class CodexRpcRuntime {
     }
     this.pollInFlight = true;
     try {
-      const delivery = await claimCurrentDelivery();
+      const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
       if (!delivery) {
         return;
       }
@@ -601,7 +533,7 @@ class CodexRpcRuntime {
       try {
         const host = await getCurrentCodexRpcHost();
         const result = await this.deliver(host, delivery);
-        await acknowledgeDelivery(delivery.id);
+        await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
         console.log(JSON.stringify({
           ok: true,
           delivery_id: delivery.id,
@@ -611,7 +543,7 @@ class CodexRpcRuntime {
           mode: result.mode
         }));
       } catch (error) {
-        await releaseDelivery(delivery.id);
+        await releaseDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
         throw error;
       }
     } catch (error) {
