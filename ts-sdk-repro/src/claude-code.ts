@@ -1,7 +1,3 @@
-import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
@@ -14,16 +10,6 @@ import type {
   HostRegistrationRecord
 } from "./types.js";
 
-const execFileAsync = promisify(execFile);
-
-type ClaudeStatusPayload = {
-  kind?: string;
-  workspace?: {
-    cwd?: string;
-    session?: string;
-  };
-};
-
 export const CLAUDE_CODE_HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_SECONDS", 30);
 export const CLAUDE_CODE_HOST_ID = process.env.AGENT_COLLAB_CLAUDE_CODE_HOST_ID ?? `claude-code-${AGENT_NAME}-${process.pid}`;
 export const CLAUDE_CODE_DISPLAY_NAME = process.env.AGENT_COLLAB_CLAUDE_CODE_DISPLAY_NAME ?? `${AGENT_NAME} Claude Code`;
@@ -32,65 +18,17 @@ export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ??
 export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? "stdio") as ClaudeCodeTransport;
 export const CLAUDE_CODE_SESSION_TOPOLOGY =
   (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? "sealed-local-cli") as ClaudeCodeSessionTopology;
-export const CLAUDE_CODE_STATUS_PROBE_ENABLED = process.env.AGENT_COLLAB_CLAUDE_CODE_STATUS_PROBE_ENABLED !== "false";
 
-function sessionIdFromSessionPath(sessionPath: string | undefined): string | undefined {
-  if (!sessionPath || sessionPath === "live-repl") {
-    return undefined;
-  }
-
-  return path.basename(sessionPath, path.extname(sessionPath));
-}
-
-async function probeClaudeCodeStatus(): Promise<Partial<ClaudeCodeHostMetadata>> {
-  if (!CLAUDE_CODE_STATUS_PROBE_ENABLED) {
-    return {};
-  }
-
-  const binary = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_BIN") ?? "claw";
-  const resumeRef = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_RESUME_REF") ?? "latest";
-  const probeCwd = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_STATUS_CWD") ?? process.cwd();
-
-  try {
-    const { stdout } = await execFileAsync(
-      binary,
-      ["--output-format", "json", "--resume", resumeRef, "/status"],
-      {
-        cwd: probeCwd,
-        env: process.env,
-        timeout: 10000,
-        maxBuffer: 1024 * 1024
-      }
-    );
-
-    const payload = JSON.parse(stdout) as ClaudeStatusPayload;
-    if (payload.kind !== "status") {
-      return {};
-    }
-
-    const transcriptPath = payload.workspace?.session;
-    return {
-      cwd: payload.workspace?.cwd,
-      transcript_path: transcriptPath && transcriptPath !== "live-repl" ? transcriptPath : undefined,
-      session_id: sessionIdFromSessionPath(transcriptPath)
-    };
-  } catch (error) {
-    console.warn("Claude Code status probe failed:", error);
-    return {};
-  }
-}
-
-export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata> {
-  const probed = await probeClaudeCodeStatus();
+export function buildClaudeCodeMetadata(): ClaudeCodeHostMetadata {
   return {
     client: CLAUDE_CODE_CLIENT,
     transport: CLAUDE_CODE_TRANSPORT,
     session_topology: CLAUDE_CODE_SESSION_TOPOLOGY,
-    session_id: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_ID") ?? probed.session_id,
+    session_id: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_ID"),
     endpoint: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_ENDPOINT"),
-    cwd: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_CWD") ?? probed.cwd ?? process.cwd(),
+    cwd: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_CWD") ?? process.cwd(),
     pid: optionalIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PID") ?? process.pid,
-    transcript_path: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_TRANSCRIPT_PATH") ?? probed.transcript_path,
+    transcript_path: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_TRANSCRIPT_PATH"),
     approval_state: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE") as ClaudeCodeApprovalState | undefined
   };
 }
@@ -119,7 +57,7 @@ export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord>
       host_type: "claude-code",
       display_name: CLAUDE_CODE_DISPLAY_NAME,
       capabilities: parseClaudeCodeCapabilities(),
-      metadata: await buildClaudeCodeMetadata(),
+      metadata: buildClaudeCodeMetadata(),
       priority: CLAUDE_CODE_PRIORITY
     })
   });
