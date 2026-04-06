@@ -1,4 +1,4 @@
-from agent_collab.models import HostContractRecord
+from agent_collab.models import CodexRpcHostMetadata, HostContractRecord, HostRegistrationRecord
 
 
 HOST_CONTRACTS: dict[str, HostContractRecord] = {
@@ -28,8 +28,8 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
     ),
     "codex-rpc": HostContractRecord(
         host_type="codex-rpc",
-        summary="Codex host backed by an app-server thread that may support resume, steer, or interrupt.",
-        recommended_capabilities=["notify", "claim", "acknowledge", "resume", "steer", "interrupt"],
+        summary="Codex host backed by an app-server thread that can inject into a live thread via start or steer.",
+        recommended_capabilities=["notify", "claim", "acknowledge", "steer", "interrupt"],
         required_metadata_keys=["client", "session_topology", "thread_id", "transport"],
         optional_metadata_keys=[
             "active_turn_id",
@@ -46,6 +46,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
             "Shared app-server topology supports multi-client live-thread access.",
             "Sealed local TUI topology can still register identity, but may not expose a public attach seam.",
             "Websocket transport should include an endpoint when the app-server is shared.",
+            "Do not assume rollout-backed resume on shared websocket hosts until upstream materialization is fixed.",
         ],
     ),
     "terminal": HostContractRecord(
@@ -69,3 +70,17 @@ def list_host_contracts() -> list[HostContractRecord]:
 
 def get_host_contract(host_type: str) -> HostContractRecord | None:
     return HOST_CONTRACTS.get(host_type)
+
+
+def host_supports_required_capabilities(host: HostRegistrationRecord, required_capabilities: list[str]) -> bool:
+    if not all(capability in host.capabilities for capability in required_capabilities):
+        return False
+
+    if host.host_type != "codex-rpc":
+        return True
+
+    metadata = CodexRpcHostMetadata.model_validate(host.metadata)
+    if metadata.session_topology == "shared-app-server" and "resume" in required_capabilities:
+        return False
+
+    return True

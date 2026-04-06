@@ -647,9 +647,10 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     detail_response = client.get("/host-contracts/codex-rpc")
     assert detail_response.status_code == 200
     payload = detail_response.json()
-    assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "resume", "steer", "interrupt"]
+    assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "steer", "interrupt"]
     assert payload["required_metadata_keys"] == ["client", "session_topology", "thread_id", "transport"]
     assert "turn-steer" in payload["delivery_modes"]
+    assert any("resume" in note.lower() for note in payload["notes"])
 
 
 def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: Path) -> None:
@@ -661,7 +662,7 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
         json={
             "host_id": "codex-live",
             "host_type": "codex-rpc",
-            "capabilities": ["notify", "claim", "acknowledge", "resume", "steer"],
+            "capabilities": ["notify", "claim", "acknowledge", "steer"],
             "metadata": {
                 "client": "codex-tui",
                 "transport": "websocket",
@@ -678,9 +679,34 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
     assert response.status_code == 200
     payload = response.json()
     assert payload["host_type"] == "codex-rpc"
-    assert payload["capabilities"] == ["notify", "claim", "acknowledge", "resume", "steer"]
+    assert payload["capabilities"] == ["notify", "claim", "acknowledge", "steer"]
     assert payload["metadata"]["transport"] == "websocket"
     assert payload["metadata"]["endpoint"] == "ws://127.0.0.1:9887"
+
+
+def test_codex_rpc_shared_app_server_rejects_resume_capability(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    headers = {"X-Agent-Name": "dex"}
+
+    response = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-live",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "resume"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+            },
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "cannot advertise resume" in response.text
 
 
 def test_codex_rpc_host_registration_requires_endpoint_for_shared_websocket_topology(tmp_path: Path) -> None:
@@ -762,6 +788,44 @@ def test_host_can_claim_then_ack_delivery(tmp_path: Path) -> None:
         headers=dex_headers,
     )
     assert second_claim.status_code == 404
+
+
+def test_shared_codex_rpc_hosts_do_not_match_resume_required_notifications(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-shared",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "claim", "acknowledge", "steer"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
+            },
+        },
+        headers=dex_headers,
+    )
+
+    response = client.post(
+        "/agents/dex/notify/plan",
+        json={
+            "reason": "handoff",
+            "summary": "Need rollout-backed resume.",
+            "required_capabilities": ["resume"],
+        },
+        headers=wren_headers,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["matched_host_count"] == 0
+    assert payload["selected_hosts"] == []
 
 
 def test_host_can_release_claimed_delivery_back_to_pending(tmp_path: Path) -> None:

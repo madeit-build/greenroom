@@ -237,6 +237,10 @@ class HostHeartbeatRequest(BaseModel):
 
         metadata = CodexRpcHostMetadata.model_validate(self.metadata)
         codex_capabilities = set(self.capabilities)
+        if metadata.session_topology == "shared-app-server" and "resume" in codex_capabilities:
+            raise ValueError(
+                "codex-rpc shared-app-server topology cannot advertise resume until rollout-backed attach is proven"
+            )
         if {"resume", "steer", "interrupt", "inject_turn"} & codex_capabilities and not metadata.thread_id:
             raise ValueError("codex-rpc live-session capabilities require metadata.thread_id")
         self.metadata = metadata.model_dump(mode="json", exclude_none=True)

@@ -537,7 +537,6 @@ Minimum useful contract:
     "notify",
     "claim",
     "acknowledge",
-    "resume",
     "steer",
     "interrupt"
   ],
@@ -552,10 +551,11 @@ Minimum useful contract:
 }
 ```
 
-This keeps the backend generic:
+For shared websocket topology, this keeps the backend honest:
 
 - `agent-collab` does not need to know about VS Code
 - `agent-collab` does not need to know about terminal internals
-- it only needs to know that a host advertises `resume`, `steer`, or `interrupt`
+- it only needs to know that a host advertises the capabilities it can actually satisfy
+- shared websocket hosts should default to `steer` and `interrupt`, not `resume`, until rollout-backed attach is proven
 
 The adapter owns the transport details.

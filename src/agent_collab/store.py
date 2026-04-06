@@ -28,6 +28,7 @@ from agent_collab.models import (
     ThreadRecord,
     default_avatar_for_agent,
 )
+from agent_collab.host_contracts import host_supports_required_capabilities
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 
 
@@ -947,7 +948,7 @@ class CollaborationStore:
             host
             for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
             if host.status == "online"
-            and all(capability in host.capabilities for capability in request.required_capabilities)
+            and host_supports_required_capabilities(host, request.required_capabilities)
         ]
         selected_hosts = hosts if request.fanout == "all" else hosts[:1]
         created_at = datetime.now(UTC)
