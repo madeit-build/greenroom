@@ -2,6 +2,7 @@ import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv } from "./env.js";
 import { readFile } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import type {
   ClaudeCodeApprovalState,
   ClaudeCodeHostMetadata,
@@ -20,6 +21,8 @@ export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANS
 export const CLAUDE_CODE_SESSION_TOPOLOGY =
   (process.env.AGENT_COLLAB_CLAUDE_CODE_SESSION_TOPOLOGY ?? "sealed-local-cli") as ClaudeCodeSessionTopology;
 export const CLAUDE_CODE_METADATA_PATH = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_METADATA_PATH");
+export const CLAUDE_CODE_METADATA_DIR = CLAUDE_CODE_METADATA_PATH ? dirname(CLAUDE_CODE_METADATA_PATH) : undefined;
+export const CLAUDE_CODE_METADATA_BASENAME = CLAUDE_CODE_METADATA_PATH ? basename(CLAUDE_CODE_METADATA_PATH) : undefined;
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -34,7 +37,16 @@ async function loadClaudeCodeMetadataSnapshot(): Promise<Partial<ClaudeCodeHostM
     return {};
   }
 
-  const rawValue = await readFile(CLAUDE_CODE_METADATA_PATH, "utf8");
+  let rawValue: string;
+  try {
+    rawValue = await readFile(CLAUDE_CODE_METADATA_PATH, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return {};
+    }
+    throw error;
+  }
+
   const parsed = JSON.parse(rawValue) as Record<string, unknown>;
   if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
     throw new Error(`${CLAUDE_CODE_METADATA_PATH} must contain a JSON object`);

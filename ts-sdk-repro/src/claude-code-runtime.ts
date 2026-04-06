@@ -1,6 +1,8 @@
 import { AGENT_NAME } from "./config.js";
 import {
   buildClaudeCodeHeartbeatPayload,
+  CLAUDE_CODE_METADATA_BASENAME,
+  CLAUDE_CODE_METADATA_DIR,
   CLAUDE_CODE_METADATA_PATH,
   CLAUDE_CODE_HEARTBEAT_SECONDS,
   CLAUDE_CODE_HOST_ID,
@@ -116,11 +118,14 @@ class ClaudeCodeRuntime {
   }
 
   private startMetadataWatcher(): void {
-    if (!CLAUDE_CODE_METADATA_PATH) {
+    if (!CLAUDE_CODE_METADATA_PATH || !CLAUDE_CODE_METADATA_DIR || !CLAUDE_CODE_METADATA_BASENAME) {
       return;
     }
 
-    this.metadataWatcher = watch(CLAUDE_CODE_METADATA_PATH, () => {
+    this.metadataWatcher = watch(CLAUDE_CODE_METADATA_DIR, (_eventType, filename) => {
+      if (!filename || filename.toString() !== CLAUDE_CODE_METADATA_BASENAME) {
+        return;
+      }
       if (this.metadataReloadTimer) {
         clearTimeout(this.metadataReloadTimer);
       }
