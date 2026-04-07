@@ -33,6 +33,19 @@ export const STATE_IDLE = "idle";
 export const STATE_ACTIVE = "active";
 export const STATE_WAITING_ON_APPROVAL = "waitingOnApproval";
 
+export const THREAD_STATUS_OPEN = "open";
+export const THREAD_STATUS_RESOLVED = "resolved";
+
+export const HOST_STATUS_ONLINE = "online";
+export const HOST_STATUS_OFFLINE = "offline";
+
+export const DELIVERY_STATUS_PENDING = "pending";
+export const DELIVERY_STATUS_CLAIMED = "claimed";
+export const DELIVERY_STATUS_ACKNOWLEDGED = "acknowledged";
+
+export const ATTENTION_REASON_TARGETED_MENTION = "targeted-mention";
+export const ATTENTION_REASON_BROADCAST_MENTION = "broadcast-mention";
+
 export const DELIVERY_MODE_START = "start";
 export const DELIVERY_MODE_STEER = "steer";
 

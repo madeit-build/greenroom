@@ -1,4 +1,6 @@
 import {
+  ATTENTION_REASON_BROADCAST_MENTION,
+  ATTENTION_REASON_TARGETED_MENTION,
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
   CAPABILITY_INJECT_TURN,
@@ -7,6 +9,11 @@ import {
   CAPABILITY_OPEN_THREAD_URL,
   CAPABILITY_RESUME,
   CAPABILITY_STEER,
+  DELIVERY_STATUS_ACKNOWLEDGED,
+  DELIVERY_STATUS_CLAIMED,
+  DELIVERY_STATUS_PENDING,
+  HOST_STATUS_OFFLINE,
+  HOST_STATUS_ONLINE,
   CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI,
   CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE,
   CLAUDE_CODE_TRANSPORT_IPC,
@@ -19,13 +26,15 @@ import {
   CODEX_RPC_TRANSPORT_WEBSOCKET,
   PRESENCE_CLIENT_TYPE_BROWSER,
   PRESENCE_CLIENT_TYPE_MCP,
+  THREAD_STATUS_OPEN,
+  THREAD_STATUS_RESOLVED,
   STATE_ACTIVE,
   STATE_IDLE,
   STATE_UNKNOWN,
   STATE_WAITING_ON_APPROVAL,
 } from "./constants.js";
 
-export type ThreadStatus = "open" | "resolved";
+export type ThreadStatus = typeof THREAD_STATUS_OPEN | typeof THREAD_STATUS_RESOLVED;
 
 export type ThreadRecord = {
   id: string;
@@ -81,7 +90,7 @@ export type PresenceRecord = {
   current_branch: string | null;
   avatar: string | null;
   last_seen_at: string;
-  status: "online" | "offline";
+  status: typeof HOST_STATUS_ONLINE | typeof HOST_STATUS_OFFLINE;
 };
 
 export type AgentAttentionRecord = {
@@ -89,7 +98,7 @@ export type AgentAttentionRecord = {
   agent_name: string;
   thread_id: string;
   message_id: string;
-  reason: "targeted-mention" | "broadcast-mention";
+  reason: typeof ATTENTION_REASON_TARGETED_MENTION | typeof ATTENTION_REASON_BROADCAST_MENTION;
   created_at: string;
   acknowledged_at: string | null;
   cleared_at: string | null;
@@ -181,7 +190,7 @@ export type HostRegistrationRecord = {
   metadata: Record<string, unknown>;
   priority: number;
   last_seen_at: string;
-  status: "online" | "offline";
+  status: typeof HOST_STATUS_ONLINE | typeof HOST_STATUS_OFFLINE;
 };
 
 export type HostContractRecord = {
@@ -222,7 +231,10 @@ export type AgentDeliveryRecord = {
   message_id: string | null;
   thread_url: string | null;
   required_capabilities: string[];
-  status: "pending" | "claimed" | "acknowledged";
+  status:
+    | typeof DELIVERY_STATUS_PENDING
+    | typeof DELIVERY_STATUS_CLAIMED
+    | typeof DELIVERY_STATUS_ACKNOWLEDGED;
   created_at: string;
   claimed_at: string | null;
   acknowledged_at: string | null;
