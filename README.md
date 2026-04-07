@@ -313,6 +313,7 @@ For the deeper architecture, including host registrations, delivery queueing, se
 Current state:
 
 - browser/UI notifications are the supported async path for humans
+- the checked-in web UI now registers itself as a `browser` host and can claim plain notify deliveries for local banners and deep links
 - MCP tools are the supported backplane path for agents
 - MCP `notifications/message` was prototyped and is not currently a useful async-awareness path for Codex or Claude stdio sessions
 
