@@ -6,6 +6,12 @@ from pathlib import Path
 from typing import Iterator, Protocol
 from uuid import uuid4
 
+from agent_collab.constants import (
+    DELIVERY_STATUS_PENDING,
+    HOST_STATUS_OFFLINE,
+    HOST_STATUS_ONLINE,
+    THREAD_STATUS_OPEN,
+)
 from agent_collab.models import (
     AgentAttentionRecord,
     AgentDeliveryRecord,
@@ -417,7 +423,7 @@ class CollaborationStore:
             repo=request.repo,
             branch=request.branch,
             tags=request.tags,
-            status="open",
+            status=THREAD_STATUS_OPEN,
             created_at=now,
             updated_at=now,
             latest_message_at=None,
@@ -781,7 +787,7 @@ class CollaborationStore:
             current_branch=request.current_branch,
             avatar=request.avatar,
             last_seen_at=now,
-            status="online",
+            status=HOST_STATUS_ONLINE,
         )
 
     def list_presence(self, *, ttl_seconds: int) -> list[PresenceRecord]:
@@ -919,7 +925,7 @@ class CollaborationStore:
             metadata=request.metadata,
             priority=request.priority,
             last_seen_at=now,
-            status="online",
+            status=HOST_STATUS_ONLINE,
         )
 
     def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]:
@@ -973,7 +979,7 @@ class CollaborationStore:
                     message_id=request.message_id,
                     thread_url=request.thread_url,
                     required_capabilities=request.required_capabilities,
-                    status="pending",
+                    status=DELIVERY_STATUS_PENDING,
                     created_at=created_at,
                     acknowledged_at=None,
                 )
@@ -1247,7 +1253,7 @@ class CollaborationStore:
     @staticmethod
     def _row_to_host(row: sqlite3.Row, *, cutoff: float) -> HostRegistrationRecord:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
-        status = "online" if last_seen_at.timestamp() >= cutoff else "offline"
+        status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return HostRegistrationRecord(
             agent_name=row["agent_name"],
             host_id=row["host_id"],
@@ -1351,7 +1357,7 @@ class CollaborationStore:
     @staticmethod
     def _row_to_presence(row: sqlite3.Row, *, cutoff: float) -> PresenceRecord:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
-        status = "online" if last_seen_at.timestamp() >= cutoff else "offline"
+        status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return PresenceRecord(
             agent_name=row["agent_name"],
             client_type=row["client_type"],

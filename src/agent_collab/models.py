@@ -4,6 +4,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from agent_collab.constants import (
+    ATTENTION_REASON_BROADCAST_MENTION,
+    ATTENTION_REASON_TARGETED_MENTION,
     CAPABILITY_ACKNOWLEDGE,
     CAPABILITY_CLAIM,
     CAPABILITY_INJECT_TURN,
@@ -20,22 +22,29 @@ from agent_collab.constants import (
     CODEX_RPC_TRANSPORT_IN_PROCESS,
     CODEX_RPC_TRANSPORT_STDIO,
     CODEX_RPC_TRANSPORT_WEBSOCKET,
+    DELIVERY_STATUS_ACKNOWLEDGED,
+    DELIVERY_STATUS_CLAIMED,
+    DELIVERY_STATUS_PENDING,
+    HOST_STATUS_OFFLINE,
+    HOST_STATUS_ONLINE,
     HOST_TYPE_CLAUDE_CODE,
     HOST_TYPE_CODEX_RPC,
     PRESENCE_CLIENT_TYPE_BROWSER,
     PRESENCE_CLIENT_TYPE_MCP,
+    THREAD_STATUS_OPEN,
+    THREAD_STATUS_RESOLVED,
     STATE_ACTIVE,
     STATE_IDLE,
     STATE_UNKNOWN,
     STATE_WAITING_ON_APPROVAL,
 )
 
-ThreadStatus = Literal["open", "resolved"]
+ThreadStatus = Literal[THREAD_STATUS_OPEN, THREAD_STATUS_RESOLVED]
 MessageAuthor = str
 PresenceClientType = Literal[PRESENCE_CLIENT_TYPE_MCP, PRESENCE_CLIENT_TYPE_BROWSER]
-HostStatus = Literal["online", "offline"]
-DeliveryStatus = Literal["pending", "claimed", "acknowledged"]
-AttentionReason = Literal["targeted-mention", "broadcast-mention"]
+HostStatus = Literal[HOST_STATUS_ONLINE, HOST_STATUS_OFFLINE]
+DeliveryStatus = Literal[DELIVERY_STATUS_PENDING, DELIVERY_STATUS_CLAIMED, DELIVERY_STATUS_ACKNOWLEDGED]
+AttentionReason = Literal[ATTENTION_REASON_TARGETED_MENTION, ATTENTION_REASON_BROADCAST_MENTION]
 HostCapability = Literal[
     CAPABILITY_ACKNOWLEDGE,
     CAPABILITY_CLAIM,
@@ -123,7 +132,7 @@ class ThreadRecord(BaseModel):
     repo: str | None = None
     branch: str | None = None
     tags: list[str] = Field(default_factory=list)
-    status: ThreadStatus = "open"
+    status: ThreadStatus = THREAD_STATUS_OPEN
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     latest_message_at: datetime | None = None
@@ -157,7 +166,7 @@ class PresenceRecord(BaseModel):
     current_branch: str | None = None
     avatar: str | None = None
     last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    status: Literal["online", "offline"] = "online"
+    status: HostStatus = HOST_STATUS_ONLINE
 
 
 class AgentAttentionRecord(BaseModel):
