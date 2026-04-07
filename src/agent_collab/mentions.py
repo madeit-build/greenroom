@@ -1,5 +1,6 @@
 import re
 
+from agent_collab.constants import ATTENTION_REASON_BROADCAST_MENTION, ATTENTION_REASON_TARGETED_MENTION
 from agent_collab.models import AttentionReason, MessageAuthor
 
 MENTION_PATTERN = re.compile(r"@([\w-]+)\b", re.IGNORECASE)
@@ -32,8 +33,8 @@ def resolve_attention_targets(
     if has_broadcast:
         for agent in normalized_agents:
             if agent != normalized_author:
-                targets[agent] = "broadcast-mention"
+                targets[agent] = ATTENTION_REASON_BROADCAST_MENTION
     for mention in mentions:
         if mention and mention != "system" and mention != normalized_author:
-            targets[mention] = "targeted-mention"
+            targets[mention] = ATTENTION_REASON_TARGETED_MENTION
     return targets

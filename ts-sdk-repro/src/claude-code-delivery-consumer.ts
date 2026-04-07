@@ -1,4 +1,5 @@
 import { AGENT_NAME } from "./config.js";
+import { DELIVERY_STATUS_ACKNOWLEDGED, DELIVERY_STATUS_CLAIMED, STATE_IDLE } from "./constants.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseIntegerEnv, requiredEnv } from "./env.js";
 import {
@@ -21,7 +22,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
     if (!delivery) {
       console.log(JSON.stringify({
         ok: true,
-        mode: "idle",
+        mode: STATE_IDLE,
         host_id: HOST_ID,
         delivery: null
       }));
@@ -34,7 +35,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
       if (!AUTO_ACK) {
         console.log(JSON.stringify({
           ok: true,
-          mode: "claimed",
+          mode: DELIVERY_STATUS_CLAIMED,
           host_id: HOST_ID,
           packet
         }));
@@ -44,7 +45,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
       const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
       console.log(JSON.stringify({
         ok: true,
-        mode: "acknowledged",
+        mode: DELIVERY_STATUS_ACKNOWLEDGED,
         host_id: HOST_ID,
         packet,
         delivery: acknowledged

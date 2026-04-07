@@ -21,6 +21,7 @@ from agent_collab.host_contracts import (
     list_host_contracts,
     select_notification_hosts,
 )
+from agent_collab.constants import HOST_STATUS_ONLINE
 from agent_collab.models import (
     AgentAttentionRecord,
     AgentDeliveryRecord,
@@ -254,7 +255,7 @@ def plan_agent_notification(
     hosts = [
         host
         for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=agent_name)
-        if host.status == "online"
+        if host.status == HOST_STATUS_ONLINE
         and host_supports_required_capabilities(host, request.required_capabilities)
     ]
     selected_hosts = select_notification_hosts(

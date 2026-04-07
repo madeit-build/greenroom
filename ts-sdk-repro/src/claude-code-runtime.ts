@@ -9,6 +9,8 @@ import {
   sendClaudeCodeHeartbeat
 } from "./claude-code.js";
 import {
+  DELIVERY_STATUS_ACKNOWLEDGED,
+  DELIVERY_STATUS_CLAIMED,
   HEARTBEAT_MODE_HEARTBEAT,
   HEARTBEAT_MODE_METADATA_RELOAD,
   HEARTBEAT_MODE_ONCE,
@@ -47,7 +49,7 @@ class ClaudeCodeRuntime {
         if (!AUTO_ACK) {
           console.log(JSON.stringify({
             ok: true,
-            mode: "claimed",
+            mode: DELIVERY_STATUS_CLAIMED,
             host_id: CLAUDE_CODE_HOST_ID,
             packet
           }));
@@ -57,7 +59,7 @@ class ClaudeCodeRuntime {
         const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, CLAUDE_CODE_HOST_ID, delivery.id);
         console.log(JSON.stringify({
           ok: true,
-          mode: "acknowledged",
+          mode: DELIVERY_STATUS_ACKNOWLEDGED,
           host_id: CLAUDE_CODE_HOST_ID,
           packet,
           delivery: acknowledged

@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { DELIVERY_STATUS_VALUES } from "./constants.js";
 import { buildDeliveryActionPacket, currentHostId, fetchCurrentHostDeliveries } from "./helpers.js";
 import type {
   AgentDeliveryRecord,
@@ -189,7 +190,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       description: "List queued deliveries for an agent, optionally filtered by status or host.",
       inputSchema: {
         agentName: z.string().optional(),
-        status: z.enum(["pending", "claimed", "acknowledged"]).optional(),
+        status: z.enum(DELIVERY_STATUS_VALUES).optional(),
         hostId: z.string().optional()
       }
     },
@@ -217,7 +218,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       description: "List queued deliveries addressed to this MCP adapter host.",
       inputSchema: {
         agentName: z.string().optional(),
-        status: z.enum(["pending", "claimed", "acknowledged"]).optional()
+        status: z.enum(DELIVERY_STATUS_VALUES).optional()
       }
     },
     async ({ agentName, status }) => {

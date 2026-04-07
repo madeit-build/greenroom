@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { apiFetch, authHeaders } from "./api.js";
+import { THREAD_STATUS_VALUES } from "./constants.js";
 import type {
   MessageRecord,
   ThreadDetail,
@@ -16,7 +17,7 @@ export function registerThreadTools(server: McpServer): void {
       title: "List Threads",
       description: "List collaboration threads from the agent-collab API.",
       inputSchema: {
-        status: z.enum(["open", "resolved"]).optional(),
+        status: z.enum(THREAD_STATUS_VALUES).optional(),
         repo: z.string().optional(),
         branch: z.string().optional(),
         topic: z.string().optional(),
