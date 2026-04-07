@@ -377,6 +377,23 @@ The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/mes
 
 Each JSONL event record now also captures whether a poke was `skipped`, `delivered`, or `failed`, plus the exact thread/message target that the bridge tried to open.
 
+## Async Smoke Test
+
+For the supported human-facing async path, run the in-process browser-host smoke test:
+
+```bash
+.venv/bin/python scripts/smoke_test_async_browser_flow.py
+```
+
+It exercises:
+
+- thread creation
+- browser host registration
+- websocket typed message events
+- `notify` delivery creation
+- `delivery.changed`
+- claim + acknowledge for the browser host
+
 Current interrupt contract:
 
 - explicit `@agent-name` mention is always poke-worthy for that agent
