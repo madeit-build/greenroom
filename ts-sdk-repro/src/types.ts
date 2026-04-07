@@ -1,3 +1,30 @@
+import {
+  CAPABILITY_ACKNOWLEDGE,
+  CAPABILITY_CLAIM,
+  CAPABILITY_INJECT_TURN,
+  CAPABILITY_INTERRUPT,
+  CAPABILITY_NOTIFY,
+  CAPABILITY_OPEN_THREAD_URL,
+  CAPABILITY_RESUME,
+  CAPABILITY_STEER,
+  CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI,
+  CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE,
+  CLAUDE_CODE_TRANSPORT_IPC,
+  CLAUDE_CODE_TRANSPORT_STDIO,
+  CLAUDE_CODE_TRANSPORT_WEBSOCKET,
+  CODEX_RPC_SESSION_TOPOLOGY_SEALED_LOCAL_TUI,
+  CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
+  CODEX_RPC_TRANSPORT_IN_PROCESS,
+  CODEX_RPC_TRANSPORT_STDIO,
+  CODEX_RPC_TRANSPORT_WEBSOCKET,
+  PRESENCE_CLIENT_TYPE_BROWSER,
+  PRESENCE_CLIENT_TYPE_MCP,
+  STATE_ACTIVE,
+  STATE_IDLE,
+  STATE_UNKNOWN,
+  STATE_WAITING_ON_APPROVAL,
+} from "./constants.js";
+
 export type ThreadStatus = "open" | "resolved";
 
 export type ThreadRecord = {
@@ -49,7 +76,7 @@ export type ThreadDetail = {
 
 export type PresenceRecord = {
   agent_name: string;
-  client_type: "mcp" | "browser";
+  client_type: typeof PRESENCE_CLIENT_TYPE_MCP | typeof PRESENCE_CLIENT_TYPE_BROWSER;
   current_repo: string | null;
   current_branch: string | null;
   avatar: string | null;
@@ -83,20 +110,25 @@ export type HydratedTurnResponse = {
 };
 
 export type HostCapability =
-  | "acknowledge"
-  | "claim"
-  | "inject_turn"
-  | "interrupt"
-  | "notify"
-  | "open_thread_url"
-  | "resume"
-  | "steer";
+  | typeof CAPABILITY_ACKNOWLEDGE
+  | typeof CAPABILITY_CLAIM
+  | typeof CAPABILITY_INJECT_TURN
+  | typeof CAPABILITY_INTERRUPT
+  | typeof CAPABILITY_NOTIFY
+  | typeof CAPABILITY_OPEN_THREAD_URL
+  | typeof CAPABILITY_RESUME
+  | typeof CAPABILITY_STEER;
 
-export type CodexRpcTransport = "in_process" | "stdio" | "websocket";
+export type CodexRpcTransport =
+  | typeof CODEX_RPC_TRANSPORT_IN_PROCESS
+  | typeof CODEX_RPC_TRANSPORT_STDIO
+  | typeof CODEX_RPC_TRANSPORT_WEBSOCKET;
 
-export type CodexRpcSessionTopology = "sealed-local-tui" | "shared-app-server";
+export type CodexRpcSessionTopology =
+  | typeof CODEX_RPC_SESSION_TOPOLOGY_SEALED_LOCAL_TUI
+  | typeof CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER;
 
-export type CodexRpcThreadStatus = "unknown" | "idle" | "active";
+export type CodexRpcThreadStatus = typeof STATE_UNKNOWN | typeof STATE_IDLE | typeof STATE_ACTIVE;
 
 export type CodexRpcHostMetadata = {
   client: string;
@@ -115,12 +147,17 @@ export type CodexRpcHostMetadata = {
   reasoning_effort?: string;
 };
 
-export type ClaudeCodeTransport = "ipc" | "stdio" | "websocket";
+export type ClaudeCodeTransport =
+  | typeof CLAUDE_CODE_TRANSPORT_IPC
+  | typeof CLAUDE_CODE_TRANSPORT_STDIO
+  | typeof CLAUDE_CODE_TRANSPORT_WEBSOCKET;
 
-export type ClaudeCodeSessionTopology = "sealed-local-cli" | "shared-bridge";
+export type ClaudeCodeSessionTopology =
+  | typeof CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI
+  | typeof CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE;
 
-export type ClaudeCodeApprovalState = "unknown" | "idle" | "waitingOnApproval";
-export type ClaudeCodeSessionState = "unknown" | "idle" | "active";
+export type ClaudeCodeApprovalState = typeof STATE_UNKNOWN | typeof STATE_IDLE | typeof STATE_WAITING_ON_APPROVAL;
+export type ClaudeCodeSessionState = typeof STATE_UNKNOWN | typeof STATE_IDLE | typeof STATE_ACTIVE;
 
 export type ClaudeCodeHostMetadata = {
   client: string;

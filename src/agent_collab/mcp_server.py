@@ -234,7 +234,7 @@ def heartbeat_presence(
     presence = store.heartbeat_presence(
         agent_name=_normalize_author(author),
         request=PresenceHeartbeatRequest(
-            client_type="mcp",
+            client_type=PRESENCE_CLIENT_TYPE_MCP,
             current_repo=repo if repo is not None else MCP_CURRENT_REPO,
             current_branch=branch if branch is not None else MCP_CURRENT_BRANCH,
             avatar=avatar if avatar is not None else MCP_AVATAR,
