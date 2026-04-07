@@ -34,3 +34,21 @@ export function optionalIntegerEnv(name: string): number | undefined {
   }
   return parsed;
 }
+
+export function parseBooleanEnv(name: string, fallback: boolean): boolean {
+  const rawValue = process.env[name]?.trim().toLowerCase();
+  if (!rawValue) {
+    return fallback;
+  }
+  if (rawValue === "true") {
+    return true;
+  }
+  if (rawValue === "false") {
+    return false;
+  }
+  throw new Error(`${name} must be a boolean`);
+}
+
+export function parseEnabledEnv(name: string, fallback = true): boolean {
+  return parseBooleanEnv(name, fallback);
+}

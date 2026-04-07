@@ -3,8 +3,9 @@ import {
   CLAUDE_CODE_HEARTBEAT_SECONDS,
   sendClaudeCodeHeartbeat
 } from "./claude-code.js";
+import { parseBooleanEnv } from "./env.js";
 import { runHeartbeatLoop } from "./heartbeat-runner.js";
-const HEARTBEAT_ONCE = process.env.AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE === "true";
+const HEARTBEAT_ONCE = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE", false);
 
 async function main(): Promise<void> {
   await runHeartbeatLoop({

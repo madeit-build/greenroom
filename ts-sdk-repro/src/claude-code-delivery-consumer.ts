@@ -1,7 +1,7 @@
 import { AGENT_NAME } from "./config.js";
 import { DELIVERY_STATUS_ACKNOWLEDGED, DELIVERY_STATUS_CLAIMED, STATE_IDLE } from "./constants.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
-import { parseIntegerEnv, requiredEnv } from "./env.js";
+import { parseBooleanEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
   buildDeliveryActionPacketForHost,
@@ -10,8 +10,8 @@ import {
 } from "./helpers.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_DELIVERY_POLL_SECONDS", 5);
-const CONSUME_ONCE = process.env.AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE === "true";
-const AUTO_ACK = process.env.AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK === "true";
+const CONSUME_ONCE = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE", false);
+const AUTO_ACK = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK", false);
 const HOST_ID = requiredEnv("AGENT_COLLAB_CLAUDE_CODE_HOST_ID");
 
 let stopPolling: (() => void) | null = null;

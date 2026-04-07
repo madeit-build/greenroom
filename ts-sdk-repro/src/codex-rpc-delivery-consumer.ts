@@ -17,7 +17,7 @@ import {
   withCodexRpcWebSocket
 } from "./codex-rpc.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
-import { parseIntegerEnv, requiredEnv } from "./env.js";
+import { parseBooleanEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
   claimDeliveryForHost,
@@ -26,7 +26,7 @@ import {
 import type { AgentDeliveryRecord, CodexRpcHostMetadata, HostRegistrationRecord } from "./types.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS", 5);
-const CONSUME_ONCE = process.env.AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE === "true";
+const CONSUME_ONCE = parseBooleanEnv("AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE", false);
 const HOST_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_HOST_ID");
 const CLIENT_NAME = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_NAME ?? "agent-collab-codex-rpc";
 const CLIENT_VERSION = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_VERSION ?? "0.1.0";

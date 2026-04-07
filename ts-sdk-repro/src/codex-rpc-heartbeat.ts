@@ -11,7 +11,7 @@ import {
   HOST_TYPE_CODEX_RPC,
   TRANSPORT_IN_PROCESS,
 } from "./constants.js";
-import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
+import { optionalIntegerEnv, optionalStringEnv, parseBooleanEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import { runHeartbeatLoop } from "./heartbeat-runner.js";
 import type {
   CodexRpcHostMetadata,
@@ -23,7 +23,7 @@ import type {
 } from "./types.js";
 
 const HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_SECONDS", 30);
-const HEARTBEAT_ONCE = process.env.AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE === "true";
+const HEARTBEAT_ONCE = parseBooleanEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE", false);
 const HOST_ID = process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${AGENT_NAME}-${process.pid}`;
 const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT_NAME} Codex RPC`;
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
