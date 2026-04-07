@@ -17,16 +17,14 @@ export const CAPABILITY_RESUME = "resume";
 
 export const CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER = "shared-app-server";
 export const CODEX_RPC_SESSION_TOPOLOGY_SEALED_LOCAL_TUI = "sealed-local-tui";
-export const CODEX_RPC_TRANSPORT_IN_PROCESS = "in_process";
-export const CODEX_RPC_TRANSPORT_STDIO = "stdio";
-export const CODEX_RPC_TRANSPORT_WEBSOCKET = "websocket";
+export const TRANSPORT_IN_PROCESS = "in_process";
+export const TRANSPORT_STDIO = "stdio";
+export const TRANSPORT_WEBSOCKET = "websocket";
 
-export const CLAUDE_CODE_CLIENT = "claude-code";
+export const CLAUDE_CODE_CLIENT = HOST_TYPE_CLAUDE_CODE;
 export const CLAUDE_CODE_SESSION_TOPOLOGY_SEALED_LOCAL_CLI = "sealed-local-cli";
 export const CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE = "shared-bridge";
-export const CLAUDE_CODE_TRANSPORT_IPC = "ipc";
-export const CLAUDE_CODE_TRANSPORT_STDIO = "stdio";
-export const CLAUDE_CODE_TRANSPORT_WEBSOCKET = "websocket";
+export const TRANSPORT_IPC = "ipc";
 
 export const STATE_UNKNOWN = "unknown";
 export const STATE_IDLE = "idle";
