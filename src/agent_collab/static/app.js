@@ -15,6 +15,7 @@ const state = {
   targetMessageId: null,
   pendingFollowUp: null,
   parentContext: null,
+  browserDeliveryInFlight: false,
 };
 
 const storage = {
@@ -27,6 +28,7 @@ const storage = {
 };
 
 const els = {
+  notificationTray: document.getElementById("notification-tray"),
   threadList: document.getElementById("thread-list"),
   threadHeader: document.getElementById("thread-header"),
   conversation: document.getElementById("conversation"),
@@ -56,6 +58,8 @@ const els = {
   presenceList: document.getElementById("presence-list"),
 };
 
+const BROWSER_HOST_CAPABILITIES = ["notify", "claim", "acknowledge", "open_thread_url"];
+
 function headers() {
   const agentName = els.agentName.value.trim();
   const agentToken = els.agentToken.value.trim();
@@ -63,6 +67,18 @@ function headers() {
   if (agentName) result["X-Agent-Name"] = agentName;
   if (agentToken) result["X-Agent-Token"] = agentToken;
   return result;
+}
+
+function ensureStoredId(key, prefix) {
+  const existing = storage.get(key);
+  if (existing) return existing;
+  const generated = `${prefix}-${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`;
+  storage.set(key, generated);
+  return generated;
+}
+
+function currentBrowserHostId() {
+  return ensureStoredId("browserHostId", "browser");
 }
 
 async function api(path, options = {}) {
@@ -176,6 +192,27 @@ async function loadPresence() {
   renderPresence(records);
 }
 
+async function heartbeatBrowserHost() {
+  const agentName = currentAgentName();
+  if (!agentName) return;
+  await api(`/agents/${encodeURIComponent(agentName)}/hosts/heartbeat`, {
+    method: "POST",
+    body: JSON.stringify({
+      host_id: currentBrowserHostId(),
+      host_type: "browser",
+      display_name: `${agentName} Browser`,
+      capabilities: BROWSER_HOST_CAPABILITIES,
+      metadata: {
+        app_url: window.location.origin,
+        client_id: currentBrowserHostId(),
+        current_thread_id: state.currentThreadId,
+        user_agent: navigator.userAgent,
+      },
+      priority: 110,
+    }),
+  });
+}
+
 async function heartbeatPresence() {
   const agentName = els.agentName.value.trim();
   if (!agentName) return;
@@ -188,6 +225,137 @@ async function heartbeatPresence() {
       avatar: els.agentAvatar.value.trim() || defaultAvatarForAgent(agentName),
     }),
   });
+}
+
+function threadUrlForDelivery(delivery) {
+  if (delivery.thread_url) return delivery.thread_url;
+  if (delivery.thread_id) return buildThreadUrl(delivery.thread_id, delivery.message_id || null);
+  return null;
+}
+
+function openThreadTarget(url) {
+  if (!url) return;
+  const target = new URL(url, window.location.origin);
+  if (target.origin === window.location.origin) {
+    const threadId = target.searchParams.get("thread");
+    const messageId = target.searchParams.get("message");
+    if (threadId) {
+      selectThread(threadId, { targetMessageId: messageId }).catch((error) => alert(error.message));
+      return;
+    }
+  }
+  window.open(target.toString(), "_blank", "noopener");
+}
+
+function addNotificationCard({ title, body, onAction }) {
+  if (!els.notificationTray) return;
+  const card = document.createElement("article");
+  card.className = "notification-card";
+  const titleEl = document.createElement("div");
+  titleEl.className = "notification-card-title";
+  titleEl.textContent = title;
+  const bodyEl = document.createElement("div");
+  bodyEl.className = "notification-card-body";
+  bodyEl.textContent = body;
+  const actions = document.createElement("div");
+  actions.className = "notification-card-actions";
+  const dismissButton = document.createElement("button");
+  dismissButton.type = "button";
+  dismissButton.className = "btn secondary notification-dismiss";
+  dismissButton.textContent = "Dismiss";
+  const openButton = document.createElement("button");
+  openButton.type = "button";
+  openButton.className = "btn primary notification-open";
+  openButton.textContent = "Open thread";
+  actions.append(dismissButton, openButton);
+  card.append(titleEl, bodyEl, actions);
+  const dismiss = () => card.remove();
+  dismissButton.onclick = dismiss;
+  openButton.onclick = () => {
+    dismiss();
+    onAction?.();
+  };
+  els.notificationTray.prepend(card);
+  window.setTimeout(dismiss, 12000);
+}
+
+async function notifyBrowserDelivery(delivery) {
+  const url = threadUrlForDelivery(delivery);
+  const title = delivery.summary || "New agent-collab delivery";
+  const body = delivery.details || delivery.action_requested || "Open the thread for context.";
+
+  addNotificationCard({
+    title,
+    body,
+    onAction: () => openThreadTarget(url),
+  });
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    const notification = new Notification(title, {
+      body,
+      tag: delivery.id,
+      icon: "/favicon.ico",
+    });
+    notification.onclick = () => {
+      window.focus();
+      openThreadTarget(url);
+      notification.close();
+    };
+  }
+}
+
+function isNoPendingDeliveryError(error) {
+  return error instanceof Error && error.message.includes("No pending delivery found");
+}
+
+async function claimBrowserDelivery() {
+  return api(`/agents/${encodeURIComponent(currentAgentName())}/deliveries/claim?host_id=${encodeURIComponent(currentBrowserHostId())}`, {
+    method: "POST",
+  });
+}
+
+async function acknowledgeBrowserDelivery(deliveryId) {
+  return api(
+    `/agents/${encodeURIComponent(currentAgentName())}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentBrowserHostId())}`,
+    { method: "POST" },
+  );
+}
+
+async function releaseBrowserDelivery(deliveryId) {
+  return api(
+    `/agents/${encodeURIComponent(currentAgentName())}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentBrowserHostId())}`,
+    { method: "POST" },
+  );
+}
+
+async function consumeBrowserDeliveries() {
+  if (state.browserDeliveryInFlight || !currentAgentName()) return;
+  state.browserDeliveryInFlight = true;
+  try {
+    while (true) {
+      let delivery;
+      try {
+        delivery = await claimBrowserDelivery();
+      } catch (error) {
+        if (isNoPendingDeliveryError(error)) {
+          break;
+        }
+        throw error;
+      }
+
+      try {
+        await notifyBrowserDelivery(delivery);
+        await acknowledgeBrowserDelivery(delivery.id);
+      } catch (error) {
+        await releaseBrowserDelivery(delivery.id).catch(() => {});
+        throw error;
+      }
+    }
+  } catch (error) {
+    console.error("Browser delivery consume failed:", error);
+  } finally {
+    state.browserDeliveryInFlight = false;
+  }
 }
 
 function queryString() {
@@ -256,6 +424,7 @@ async function selectThread(threadId, { targetMessageId = null } = {}) {
   state.unread.delete(threadId);
   persistSession();
   syncLocationState();
+  heartbeatBrowserHost().catch(() => { });
   await loadThreads({ keepCurrentSelection: true });
   await loadThread(threadId);
 }
@@ -1017,6 +1186,8 @@ function connectWebSocket() {
   socket.onopen = () => {
     els.connectionStatus.textContent = "live updates connected";
     heartbeatPresence().catch(() => { });
+    heartbeatBrowserHost().catch(() => { });
+    consumeBrowserDeliveries().catch(() => { });
     requestNotificationPermission();
     if (isReconnect && state.currentThreadId) {
       replayMissedMessages(state.currentThreadId).catch(() => { });
@@ -1057,6 +1228,10 @@ function connectWebSocket() {
       }
     } else if (payload.type === "presence.changed") {
       await loadPresence();
+    } else if (payload.type === "delivery.changed") {
+      await consumeBrowserDeliveries();
+    } else if (payload.type === "host.changed") {
+      await heartbeatBrowserHost().catch(() => { });
     }
   };
   socket.onclose = () => {
@@ -1094,6 +1269,8 @@ setInterval(() => {
   loadThreads({ keepCurrentSelection: true }).catch(() => { });
   loadPresence().catch(() => { });
   heartbeatPresence().catch(() => { });
+  heartbeatBrowserHost().catch(() => { });
+  consumeBrowserDeliveries().catch(() => { });
   if (state.currentThreadId) {
     loadThread(state.currentThreadId).catch(() => { });
   }
@@ -1110,7 +1287,7 @@ renderFollowUpDraft();
 loadSessionConfig()
   .then(() => {
     persistSession();
-    return Promise.all([loadThreads(), loadPresence(), heartbeatPresence()]).then(() => {
+    return Promise.all([loadThreads(), loadPresence(), heartbeatPresence(), heartbeatBrowserHost(), consumeBrowserDeliveries()]).then(() => {
       if (state.currentThreadId) {
         return loadThread(state.currentThreadId);
       }

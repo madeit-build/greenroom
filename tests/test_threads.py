@@ -644,6 +644,13 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     contract_types = {contract["host_type"] for contract in list_response.json()}
     assert "codex-rpc" in contract_types
 
+    browser_detail_response = client.get("/host-contracts/browser")
+    assert browser_detail_response.status_code == 200
+    browser_payload = browser_detail_response.json()
+    assert browser_payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "open_thread_url"]
+    assert "queue-read" in browser_payload["delivery_modes"]
+    assert "current_thread_id" in browser_payload["optional_metadata_keys"]
+
     detail_response = client.get("/host-contracts/codex-rpc")
     assert detail_response.status_code == 200
     payload = detail_response.json()
@@ -663,6 +670,11 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     assert "session_state" in claude_payload["optional_metadata_keys"]
     assert "external-bridge-future" in claude_payload["delivery_modes"]
     assert any("not proven" in note.lower() for note in claude_payload["notes"])
+
+
+def test_render_home_html_includes_notification_tray() -> None:
+    html = render_home_html()
+    assert 'id="notification-tray"' in html
 
 
 def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path) -> None:

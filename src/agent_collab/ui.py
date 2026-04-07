@@ -27,6 +27,7 @@ def render_home_html() -> str:
     <link rel="stylesheet" href="/static/app.css?v={asset_version}" />
   </head>
   <body>
+    <div class="notification-tray" id="notification-tray" aria-live="polite" aria-atomic="false"></div>
     <div class="shell">
       <aside class="rail">
         <div class="rail-brand">

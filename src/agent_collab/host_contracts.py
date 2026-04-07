@@ -29,12 +29,13 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
     HOST_TYPE_BROWSER: HostContractRecord(
         host_type=HOST_TYPE_BROWSER,
         summary="Human-facing browser or desktop surface for visible async awareness.",
-        recommended_capabilities=[CAPABILITY_NOTIFY, CAPABILITY_OPEN_THREAD_URL],
+        recommended_capabilities=[CAPABILITY_NOTIFY, CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE, CAPABILITY_OPEN_THREAD_URL],
         required_metadata_keys=[],
-        optional_metadata_keys=["app_url", "client_id"],
-        delivery_modes=[DELIVERY_MODE_BANNER, DELIVERY_MODE_DEEP_LINK],
+        optional_metadata_keys=["app_url", "client_id", "current_thread_id", "user_agent"],
+        delivery_modes=[DELIVERY_MODE_BANNER, DELIVERY_MODE_DEEP_LINK, DELIVERY_MODE_QUEUE_READ],
         notes=[
             "Best for visible async awareness and direct thread deep links.",
+            "The checked-in web UI can register as a browser host and claim notify deliveries for local rendering.",
             "Not sufficient by itself for live in-session model injection.",
         ],
     ),
