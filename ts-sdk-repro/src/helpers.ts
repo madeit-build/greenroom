@@ -1,4 +1,5 @@
 import { AGENT_NAME, HEARTBEAT_SECONDS, HOST_ID } from "./config.js";
+import { DELIVERY_STATUS_VALUES } from "./constants.js";
 import { apiFetch, authHeaders } from "./api.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket, ThreadDetail } from "./types.js";
 
@@ -48,7 +49,7 @@ export async function buildDeliveryActionPacket(
 
 export async function fetchCurrentHostDeliveries(
   agentName = AGENT_NAME,
-  status?: "pending" | "claimed" | "acknowledged"
+  status?: typeof DELIVERY_STATUS_VALUES[number]
 ): Promise<AgentDeliveryRecord[]> {
   const params = new URLSearchParams({
     host_id: currentHostId()

@@ -20,7 +20,15 @@ from agent_collab.config import (
     PRESENCE_TTL_SECONDS,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
-from agent_collab.constants import PRESENCE_CLIENT_TYPE_MCP
+from agent_collab.constants import (
+    DELIVERY_STATUS_ACKNOWLEDGED,
+    DELIVERY_STATUS_CLAIMED,
+    DELIVERY_STATUS_PENDING,
+    HOST_STATUS_ONLINE,
+    PRESENCE_CLIENT_TYPE_MCP,
+    THREAD_STATUS_OPEN,
+    THREAD_STATUS_RESOLVED,
+)
 from agent_collab.main import build_store
 from agent_collab.models import (
     HostHeartbeatRequest,
@@ -139,7 +147,7 @@ async def _run_mcp_server() -> None:
 
 @mcp.tool()
 def list_threads(
-    status: Literal["open", "resolved"] | None = None,
+    status: Literal[THREAD_STATUS_OPEN, THREAD_STATUS_RESOLVED] | None = None,
     repo: str | None = None,
     branch: str | None = None,
     topic: str | None = None,
@@ -219,7 +227,7 @@ def resolve_thread(thread_id: str, resolution_note: str | None = None) -> dict:
 @mcp.tool()
 def find_open_threads_for_branch(repo: str, branch: str) -> list[dict]:
     """List open threads for a specific repo and branch."""
-    threads = store.list_threads(status="open", repo=repo, branch=branch, limit=200)
+    threads = store.list_threads(status=THREAD_STATUS_OPEN, repo=repo, branch=branch, limit=200)
     return [thread.model_dump(mode="json") for thread in threads]
 
 
@@ -326,7 +334,7 @@ def plan_notify_agent(
     hosts = [
         host
         for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=_normalize_author(agent_name))
-        if host.status == "online"
+        if host.status == HOST_STATUS_ONLINE
         and host_supports_required_capabilities(host, plan.required_capabilities)
     ]
     selected_hosts = select_notification_hosts(
@@ -390,7 +398,7 @@ def notify_agent(
 @mcp.tool()
 def list_agent_deliveries(
     agent_name: str = MCP_AGENT_NAME,
-    status: Literal["pending", "claimed", "acknowledged"] | None = None,
+    status: Literal[DELIVERY_STATUS_PENDING, DELIVERY_STATUS_CLAIMED, DELIVERY_STATUS_ACKNOWLEDGED] | None = None,
     host_id: str | None = None,
 ) -> dict:
     """List queued deliveries for an agent, optionally filtered by status or host."""

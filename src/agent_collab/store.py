@@ -953,7 +953,7 @@ class CollaborationStore:
         hosts = [
             host
             for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
-            if host.status == "online"
+            if host.status == HOST_STATUS_ONLINE
             and host_supports_required_capabilities(host, request.required_capabilities)
         ]
         selected_hosts = select_notification_hosts(

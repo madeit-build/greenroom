@@ -338,7 +338,7 @@ class HostRegistrationRecord(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     priority: int = 100
     last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    status: HostStatus = "online"
+    status: HostStatus = HOST_STATUS_ONLINE
 
 
 class HostContractRecord(BaseModel):
@@ -391,7 +391,7 @@ class AgentDeliveryRecord(BaseModel):
     message_id: str | None = None
     thread_url: str | None = None
     required_capabilities: list[str] = Field(default_factory=list)
-    status: DeliveryStatus = "pending"
+    status: DeliveryStatus = DELIVERY_STATUS_PENDING
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     claimed_at: datetime | None = None
     acknowledged_at: datetime | None = None
