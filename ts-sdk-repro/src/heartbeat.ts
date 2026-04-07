@@ -13,7 +13,7 @@ import {
   HOST_TYPE
 } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { CODEX_RPC_TRANSPORT_STDIO, PRESENCE_CLIENT_TYPE_MCP } from "./constants.js";
+import { PRESENCE_CLIENT_TYPE_MCP, TRANSPORT_STDIO } from "./constants.js";
 import type { HostRegistrationRecord, PresenceRecord } from "./types.js";
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
@@ -45,7 +45,7 @@ async function sendHostHeartbeat(): Promise<void> {
       capabilities: HOST_CAPABILITIES,
       metadata: {
         adapter: "ts-sdk-repro",
-        transport: CODEX_RPC_TRANSPORT_STDIO,
+        transport: TRANSPORT_STDIO,
         pid: process.pid,
         api_base_url: API_BASE_URL,
         current_repo: CURRENT_REPO,

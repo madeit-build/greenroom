@@ -8,8 +8,8 @@ import {
   CAPABILITY_STEER,
   CODEX_RPC_SESSION_TOPOLOGY_SEALED_LOCAL_TUI,
   CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
-  CODEX_RPC_TRANSPORT_IN_PROCESS,
   HOST_TYPE_CODEX_RPC,
+  TRANSPORT_IN_PROCESS,
 } from "./constants.js";
 import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import { runHeartbeatLoop } from "./heartbeat-runner.js";
@@ -28,7 +28,7 @@ const HOST_ID = process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${AGENT
 const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT_NAME} Codex RPC`;
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
 const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
-const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? CODEX_RPC_TRANSPORT_IN_PROCESS) as CodexRpcTransport;
+const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? TRANSPORT_IN_PROCESS) as CodexRpcTransport;
 const SESSION_TOPOLOGY = (process.env.AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY ?? CODEX_RPC_SESSION_TOPOLOGY_SEALED_LOCAL_TUI) as CodexRpcSessionTopology;
 const THREAD_ID = requiredEnv("AGENT_COLLAB_CODEX_RPC_THREAD_ID");
 

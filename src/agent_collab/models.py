@@ -15,13 +15,7 @@ from agent_collab.constants import (
     CAPABILITY_RESUME,
     CAPABILITY_STEER,
     CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE,
-    CLAUDE_CODE_TRANSPORT_IPC,
-    CLAUDE_CODE_TRANSPORT_STDIO,
-    CLAUDE_CODE_TRANSPORT_WEBSOCKET,
     CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
-    CODEX_RPC_TRANSPORT_IN_PROCESS,
-    CODEX_RPC_TRANSPORT_STDIO,
-    CODEX_RPC_TRANSPORT_WEBSOCKET,
     DELIVERY_STATUS_ACKNOWLEDGED,
     DELIVERY_STATUS_CLAIMED,
     DELIVERY_STATUS_PENDING,
@@ -31,6 +25,10 @@ from agent_collab.constants import (
     HOST_TYPE_CODEX_RPC,
     PRESENCE_CLIENT_TYPE_BROWSER,
     PRESENCE_CLIENT_TYPE_MCP,
+    TRANSPORT_IN_PROCESS,
+    TRANSPORT_IPC,
+    TRANSPORT_STDIO,
+    TRANSPORT_WEBSOCKET,
     THREAD_STATUS_OPEN,
     THREAD_STATUS_RESOLVED,
     STATE_ACTIVE,
@@ -56,16 +54,16 @@ HostCapability = Literal[
     CAPABILITY_STEER,
 ]
 CodexRpcTransport = Literal[
-    CODEX_RPC_TRANSPORT_IN_PROCESS,
-    CODEX_RPC_TRANSPORT_STDIO,
-    CODEX_RPC_TRANSPORT_WEBSOCKET,
+    TRANSPORT_IN_PROCESS,
+    TRANSPORT_STDIO,
+    TRANSPORT_WEBSOCKET,
 ]
 CodexRpcSessionTopology = Literal["sealed-local-tui", "shared-app-server"]
 CodexRpcThreadStatus = Literal[STATE_UNKNOWN, STATE_IDLE, STATE_ACTIVE]
 ClaudeCodeTransport = Literal[
-    CLAUDE_CODE_TRANSPORT_IPC,
-    CLAUDE_CODE_TRANSPORT_STDIO,
-    CLAUDE_CODE_TRANSPORT_WEBSOCKET,
+    TRANSPORT_IPC,
+    TRANSPORT_STDIO,
+    TRANSPORT_WEBSOCKET,
 ]
 ClaudeCodeSessionTopology = Literal["sealed-local-cli", "shared-bridge"]
 ClaudeCodeApprovalState = Literal[STATE_UNKNOWN, STATE_IDLE, STATE_WAITING_ON_APPROVAL]
@@ -263,7 +261,7 @@ class CodexRpcHostMetadata(BaseModel):
 
     @model_validator(mode="after")
     def validate_transport_requirements(self) -> "CodexRpcHostMetadata":
-        if self.transport == CODEX_RPC_TRANSPORT_WEBSOCKET and not self.endpoint:
+        if self.transport == TRANSPORT_WEBSOCKET and not self.endpoint:
             raise ValueError("codex-rpc websocket transport requires metadata.endpoint")
         if self.session_topology == CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER and not self.endpoint:
             raise ValueError("codex-rpc shared-app-server topology requires metadata.endpoint")
@@ -284,7 +282,7 @@ class ClaudeCodeHostMetadata(BaseModel):
 
     @model_validator(mode="after")
     def validate_transport_requirements(self) -> "ClaudeCodeHostMetadata":
-        if self.transport == CLAUDE_CODE_TRANSPORT_WEBSOCKET and not self.endpoint:
+        if self.transport == TRANSPORT_WEBSOCKET and not self.endpoint:
             raise ValueError("claude-code websocket transport requires metadata.endpoint")
         if self.session_topology == CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE and not self.endpoint:
             raise ValueError("claude-code shared-bridge topology requires metadata.endpoint")
