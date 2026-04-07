@@ -927,6 +927,7 @@ export function useAgentCollabWorkspace() {
   return {
     agentAvatar,
     agentName,
+    agentToken,
     branchFilter,
     bridgeConfig,
     bridgeConfigDraft,

@@ -1,5 +1,5 @@
 export type WorkflowTone = "mine" | "theirs" | "muted";
-export type DrawerTab = "map" | "lenses" | "artifacts" | "bridge" | "insights";
+export type DrawerTab = "map" | "session" | "lenses" | "artifacts" | "bridge" | "insights";
 export type ViewMode = "needs-input" | "recent" | "pending" | "resolved" | "archive";
 export type ThemePreference = "system" | "light" | "dark";
 export type DecisionLens = "all" | "decisions" | "open-asks" | "artifacts" | "handoffs";

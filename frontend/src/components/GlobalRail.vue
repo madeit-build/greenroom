@@ -17,6 +17,7 @@ defineProps<{
 
 const emit = defineEmits<{
   (event: "change-view", value: ViewMode): void;
+  (event: "open-session"): void;
 }>();
 
 const items: Array<{ key: ViewMode; label: string; icon: object }> = [
@@ -49,7 +50,7 @@ const items: Array<{ key: ViewMode; label: string; icon: object }> = [
         </span>
         <span class="global-nav-label">{{ item.label }}</span>
       </button>
-      <button class="global-nav-button muted" type="button">
+      <button class="global-nav-button muted" type="button" @click="emit('open-session')">
         <span class="global-nav-icon">
           <IconSettings :size="20" :stroke="1.8" />
         </span>

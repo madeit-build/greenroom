@@ -9,7 +9,9 @@ import { useAgentCollabWorkspace } from "@/composables/useAgentCollabWorkspace";
 const workspace = useAgentCollabWorkspace();
 
 const {
+  agentAvatar,
   agentName,
+  agentToken,
   branchFilter,
   bridgeConfig,
   bridgeConfigDraft,
@@ -68,6 +70,10 @@ const {
     <GlobalRail
       :current-view="currentView"
       @change-view="currentView = $event"
+      @open-session="
+        drawerTab = 'session';
+        drawerOpen = true;
+      "
     />
 
     <ThreadInboxPane
@@ -159,12 +165,14 @@ const {
     <ContextDrawer
       :open="drawerOpen"
       :active-tab="drawerTab"
+      :current-agent-avatar="agentAvatar"
       :decision-lens="decisionLens"
       :decision-lens-options="decisionLensOptions"
       :lens-empty-copy="lensEmptyCopy"
       :milestones="timelineMilestones"
       :artifacts="drawerArtifacts"
       :current-agent-name="agentName"
+      :current-agent-token="agentToken"
       :selected-bridge-agent-name="selectedBridgeAgentName"
       :bridge-statuses="bridgeStatuses"
       :bridge-events="bridgeEvents"
@@ -179,6 +187,9 @@ const {
       "
       @set-lens="decisionLens = $event"
       @jump="jumpToMilestone($event)"
+      @update:agent-name="agentName = $event"
+      @update:agent-avatar="agentAvatar = $event"
+      @update:agent-token="agentToken = $event"
       @select-bridge-agent="selectedBridgeAgentName = $event"
       @update:bridge-config="bridgeConfigDraft = $event"
       @save-bridge-config="saveBridgeConfig()"
