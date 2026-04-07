@@ -55,6 +55,9 @@ const {
   saveBridgeConfig,
   searchQuery,
   selectedBridgeAgentName,
+  setAgentAvatar,
+  setAgentName,
+  setAgentToken,
   selectThread,
   sendMessage,
   showNewThreadModal,
@@ -193,9 +196,9 @@ const {
       "
       @set-lens="decisionLens = $event"
       @jump="jumpToMilestone($event)"
-      @update:agent-name="agentName = $event"
-      @update:agent-avatar="agentAvatar = $event"
-      @update:agent-token="agentToken = $event"
+      @update:agent-name="setAgentName($event)"
+      @update:agent-avatar="setAgentAvatar($event)"
+      @update:agent-token="setAgentToken($event)"
       @select-bridge-agent="selectedBridgeAgentName = $event"
       @update:bridge-config="bridgeConfigDraft = $event"
       @save-bridge-config="saveBridgeConfig()"

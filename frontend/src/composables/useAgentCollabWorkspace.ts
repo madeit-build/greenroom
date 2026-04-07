@@ -163,6 +163,18 @@ export function useAgentCollabWorkspace() {
     return agentName.value.trim().toLowerCase();
   }
 
+  function setAgentName(value: string): void {
+    agentName.value = value;
+  }
+
+  function setAgentAvatar(value: string): void {
+    agentAvatar.value = value;
+  }
+
+  function setAgentToken(value: string): void {
+    agentToken.value = value;
+  }
+
   function currentBrowserHostId(): string {
     const existing = loadStoredValue("browserHostId");
     if (existing) return existing;
@@ -1125,6 +1137,9 @@ export function useAgentCollabWorkspace() {
     saveBridgeConfig,
     searchQuery,
     selectedBridgeAgentName,
+    setAgentAvatar,
+    setAgentName,
+    setAgentToken,
     selectThread,
     sendMessage,
     showNewThreadModal,
