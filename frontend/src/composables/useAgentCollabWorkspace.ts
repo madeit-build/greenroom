@@ -351,6 +351,10 @@ export function useAgentCollabWorkspace() {
     targetMessageId.value = url.searchParams.get("message");
   }
 
+  function requestedThreadIdFromLocation(): string | null {
+    return new URL(window.location.href).searchParams.get("thread");
+  }
+
   async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers || {});
     headers.set("Content-Type", "application/json");
@@ -413,13 +417,20 @@ export function useAgentCollabWorkspace() {
 
   async function loadThreads(opts: { maintainSelection?: boolean } = {}): Promise<void> {
     threads.value = await api<ThreadRecord[]>(`/threads${threadQueryString()}`, { method: "GET" });
+    const requestedThreadId = requestedThreadIdFromLocation();
     if (!opts.maintainSelection) {
-      const preferred = currentThreadId.value && threads.value.some((thread) => thread.id === currentThreadId.value)
-        ? currentThreadId.value
-        : filteredThreads.value[0]?.id ?? null;
+      const preferred = requestedThreadId
+        ? requestedThreadId
+        : currentThreadId.value && threads.value.some((thread) => thread.id === currentThreadId.value)
+          ? currentThreadId.value
+          : filteredThreads.value[0]?.id ?? null;
       currentThreadId.value = preferred;
     }
-    if (currentThreadId.value && !threads.value.some((thread) => thread.id === currentThreadId.value)) {
+    if (
+      currentThreadId.value
+      && currentThreadId.value !== requestedThreadId
+      && !threads.value.some((thread) => thread.id === currentThreadId.value)
+    ) {
       currentThreadId.value = filteredThreads.value[0]?.id ?? null;
     }
   }

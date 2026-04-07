@@ -122,6 +122,8 @@ Build:
 docker build -t agent-collab:local .
 ```
 
+The image now builds the Vue frontend and copies `frontend/dist` into the runtime container, so `/` serves the same app you get from the local FastAPI + built-frontend path.
+
 Run on the shared network:
 
 ```bash
@@ -384,6 +386,27 @@ For the supported human-facing async path, run the in-process browser-host smoke
 ```bash
 .venv/bin/python scripts/smoke_test_async_browser_flow.py
 ```
+
+For the live shared `codex-rpc` path, run the external smoke test:
+
+```bash
+node scripts/smoke_test_codex_rpc_live.mjs
+```
+
+What it exercises:
+
+- launches a temporary `agent-collab` API with SQLite
+- launches `codex app-server` on a shared websocket endpoint
+- starts a live Codex thread
+- runs the shipped `codex-rpc` runtime against that thread
+- enqueues a real notify delivery
+- verifies the shared Codex client sees `turn/started`
+- verifies the delivery reaches `acknowledged`
+
+Requirements:
+
+- `codex-cli` installed and authenticated locally
+- `ts-sdk-repro/node_modules` present (`cd ts-sdk-repro && npm install`)
 
 It exercises:
 
