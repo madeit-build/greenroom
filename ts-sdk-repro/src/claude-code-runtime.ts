@@ -17,7 +17,7 @@ import {
   HEARTBEAT_MODE_STARTUP,
 } from "./constants.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
-import { parseIntegerEnv } from "./env.js";
+import { parseBooleanEnv, parseIntegerEnv } from "./env.js";
 import { watch, type FSWatcher } from "node:fs";
 import {
   acknowledgeDeliveryForHost,
@@ -27,8 +27,8 @@ import {
 } from "./helpers.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_DELIVERY_POLL_SECONDS", 5);
-const AUTO_ACK = process.env.AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK === "true";
-const RUNTIME_ONCE = process.env.AGENT_COLLAB_CLAUDE_CODE_RUNTIME_ONCE === "true";
+const AUTO_ACK = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK", false);
+const RUNTIME_ONCE = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_RUNTIME_ONCE", false);
 const METADATA_RELOAD_DEBOUNCE_MS = 250;
 
 class ClaudeCodeRuntime {

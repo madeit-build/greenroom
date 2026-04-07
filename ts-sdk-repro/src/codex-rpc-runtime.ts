@@ -32,7 +32,7 @@ import {
   type RpcTurnStartResult,
   type RpcTurnSteerResult
 } from "./codex-rpc.js";
-import { optionalIntegerEnv, optionalStringEnv, parseIntegerEnv, requiredEnv } from "./env.js";
+import { optionalIntegerEnv, optionalStringEnv, parseBooleanEnv, parseIntegerEnv, requiredEnv } from "./env.js";
 import {
   acknowledgeDeliveryForHost,
   claimDeliveryForHost,
@@ -61,7 +61,7 @@ const ENDPOINT = requiredEnv("AGENT_COLLAB_CODEX_RPC_ENDPOINT");
 const CLIENT_NAME = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_NAME ?? "agent-collab-codex-rpc";
 const CLIENT_VERSION = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT_VERSION ?? "0.1.0";
 const PREFERRED_MODE = process.env.AGENT_COLLAB_CODEX_RPC_DELIVERY_MODE ?? "auto";
-const RUNTIME_ONCE = process.env.AGENT_COLLAB_CODEX_RPC_RUNTIME_ONCE === "true";
+const RUNTIME_ONCE = parseBooleanEnv("AGENT_COLLAB_CODEX_RPC_RUNTIME_ONCE", false);
 
 type PendingRequest = {
   resolve: (value: any) => void;
