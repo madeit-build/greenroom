@@ -45,6 +45,25 @@ export interface MessageRecord {
   created_at: string;
 }
 
+export interface AgentDeliveryRecord {
+  id: string;
+  agent_name: string;
+  host_id: string;
+  host_type: string;
+  reason: string;
+  summary: string;
+  details: string | null;
+  action_requested: string | null;
+  thread_id: string | null;
+  message_id: string | null;
+  thread_url: string | null;
+  required_capabilities: string[];
+  status: string;
+  created_at: string;
+  claimed_at: string | null;
+  acknowledged_at: string | null;
+}
+
 export interface ThreadDetail {
   thread: ThreadRecord;
   messages: MessageRecord[];

@@ -13,6 +13,7 @@ const {
   agentName,
   agentToken,
   branchFilter,
+  browserNotifications,
   bridgeConfig,
   bridgeConfigDraft,
   bridgeEvents,
@@ -43,6 +44,8 @@ const {
   messageIntentChips,
   knownAgentHandles,
   newThreadForm,
+  dismissBrowserNotification,
+  openBrowserNotification,
   openFollowUp,
   openNewThreadModal,
   relativeTime,
@@ -140,6 +143,7 @@ const {
         :current-thread="currentThread"
         :current-thread-context="currentThreadContext"
         :thread-detail="currentThreadDetail"
+        :notifications="browserNotifications"
         :decision-lens="decisionLens"
         :decision-lens-summary="decisionLensSummary"
         :lens-messages="lensMessages"
@@ -154,6 +158,8 @@ const {
           drawerTab = 'map';
           drawerOpen = true;
         "
+        @open-notification="openBrowserNotification($event)"
+        @dismiss-notification="dismissBrowserNotification($event)"
         @resolve="resolveThread()"
         @send="sendMessage()"
         @clear-message="resetMessageForm()"

@@ -1,6 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type {
+  AgentDeliveryRecord,
   BridgeEventRecord,
   BridgeRuntimeConfigRecord,
   BridgeStatusRecord,
@@ -132,6 +133,8 @@ export function useAgentCollabWorkspace() {
   const bridgeConfig = ref<BridgeRuntimeConfigRecord | null>(null);
   const bridgeConfigDraft = ref<BridgeRuntimeConfigRecord | null>(null);
   const selectedBridgeAgentName = ref<string>("agent");
+  const browserNotifications = ref<AgentDeliveryRecord[]>([]);
+  const browserDeliveryInFlight = ref(false);
 
   const newThreadForm = ref<NewThreadForm>({
     topic: "",
@@ -158,6 +161,14 @@ export function useAgentCollabWorkspace() {
 
   function currentAgentName(): string {
     return agentName.value.trim().toLowerCase();
+  }
+
+  function currentBrowserHostId(): string {
+    const existing = loadStoredValue("browserHostId");
+    if (existing) return existing;
+    const generated = `browser-${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`;
+    storeValue("browserHostId", generated);
+    return generated;
   }
 
   function workflowSignal(thread: ThreadRecord): { label: string; tone: WorkflowTone } {
@@ -301,6 +312,12 @@ export function useAgentCollabWorkspace() {
     return `${url.pathname}${url.search}`;
   }
 
+  function threadUrlForDelivery(delivery: AgentDeliveryRecord): string | null {
+    if (delivery.thread_url) return delivery.thread_url;
+    if (delivery.thread_id) return buildThreadUrl(delivery.thread_id, delivery.message_id || null);
+    return null;
+  }
+
   function syncLocationState(): void {
     const url = new URL(window.location.href);
     if (currentThreadId.value) {
@@ -412,6 +429,60 @@ export function useAgentCollabWorkspace() {
     });
   }
 
+  async function heartbeatBrowserHost(): Promise<void> {
+    const normalizedAgent = currentAgentName();
+    if (!normalizedAgent) return;
+    const hostId = currentBrowserHostId();
+    await api(`/agents/${encodeURIComponent(normalizedAgent)}/hosts/heartbeat`, {
+      method: "POST",
+      body: JSON.stringify({
+        host_id: hostId,
+        host_type: "browser",
+        display_name: `${normalizedAgent} Browser`,
+        capabilities: ["notify", "claim", "acknowledge", "open_thread_url"],
+        metadata: {
+          app_url: window.location.origin,
+          client_id: hostId,
+          current_thread_id: currentThreadId.value,
+          user_agent: navigator.userAgent,
+        },
+        priority: 50,
+      }),
+    });
+  }
+
+  function dismissBrowserNotification(deliveryId: string): void {
+    browserNotifications.value = browserNotifications.value.filter((delivery) => delivery.id !== deliveryId);
+  }
+
+  async function acknowledgeBrowserDelivery(deliveryId: string): Promise<void> {
+    await api(
+      `/agents/${encodeURIComponent(currentAgentName())}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentBrowserHostId())}`,
+      { method: "POST" },
+    );
+  }
+
+  async function releaseBrowserDelivery(deliveryId: string): Promise<void> {
+    await api(
+      `/agents/${encodeURIComponent(currentAgentName())}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentBrowserHostId())}`,
+      { method: "POST" },
+    );
+  }
+
+  async function claimBrowserDelivery(): Promise<AgentDeliveryRecord | null> {
+    try {
+      return await api<AgentDeliveryRecord>(
+        `/agents/${encodeURIComponent(currentAgentName())}/deliveries/claim?host_id=${encodeURIComponent(currentBrowserHostId())}`,
+        { method: "POST" },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("No pending delivery found")) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   async function loadThread(threadId: string | null): Promise<void> {
     if (!threadId) {
       currentThreadDetail.value = null;
@@ -431,11 +502,25 @@ export function useAgentCollabWorkspace() {
     focusTargetMessage();
   }
 
+  async function focusDeliveryTarget(delivery: AgentDeliveryRecord): Promise<void> {
+    if (delivery.thread_id) {
+      await selectThread(delivery.thread_id, delivery.message_id);
+      return;
+    }
+    if (delivery.message_id) {
+      targetMessageId.value = delivery.message_id;
+      syncLocationState();
+      await nextTick();
+      focusTargetMessage();
+    }
+  }
+
   async function selectThread(threadId: string, messageId: string | null = null): Promise<void> {
     currentThreadId.value = threadId;
     targetMessageId.value = messageId;
     syncLocationState();
     await loadThread(threadId);
+    await heartbeatBrowserHost().catch(() => {});
   }
 
   function resetMessageForm(): void {
@@ -594,6 +679,72 @@ export function useAgentCollabWorkspace() {
     persistSession();
   }
 
+  function upsertBrowserNotification(delivery: AgentDeliveryRecord): void {
+    browserNotifications.value = [
+      delivery,
+      ...browserNotifications.value.filter((candidate) => candidate.id !== delivery.id),
+    ];
+  }
+
+  async function openBrowserNotification(delivery: AgentDeliveryRecord): Promise<void> {
+    dismissBrowserNotification(delivery.id);
+    const url = threadUrlForDelivery(delivery);
+    if (url) {
+      const target = new URL(url, window.location.origin);
+      const threadId = target.searchParams.get("thread");
+      const messageId = target.searchParams.get("message");
+      if (threadId) {
+        await selectThread(threadId, messageId);
+        return;
+      }
+    }
+    await focusDeliveryTarget(delivery);
+  }
+
+  async function notifyBrowserDelivery(delivery: AgentDeliveryRecord): Promise<void> {
+    const targetsCurrentThread = Boolean(delivery.thread_id && delivery.thread_id === currentThreadId.value);
+    upsertBrowserNotification(delivery);
+
+    if (targetsCurrentThread) {
+      await focusDeliveryTarget(delivery);
+      return;
+    }
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      const notification = new Notification(delivery.summary || "New agent-collab delivery", {
+        body: delivery.details || delivery.action_requested || "Open the thread for context.",
+        tag: delivery.id,
+      });
+      notification.onclick = () => {
+        window.focus();
+        openBrowserNotification(delivery).catch(() => {});
+        notification.close();
+      };
+    }
+  }
+
+  async function consumeBrowserDeliveries(): Promise<void> {
+    if (browserDeliveryInFlight.value || !currentAgentName()) return;
+    browserDeliveryInFlight.value = true;
+    try {
+      while (true) {
+        const delivery = await claimBrowserDelivery();
+        if (!delivery) break;
+        try {
+          await notifyBrowserDelivery(delivery);
+          await acknowledgeBrowserDelivery(delivery.id);
+        } catch (error) {
+          await releaseBrowserDelivery(delivery.id).catch(() => {});
+          throw error;
+        }
+      }
+    } catch (error) {
+      console.error("browser delivery consume failed", error);
+    } finally {
+      browserDeliveryInFlight.value = false;
+    }
+  }
+
   function connectWebSocket(): void {
     socket?.close();
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -610,6 +761,10 @@ export function useAgentCollabWorkspace() {
       const payload = JSON.parse(data) as { type: string; thread?: { id: string }; message?: { id: string; author?: string } };
       if (payload.type === "presence.updated" || payload.type === "presence.changed") {
         await loadPresence();
+        return;
+      }
+      if (payload.type === "delivery.changed") {
+        await consumeBrowserDeliveries();
         return;
       }
       if (payload.type === "thread.changed") {
@@ -906,9 +1061,9 @@ export function useAgentCollabWorkspace() {
     } else if (filteredThreads.value[0]) {
       await selectThread(filteredThreads.value[0].id, targetMessageId.value);
     }
-    await heartbeatPresence();
+    await Promise.all([heartbeatPresence(), heartbeatBrowserHost(), consumeBrowserDeliveries()]);
     heartbeatTimer = window.setInterval(() => {
-      heartbeatPresence().catch(() => {});
+      Promise.all([heartbeatPresence(), heartbeatBrowserHost()]).catch(() => {});
     }, 15000);
     bridgePollTimer = window.setInterval(() => {
       refreshBridgeSurface().catch(() => {});
@@ -929,6 +1084,7 @@ export function useAgentCollabWorkspace() {
     agentName,
     agentToken,
     branchFilter,
+    browserNotifications,
     bridgeConfig,
     bridgeConfigDraft,
     bridgeEvents,
@@ -948,6 +1104,7 @@ export function useAgentCollabWorkspace() {
     drawerArtifacts,
     drawerOpen,
     drawerTab,
+    dismissBrowserNotification,
     filteredThreads,
     filtersExpanded,
     lensEmptyCopy,
@@ -957,6 +1114,7 @@ export function useAgentCollabWorkspace() {
     loadThreads,
     messageForm,
     newThreadForm,
+    openBrowserNotification,
     openFollowUp,
     openNewThreadModal,
     presence,
