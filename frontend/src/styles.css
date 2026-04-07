@@ -569,6 +569,44 @@ textarea {
   overflow: auto;
 }
 
+.browser-notification-tray {
+  position: fixed;
+  top: 88px;
+  right: 92px;
+  z-index: 40;
+  display: grid;
+  gap: 10px;
+  width: min(360px, calc(100vw - 40px));
+  pointer-events: none;
+}
+
+.browser-notification-card {
+  pointer-events: auto;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent 4%);
+  box-shadow: var(--shadow);
+}
+
+.browser-notification-title {
+  font-weight: 700;
+}
+
+.browser-notification-body {
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.browser-notification-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .thread-stream {
   display: grid;
   gap: 18px;

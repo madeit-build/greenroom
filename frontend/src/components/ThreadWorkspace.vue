@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
 
+import BrowserNotificationTray from "@/components/BrowserNotificationTray.vue";
 import type {
+  AgentDeliveryRecord,
   DecisionLens,
   DecisionLensSummary,
   MessageForm,
@@ -19,6 +21,7 @@ const props = defineProps<{
   currentThread: ThreadRecord | null;
   currentThreadContext: ThreadContextLink;
   threadDetail: ThreadDetail | null;
+  notifications: AgentDeliveryRecord[];
   decisionLens: DecisionLens;
   decisionLensSummary: DecisionLensSummary;
   lensMessages: MessageRecord[];
@@ -33,6 +36,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: "open-drawer-map"): void;
+  (event: "open-notification", delivery: AgentDeliveryRecord): void;
+  (event: "dismiss-notification", deliveryId: string): void;
   (event: "resolve"): void;
   (event: "send"): void;
   (event: "clear-message"): void;
@@ -116,6 +121,12 @@ function insertMention(handle: string): void {
 </script>
 
 <template>
+  <BrowserNotificationTray
+    :notifications="notifications"
+    @open="emit('open-notification', $event)"
+    @dismiss="emit('dismiss-notification', $event)"
+  />
+
   <section v-if="currentThread" class="workspace-content">
     <header class="thread-header">
       <div class="thread-header-copy">
