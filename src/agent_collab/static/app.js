@@ -247,7 +247,7 @@ function openThreadTarget(url) {
   window.open(target.toString(), "_blank", "noopener");
 }
 
-function addNotificationCard({ title, body, onAction }) {
+function addNotificationCard({ title, body, onAction, actionLabel = "Open thread" }) {
   if (!els.notificationTray) return;
   const card = document.createElement("article");
   card.className = "notification-card";
@@ -266,7 +266,7 @@ function addNotificationCard({ title, body, onAction }) {
   const openButton = document.createElement("button");
   openButton.type = "button";
   openButton.className = "btn primary notification-open";
-  openButton.textContent = "Open thread";
+  openButton.textContent = actionLabel;
   actions.append(dismissButton, openButton);
   card.append(titleEl, bodyEl, actions);
   const dismiss = () => card.remove();
@@ -279,18 +279,46 @@ function addNotificationCard({ title, body, onAction }) {
   window.setTimeout(dismiss, 12000);
 }
 
+function deliveryTargetsCurrentThread(delivery) {
+  return Boolean(delivery.thread_id && delivery.thread_id === state.currentThreadId);
+}
+
+async function focusDeliveryTarget(delivery) {
+  if (delivery.message_id) {
+    setTargetMessage(delivery.message_id);
+  }
+  if (delivery.thread_id) {
+    await loadThread(delivery.thread_id);
+  } else {
+    focusTargetMessage();
+  }
+}
+
 async function notifyBrowserDelivery(delivery) {
   const url = threadUrlForDelivery(delivery);
   const title = delivery.summary || "New agent-collab delivery";
   const body = delivery.details || delivery.action_requested || "Open the thread for context.";
+  const currentThreadTarget = deliveryTargetsCurrentThread(delivery);
+  const actionLabel = currentThreadTarget ? "Jump to message" : "Open thread";
 
   addNotificationCard({
     title,
     body,
-    onAction: () => openThreadTarget(url),
+    actionLabel,
+    onAction: () => {
+      if (currentThreadTarget) {
+        focusDeliveryTarget(delivery).catch((error) => alert(error.message));
+        return;
+      }
+      openThreadTarget(url);
+    },
   });
 
-  if ("Notification" in window && Notification.permission === "granted") {
+  if (currentThreadTarget) {
+    await focusDeliveryTarget(delivery);
+  }
+
+  if (!currentThreadTarget && "Notification" in window && Notification.permission === "granted") {
     const notification = new Notification(title, {
       body,
       tag: delivery.id,
