@@ -1023,6 +1023,100 @@ def test_best_notify_prefers_browser_when_codex_rpc_host_is_waiting_on_approval(
     assert [delivery["host_id"] for delivery in notify_payload["deliveries"]] == ["browser-local"]
 
 
+def test_best_notify_prefers_browser_already_on_target_thread(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    dex_headers = {"X-Agent-Name": "dex"}
+    wren_headers = {"X-Agent-Name": "wren"}
+    target_thread_id = "thread-target"
+
+    codex_host = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-shared",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "claim", "acknowledge", "steer"],
+            "priority": 10,
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "endpoint": "ws://127.0.0.1:9887",
+                "thread_id": "other-thread",
+                "thread_status": "active",
+                "thread_active_flags": ["waitingOnApproval"],
+                "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
+            },
+        },
+        headers=dex_headers,
+    )
+    assert codex_host.status_code == 200
+
+    browser_miss = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "browser-thread-miss",
+            "host_type": "browser",
+            "display_name": "Dex Browser Miss",
+            "capabilities": ["notify", "open_thread_url"],
+            "metadata": {
+                "app_url": "http://127.0.0.1:8061",
+                "current_thread_id": "thread-other",
+            },
+            "priority": 50,
+        },
+        headers=dex_headers,
+    )
+    assert browser_miss.status_code == 200
+
+    browser_hit = client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "browser-thread-hit",
+            "host_type": "browser",
+            "display_name": "Dex Browser Hit",
+            "capabilities": ["notify", "open_thread_url"],
+            "metadata": {
+                "app_url": "http://127.0.0.1:8061",
+                "current_thread_id": target_thread_id,
+            },
+            "priority": 60,
+        },
+        headers=dex_headers,
+    )
+    assert browser_hit.status_code == 200
+
+    plan_response = client.post(
+        "/agents/dex/notify/plan",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex to notice this thread.",
+            "thread_id": target_thread_id,
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+    assert plan_response.status_code == 200
+    plan_payload = plan_response.json()
+    assert plan_payload["matched_host_count"] == 3
+    assert [host["host_id"] for host in plan_payload["selected_hosts"]] == ["browser-thread-hit"]
+
+    notify_response = client.post(
+        "/agents/dex/notify",
+        json={
+            "reason": "targeted-mention",
+            "summary": "Need Dex to notice this thread.",
+            "thread_id": target_thread_id,
+            "required_capabilities": ["notify"],
+        },
+        headers=wren_headers,
+    )
+    assert notify_response.status_code == 200
+    notify_payload = notify_response.json()
+    assert notify_payload["matched_host_count"] == 3
+    assert [host["host_id"] for host in notify_payload["selected_hosts"]] == ["browser-thread-hit"]
+    assert [delivery["host_id"] for delivery in notify_payload["deliveries"]] == ["browser-thread-hit"]
+
+
 def test_best_notify_prefers_browser_when_claude_code_host_is_waiting_on_approval(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     wren_headers = {"X-Agent-Name": "wren"}

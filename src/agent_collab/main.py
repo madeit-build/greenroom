@@ -262,6 +262,7 @@ def plan_agent_notification(
         hosts,
         required_capabilities=request.required_capabilities,
         fanout=request.fanout,
+        preferred_thread_id=request.thread_id,
     )
     return NotifyAgentPlan(
         agent_name=agent_name,

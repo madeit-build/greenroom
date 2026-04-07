@@ -148,11 +148,26 @@ def host_is_waiting_on_approval(host: HostRegistrationRecord) -> bool:
     return codex_rpc_host_is_waiting_on_approval(host) or claude_code_host_is_waiting_on_approval(host)
 
 
+def _select_best_browser_hosts(
+    browser_hosts: list[HostRegistrationRecord],
+    *,
+    preferred_thread_id: str | None,
+) -> list[HostRegistrationRecord]:
+    if preferred_thread_id:
+        matching_hosts = [
+            host for host in browser_hosts if host.metadata.get("current_thread_id") == preferred_thread_id
+        ]
+        if matching_hosts:
+            return matching_hosts[:1]
+    return browser_hosts[:1]
+
+
 def select_notification_hosts(
     hosts: list[HostRegistrationRecord],
     *,
     required_capabilities: list[str],
     fanout: str,
+    preferred_thread_id: str | None = None,
 ) -> list[HostRegistrationRecord]:
     if fanout == "all":
         return hosts
@@ -163,12 +178,12 @@ def select_notification_hosts(
     if set(required_capabilities) <= {CAPABILITY_NOTIFY} and host_is_waiting_on_approval(hosts[0]):
         browser_hosts = [host for host in hosts if host.host_type == HOST_TYPE_BROWSER and CAPABILITY_NOTIFY in host.capabilities]
         if browser_hosts:
-            return browser_hosts[:1]
+            return _select_best_browser_hosts(browser_hosts, preferred_thread_id=preferred_thread_id)
 
     if set(required_capabilities) <= {CAPABILITY_NOTIFY} and hosts[0].host_type == HOST_TYPE_CLAUDE_CODE and not claude_code_host_is_active(hosts[0]):
         browser_hosts = [host for host in hosts if host.host_type == HOST_TYPE_BROWSER and CAPABILITY_NOTIFY in host.capabilities]
         if browser_hosts:
-            return browser_hosts[:1]
+            return _select_best_browser_hosts(browser_hosts, preferred_thread_id=preferred_thread_id)
 
     return hosts[:1]
 
