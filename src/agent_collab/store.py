@@ -960,6 +960,7 @@ class CollaborationStore:
             hosts,
             required_capabilities=request.required_capabilities,
             fanout=request.fanout,
+            preferred_thread_id=request.thread_id,
         )
         created_at = datetime.now(UTC)
         deliveries: list[AgentDeliveryRecord] = []
