@@ -1004,25 +1004,29 @@ function renderConversation(messages) {
 
 async function loadThreads({ keepCurrentSelection = false } = {}) {
   const threads = await api(`/threads${queryString()}`);
+  const requestedThreadId = loadLocationState() || state.currentThreadId;
   renderThreadList(threads);
-  if (state.currentThreadId && !state.threadMap.has(state.currentThreadId)) {
-    state.currentThreadId = null;
-  }
   if (!state.currentThreadId && threads.length) {
-    state.currentThreadId = loadLocationState() || threads[0].id;
+    state.currentThreadId = requestedThreadId || threads[0].id;
     persistSession();
     syncLocationState();
     return;
+  }
+  if (requestedThreadId && state.currentThreadId !== requestedThreadId) {
+    state.currentThreadId = requestedThreadId;
+    persistSession();
+    syncLocationState();
   }
   if (state.currentThreadId && keepCurrentSelection) {
     persistSession();
     syncLocationState();
     return;
   }
-  if (!threads.length) {
+  if (!threads.length && !state.currentThreadId) {
     persistSession();
     renderThreadHeader(null);
     renderConversation([]);
+    renderTimeline(null, []);
   }
 }
 
@@ -1230,8 +1234,6 @@ function connectWebSocket() {
       await loadPresence();
     } else if (payload.type === "delivery.changed") {
       await consumeBrowserDeliveries();
-    } else if (payload.type === "host.changed") {
-      await heartbeatBrowserHost().catch(() => { });
     }
   };
   socket.onclose = () => {
