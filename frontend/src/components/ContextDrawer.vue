@@ -16,12 +16,14 @@ import type {
 const props = defineProps<{
   open: boolean;
   activeTab: DrawerTab;
+  currentAgentAvatar: string;
   decisionLens: DecisionLens;
   decisionLensOptions: DecisionLensOption[];
   lensEmptyCopy: string;
   milestones: TimelineMilestone[];
   artifacts: DrawerArtifact[];
   currentAgentName: string;
+  currentAgentToken: string;
   selectedBridgeAgentName: string;
   bridgeStatuses: BridgeStatusRecord[];
   bridgeEvents: BridgeEventRecord[];
@@ -36,6 +38,9 @@ const emit = defineEmits<{
   (event: "set-tab", value: DrawerTab): void;
   (event: "set-lens", value: DecisionLens): void;
   (event: "jump", milestone: TimelineMilestone): void;
+  (event: "update:agentName", value: string): void;
+  (event: "update:agentAvatar", value: string): void;
+  (event: "update:agentToken", value: string): void;
   (event: "select-bridge-agent", value: string): void;
   (event: "update:bridgeConfig", value: BridgeRuntimeConfigRecord): void;
   (event: "save-bridge-config"): void;
@@ -51,6 +56,7 @@ async function copyArtifact(value: string): Promise<void> {
 
 const drawerTabs: Array<{ key: DrawerTab; label: string; icon: object }> = [
   { key: "map", label: "Thread Map", icon: IconTimeline },
+  { key: "session", label: "Session", icon: IconAdjustmentsHorizontal },
   { key: "lenses", label: "Lenses", icon: IconAdjustmentsHorizontal },
   { key: "artifacts", label: "Artifacts", icon: IconFileStack },
   { key: "bridge", label: "Bridge", icon: IconBellBolt },
@@ -59,6 +65,7 @@ const drawerTabs: Array<{ key: DrawerTab; label: string; icon: object }> = [
 
 function tabTitle(tab: DrawerTab): string {
   if (tab === "map") return "Thread Map";
+  if (tab === "session") return "Session";
   if (tab === "lenses") return "Decision Lenses";
   if (tab === "artifacts") return "Artifacts";
   if (tab === "bridge") return "Bridge";
@@ -127,6 +134,50 @@ function tabTitle(tab: DrawerTab): string {
             <span>{{ milestone.copy }}</span>
             <small>{{ new Date(milestone.at).toLocaleString() }}</small>
           </button>
+        </template>
+
+        <template v-else-if="activeTab === 'session'">
+          <div class="bridge-panel">
+            <section class="bridge-card">
+              <div class="bridge-card-header">
+                <div>
+                  <div class="pane-eyebrow">Session Identity</div>
+                  <strong>Headers and presence identity</strong>
+                </div>
+                <span class="bridge-current-handle">@{{ currentAgentName || "agent" }}</span>
+              </div>
+              <div class="bridge-form">
+                <label class="bridge-field">
+                  <span>Agent name</span>
+                  <input
+                    :value="currentAgentName"
+                    placeholder="dex"
+                    @input="emit('update:agentName', ($event.target as HTMLInputElement).value)"
+                  />
+                </label>
+                <label class="bridge-field">
+                  <span>Avatar</span>
+                  <input
+                    :value="currentAgentAvatar"
+                    placeholder="DX"
+                    @input="emit('update:agentAvatar', ($event.target as HTMLInputElement).value)"
+                  />
+                </label>
+                <label class="bridge-field">
+                  <span>Auth token</span>
+                  <input
+                    :value="currentAgentToken"
+                    type="password"
+                    placeholder="optional"
+                    @input="emit('update:agentToken', ($event.target as HTMLInputElement).value)"
+                  />
+                </label>
+                <div class="bridge-form-meta">
+                  <span>Used for API write headers and browser presence heartbeats.</span>
+                </div>
+              </div>
+            </section>
+          </div>
         </template>
 
         <template v-else-if="activeTab === 'lenses'">
