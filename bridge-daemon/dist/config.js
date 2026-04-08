@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-const defaultWebsocketUrl = "ws://127.0.0.1:8061/ws";
-const defaultAppBaseUrl = "http://127.0.0.1:8061/";
+const defaultWebsocketUrl = "ws://127.0.0.1:8060/ws";
+const defaultAppBaseUrl = "http://127.0.0.1:8060/";
 const repoDataDir = resolve(fileURLToPath(new URL("../../data/", import.meta.url)));
 function parseNotifyMode(input) {
     switch ((input ?? "auto").toLowerCase()) {

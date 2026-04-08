@@ -446,8 +446,8 @@ AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev
 
 Useful environment variables:
 
-- `AGENT_COLLAB_BRIDGE_URL` defaults to `ws://127.0.0.1:8061/ws`
-- `AGENT_COLLAB_BRIDGE_APP_URL` defaults to `http://127.0.0.1:8061/`
+- `AGENT_COLLAB_BRIDGE_URL` defaults to `ws://127.0.0.1:8060/ws`
+- `AGENT_COLLAB_BRIDGE_APP_URL` defaults to `http://127.0.0.1:8060/`
 - `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
 - `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
 - `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
@@ -465,7 +465,7 @@ The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE
 
 The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
 
-For a more aggressive primary-client bridge on macOS, use [`bridge-daemon/scripts/poke-codex-session.sh`](./bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread.
+For a more aggressive primary-client bridge on macOS, use [`bridge-daemon/scripts/poke-codex-session.sh`](./bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
 
 Example:
 

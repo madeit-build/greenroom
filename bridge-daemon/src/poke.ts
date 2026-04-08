@@ -31,6 +31,14 @@ export async function poke(payload: PokePayload, mode: PokeMode, command: string
         AGENT_COLLAB_BRIDGE_MESSAGE_ID: payload.messageId ?? "",
         AGENT_COLLAB_BRIDGE_THREAD_URL: payload.threadUrl ?? "",
         AGENT_COLLAB_BRIDGE_EVENT_JSON: JSON.stringify(payload.event),
+        AGENT_COLLAB_BRIDGE_MESSAGE_AUTHOR:
+          payload.event.type === "message.created" ? payload.event.message.author : "",
+        AGENT_COLLAB_BRIDGE_MESSAGE_SUMMARY:
+          payload.event.type === "message.created" ? payload.event.message.summary ?? "" : "",
+        AGENT_COLLAB_BRIDGE_MESSAGE_DETAILS:
+          payload.event.type === "message.created" ? payload.event.message.details ?? "" : "",
+        AGENT_COLLAB_BRIDGE_MESSAGE_ACTION_REQUESTED:
+          payload.event.type === "message.created" ? payload.event.message.action_requested ?? "" : "",
       },
       stdio: "ignore",
     });

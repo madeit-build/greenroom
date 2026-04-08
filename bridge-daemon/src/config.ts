@@ -21,8 +21,8 @@ export interface BridgeConfig {
   eventLogPath: string;
 }
 
-const defaultWebsocketUrl = "ws://127.0.0.1:8061/ws";
-const defaultAppBaseUrl = "http://127.0.0.1:8061/";
+const defaultWebsocketUrl = "ws://127.0.0.1:8060/ws";
+const defaultAppBaseUrl = "http://127.0.0.1:8060/";
 const repoDataDir = resolve(fileURLToPath(new URL("../../data/", import.meta.url)));
 
 function parseNotifyMode(input: string | undefined): NotifyMode {

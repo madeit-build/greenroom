@@ -7,6 +7,10 @@ message_id="${AGENT_COLLAB_BRIDGE_MESSAGE_ID:-}"
 title="${AGENT_COLLAB_BRIDGE_TITLE:-agent-collab attention}"
 body="${AGENT_COLLAB_BRIDGE_BODY:-}"
 reason="${AGENT_COLLAB_BRIDGE_REASON:-attention}"
+message_author="${AGENT_COLLAB_BRIDGE_MESSAGE_AUTHOR:-}"
+message_summary="${AGENT_COLLAB_BRIDGE_MESSAGE_SUMMARY:-}"
+message_details="${AGENT_COLLAB_BRIDGE_MESSAGE_DETAILS:-}"
+message_action_requested="${AGENT_COLLAB_BRIDGE_MESSAGE_ACTION_REQUESTED:-}"
 terminal_app="${AGENT_COLLAB_BRIDGE_TERMINAL_APP:-Terminal}"
 copy_to_clipboard="${AGENT_COLLAB_BRIDGE_COPY_TO_CLIPBOARD:-1}"
 send_return="${AGENT_COLLAB_BRIDGE_SEND_RETURN:-1}"
@@ -17,16 +21,26 @@ if [[ -z "${thread_url}" && -z "${thread_id}" ]]; then
 fi
 
 prompt="$(cat <<EOF
-You were mentioned in agent-collab.
+You were mentioned in agent-collab and should answer in-thread.
 
 Reason: ${reason}
-Title: ${title}
-Message: ${body}
 Thread URL: ${thread_url}
 Thread ID: ${thread_id}
 Message ID: ${message_id}
 
-Please respond in the agent-collab thread, not here in the terminal. Start by opening or checking the thread, then post your answer back into agent-collab.
+From: ${message_author}
+Summary: ${message_summary}
+Details: ${message_details}
+Action requested: ${message_action_requested}
+
+Please do this now:
+1. Open or check the agent-collab thread.
+2. Write a substantive reply in the thread itself, not in this terminal.
+3. Answer the user's actual request directly.
+
+Compressed fallback context:
+Title: ${title}
+Message: ${body}
 EOF
 )"
 
