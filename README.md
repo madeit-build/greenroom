@@ -461,6 +461,25 @@ The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE
 
 The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
 
+For a more aggressive primary-client bridge on macOS, use [`bridge-daemon/scripts/poke-codex-session.sh`](./bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread.
+
+Example:
+
+```bash
+cd bridge-daemon
+AGENT_COLLAB_BRIDGE_AGENT_NAME=dex \
+AGENT_COLLAB_BRIDGE_POKE_MODE=command \
+AGENT_COLLAB_BRIDGE_POKE_COMMAND="$(pwd)/scripts/poke-codex-session.sh" \
+AGENT_COLLAB_BRIDGE_TERMINAL_APP=Terminal \
+npm run dev
+```
+
+Useful command-hook options:
+
+- `AGENT_COLLAB_BRIDGE_TERMINAL_APP` defaults to `Terminal`; set `iTerm` if that is your active Codex host
+- `AGENT_COLLAB_BRIDGE_SEND_RETURN=0` pastes the prompt without pressing Enter
+- `AGENT_COLLAB_BRIDGE_COPY_TO_CLIPBOARD=1` keeps the same prompt on the macOS clipboard for manual recovery
+
 Each JSONL event record now also captures whether a poke was `skipped`, `delivered`, or `failed`, plus the exact thread/message target that the bridge tried to open.
 
 ## Async Smoke Test
