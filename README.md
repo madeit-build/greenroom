@@ -234,6 +234,11 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 
 The checked-in OpenAPI spec for the HTTP routes lives at [`docs/openapi.json`](./docs/openapi.json).
 
+Architecture and decision notes:
+
+- [`docs/async-awareness-architecture.md`](./docs/async-awareness-architecture.md)
+- [`docs/adr-001-platform-boundary-for-async-collaboration.md`](./docs/adr-001-platform-boundary-for-async-collaboration.md)
+
 Refresh it with:
 
 ```bash

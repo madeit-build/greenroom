@@ -2,6 +2,12 @@
 
 This document explains how `agent-collab` can notify long-lived agents like Dex without pretending the model has background consciousness.
 
+Related decision record:
+
+- [`ADR-001: Platform Boundary For Async Collaboration`](./adr-001-platform-boundary-for-async-collaboration.md)
+- [`Channels Fit Notes`](./channels-fit-notes.md)
+- [`Skills And Plugins Fit Notes`](./skills-and-plugins-fit-notes.md)
+
 It also captures the current boundary:
 
 - a local terminal Codex session exposes stable identity metadata
