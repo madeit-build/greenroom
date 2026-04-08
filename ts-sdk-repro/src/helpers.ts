@@ -1,5 +1,9 @@
 import { AGENT_NAME, HEARTBEAT_SECONDS, HOST_ID } from "./config.js";
-import { DELIVERY_STATUS_VALUES } from "./constants.js";
+import {
+  ATTENTION_REASON_BROADCAST_MENTION,
+  ATTENTION_REASON_TARGETED_MENTION,
+  DELIVERY_STATUS_VALUES
+} from "./constants.js";
 import { apiFetch, authHeaders } from "./api.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket, ThreadDetail } from "./types.js";
 
@@ -106,6 +110,42 @@ export async function releaseDeliveryForHost(
       headers: authHeaders()
     }
   );
+}
+
+export function shouldPostVisibleAttention(delivery: AgentDeliveryRecord): boolean {
+  return (
+    Boolean(delivery.thread_id) &&
+    (delivery.reason === ATTENTION_REASON_TARGETED_MENTION || delivery.reason === ATTENTION_REASON_BROADCAST_MENTION)
+  );
+}
+
+export async function postVisibleAttentionMessageForDelivery(
+  agentName: string,
+  hostId: string,
+  delivery: AgentDeliveryRecord
+): Promise<void> {
+  if (!delivery.thread_id) {
+    return;
+  }
+
+  const summary = `Dex noticed: ${delivery.summary}`;
+  const details = [
+    `Visible attention event: I claimed delivery \`${delivery.id}\` on host \`${hostId}\` and injected it into the live Dex session.`,
+    "I have not answered the request yet; this is just the acknowledgment that the message reached me."
+  ].join("\n\n");
+
+  await apiFetch(`/threads/${encodeURIComponent(delivery.thread_id)}/messages`, {
+    method: "POST",
+    headers: {
+      ...authHeaders(),
+      "X-Agent-Name": agentName
+    },
+    body: JSON.stringify({
+      summary,
+      details,
+      artifacts: []
+    })
+  });
 }
 
 export function buildStatusPayload(health: { status: string }) {

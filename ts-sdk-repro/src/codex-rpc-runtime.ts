@@ -36,7 +36,9 @@ import { optionalIntegerEnv, optionalStringEnv, parseBooleanEnv, parseIntegerEnv
 import {
   acknowledgeDeliveryForHost,
   claimDeliveryForHost,
-  releaseDeliveryForHost
+  postVisibleAttentionMessageForDelivery,
+  releaseDeliveryForHost,
+  shouldPostVisibleAttention
 } from "./helpers.js";
 import type {
   AgentDeliveryRecord,
@@ -462,6 +464,9 @@ class CodexRpcRuntime {
       try {
         const host = await getCurrentCodexRpcHost();
         const result = await this.deliver(host, delivery);
+        if (shouldPostVisibleAttention(delivery)) {
+          await postVisibleAttentionMessageForDelivery(AGENT_NAME, HOST_ID, delivery);
+        }
         await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
         console.log(JSON.stringify({
           ok: true,
