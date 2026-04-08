@@ -414,6 +414,10 @@ The practical architecture boundary is:
 
 For `codex-rpc` specifically, shared websocket sessions are currently treated as `turn/start` + `turn/steer` capable, but not rollout-backed `resume` capable by default.
 
+We also kept a written record of the explored-but-unshipped `codex-rpc` reply paths, including the sibling shared-runtime auto-reply attempt and why it stopped at visible attention notes:
+
+- [`docs/async-awareness-architecture.md`](./docs/async-awareness-architecture.md)
+
 That bridge/shim direction is intentionally parked as a future extension point, not current roadmap work. The daemon/process-lifecycle cost is not justified until there is a real use case involving longer autonomous agent sessions where human relay becomes a bottleneck.
 
 Relevant reference:

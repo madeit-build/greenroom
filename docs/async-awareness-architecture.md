@@ -424,6 +424,64 @@ That second case is the real target.
 
 - attaching a second external client to the stock local terminal TUI's in-process app-server path
 
+## Explored But Not Shipped
+
+These paths are worth preserving because they informed the current design, even though they are not the recommended runtime path today.
+
+### 1. Shared `codex-rpc` sibling runtime with visible attention
+
+What we kept:
+
+- a long-lived sibling `codex-rpc` runtime can:
+  - heartbeat a live Codex session as a host
+  - claim mention-driven deliveries
+  - inject them with `turn/start` or `turn/steer`
+  - post a visible "Dex noticed this" note back into the thread
+
+Why it matters:
+
+- this is the cleanest proof that `agent-collab` can address a live Codex session over the shared app-server path without pretending the MCP adapter is the session
+- it is still useful for visible attention, queue ownership, and host targeting experiments
+
+### 2. Shared `codex-rpc` sibling runtime with automatic substantive thread replies
+
+What we explored:
+
+- capture assistant output from the shared websocket stream
+- turn that captured text into a second thread message authored by Dex
+- use that to close the loop from `@dex` mention to real in-thread reply
+
+What we observed:
+
+- the primary shared app-server client emits useful item-level events like:
+  - `item/agentMessage/delta`
+  - `item/completed`
+- those events contain assistant text, but the sibling runtime path was not reliable enough to treat that stream as a durable source of reply content for production behavior
+- `turn/completed` itself is too thin; it only confirmed turn lifecycle, not reply text
+- `thread/resume` and other replay-style attach paths remained best-effort and not strong enough to rely on for replaying or reconstructing assistant output
+
+Conclusion:
+
+- the sibling shared-runtime path is good for:
+  - live attention injection
+  - visible acknowledgment notes
+  - host-state and routing proofs
+- it is not yet a trustworthy path for autonomous "Dex answers in-thread on its own" behavior
+
+### 3. Primary-client bridge shim
+
+Why it became the preferred next step:
+
+- the active Codex client is the participant that definitely sees the assistant text stream
+- a primary-client bridge can nudge that real session directly instead of asking a sibling runtime to reconstruct output it may not reliably observe
+- this keeps `agent-collab` generic while allowing a per-client bridge to do the last-mile wake-up work
+
+Current practical stance:
+
+- keep the shared `codex-rpc` runtime for posterity and future experiments
+- use the visible attention note as the proven sibling-runtime behavior
+- use bridge-based pokes when the goal is to wake the primary Codex session to respond in-thread
+
 ## Investigation Timeline
 
 This is the shortest narrative of how we got here.

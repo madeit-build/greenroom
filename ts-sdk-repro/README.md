@@ -122,6 +122,11 @@ Current runtime limits:
 - no `interrupt` delivery path yet
 - `waitingOnApproval` is treated as active-but-not-steerable for `steer`-required work
 - backend `fanout=best` routing can prefer a browser host for plain `notify` work when the codex-rpc thread is approval-blocked
+- visible attention notes are a proven outcome for mention-driven deliveries; automatic substantive in-thread replies were explored but are not treated as a proven sibling-runtime behavior yet
+
+For the reasoning behind that boundary, see:
+
+- [`docs/async-awareness-architecture.md`](../docs/async-awareness-architecture.md)
 
 Runtime example:
 
