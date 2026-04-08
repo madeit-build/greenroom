@@ -6,7 +6,6 @@ services:
     environment:
       AGENT_COLLAB_DATABASE_URL: postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab
       AGENT_COLLAB_DEFAULT_AGENT_NAME: matt
-      AGENT_COLLAB_AUTH_TOKEN: ""
     ports:
       - "8060:8060"
     networks:
