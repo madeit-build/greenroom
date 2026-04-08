@@ -197,6 +197,10 @@ async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
 function connect(): void {
   const config = loadConfig();
   console.log(`[bridge] connecting to ${config.websocketUrl} as ${config.agentName}`);
+  console.log(
+    `[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
+    `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`
+  );
   const socket = new WebSocket(config.websocketUrl);
   void writeBridgeState(config, { status: "connecting" });
 
