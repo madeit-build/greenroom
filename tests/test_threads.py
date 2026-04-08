@@ -2,6 +2,8 @@ from pathlib import Path
 import sqlite3
 
 from fastapi.testclient import TestClient
+import agent_collab.main as main_module
+import agent_collab.security as security_module
 
 from agent_collab.mcp_server import _normalize_author
 from agent_collab.main import app
@@ -11,11 +13,35 @@ from agent_collab.ui import render_home_html
 
 def build_client(tmp_path: Path) -> TestClient:
     app.dependency_overrides = {}
-    import agent_collab.main as main_module
 
     main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
     main_module.BRIDGE_DATA_DIR = tmp_path
     return TestClient(app)
+
+
+def test_empty_auth_token_is_treated_as_disabled(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    original_main_token = main_module.AUTH_TOKEN
+    original_security_token = security_module.AUTH_TOKEN
+    main_module.AUTH_TOKEN = None
+    security_module.AUTH_TOKEN = None
+    try:
+        session_response = client.get("/session/config")
+        assert session_response.status_code == 200
+        assert session_response.json()["auth_token_required"] is False
+
+        create_response = client.post(
+            "/threads",
+            json={
+                "topic": "Auth normalization",
+                "summary": "Blank auth env should not require a token header.",
+            },
+            headers={"X-Agent-Name": "matt"},
+        )
+        assert create_response.status_code == 200
+    finally:
+        main_module.AUTH_TOKEN = original_main_token
+        security_module.AUTH_TOKEN = original_security_token
 
 
 def test_thread_lifecycle(tmp_path: Path) -> None:
