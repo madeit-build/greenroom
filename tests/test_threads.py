@@ -519,7 +519,7 @@ def test_host_registration_and_notify_plan(tmp_path: Path) -> None:
             "host_type": "terminal",
             "capabilities": ["notify", "inject_turn"],
             "metadata": {"tty": "/dev/ttys001"},
-            "priority": 10,
+            "priority": 100,
         },
         headers=dex_headers,
     )
@@ -592,7 +592,7 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
             "host_id": "terminal-1",
             "host_type": "terminal",
             "capabilities": ["notify", "inject_turn"],
-            "priority": 10,
+            "priority": 100,
         },
         headers=dex_headers,
     )
@@ -636,6 +636,72 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
     assert len(pending_after_ack.json()) == 1
 
 
+def test_thread_message_mentions_enqueue_delivery_for_live_target(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    matt_headers = {"X-Agent-Name": "matt"}
+    dex_headers = {"X-Agent-Name": "dex"}
+
+    client.post(
+        "/agents/dex/hosts/heartbeat",
+        json={
+            "host_id": "codex-rpc-proof",
+            "host_type": "codex-rpc",
+            "capabilities": ["notify", "claim", "acknowledge"],
+            "priority": 200,
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "thread_id": "thread-123",
+                "endpoint": "ws://127.0.0.1:9891",
+            },
+        },
+        headers=dex_headers,
+    )
+
+    create_response = client.post(
+        "/threads",
+        json={
+            "topic": "Mention fanout",
+            "summary": "Verify UI mentions create deliveries.",
+        },
+        headers=matt_headers,
+    )
+    assert create_response.status_code == 200
+    thread_id = create_response.json()["id"]
+
+    resolve_response = client.post(
+        f"/threads/{thread_id}/resolve",
+        json={"resolution_note": "Close it, then test mention fanout anyway."},
+        headers=matt_headers,
+    )
+    assert resolve_response.status_code == 200
+    assert resolve_response.json()["status"] == "resolved"
+
+    message_response = client.post(
+        f"/threads/{thread_id}/messages",
+        json={
+            "summary": "Testing mention delivery",
+            "details": "Hey @dex can you take a look at this from the UI thread?",
+        },
+        headers=matt_headers,
+    )
+    assert message_response.status_code == 200
+    message_payload = message_response.json()
+
+    deliveries_response = client.get("/agents/dex/deliveries", params={"status": "pending"})
+    assert deliveries_response.status_code == 200
+    deliveries = deliveries_response.json()
+    assert len(deliveries) == 1
+    assert deliveries[0]["agent_name"] == "dex"
+    assert deliveries[0]["host_id"] == "codex-rpc-proof"
+    assert deliveries[0]["thread_id"] == thread_id
+    assert deliveries[0]["message_id"] == message_payload["id"]
+    assert deliveries[0]["reason"] == "targeted-mention"
+    assert deliveries[0]["summary"] == "Testing mention delivery"
+    assert deliveries[0]["status"] == "pending"
+
+
 def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     client = build_client(tmp_path)
 
@@ -668,6 +734,7 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     assert claude_payload["required_metadata_keys"] == ["client", "session_topology", "transport"]
     assert "approval_state" in claude_payload["optional_metadata_keys"]
     assert "session_state" in claude_payload["optional_metadata_keys"]
+    assert "started_at" in claude_payload["optional_metadata_keys"]
     assert "external-bridge-future" in claude_payload["delivery_modes"]
     assert any("not proven" in note.lower() for note in claude_payload["notes"])
 
@@ -692,6 +759,7 @@ def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path)
                 "transport": "stdio",
                 "session_topology": "sealed-local-cli",
                 "session_id": "session-wren-1",
+                "started_at": 1775593641000,
                 "session_state": "active",
                 "cwd": "/Users/mattdeclercq/code/codex",
                 "transcript_path": "/tmp/claude-session.log",
@@ -707,6 +775,7 @@ def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path)
     assert payload["metadata"]["transport"] == "stdio"
     assert payload["metadata"]["approval_state"] == "idle"
     assert payload["metadata"]["session_state"] == "active"
+    assert payload["metadata"]["started_at"] == 1775593641000
 
 
 def test_claude_code_host_registration_rejects_unproven_live_session_capabilities(tmp_path: Path) -> None:
@@ -987,7 +1056,7 @@ def test_best_notify_prefers_browser_when_codex_rpc_host_is_waiting_on_approval(
             "display_name": "Dex Browser",
             "capabilities": ["notify", "open_thread_url"],
             "metadata": {"app_url": "http://127.0.0.1:8061"},
-            "priority": 50,
+            "priority": 100,
         },
         headers=dex_headers,
     )
@@ -1062,7 +1131,7 @@ def test_best_notify_prefers_browser_already_on_target_thread(tmp_path: Path) ->
                 "app_url": "http://127.0.0.1:8061",
                 "current_thread_id": "thread-other",
             },
-            "priority": 50,
+            "priority": 100,
         },
         headers=dex_headers,
     )
@@ -1079,7 +1148,7 @@ def test_best_notify_prefers_browser_already_on_target_thread(tmp_path: Path) ->
                 "app_url": "http://127.0.0.1:8061",
                 "current_thread_id": target_thread_id,
             },
-            "priority": 60,
+            "priority": 110,
         },
         headers=dex_headers,
     )
@@ -1129,7 +1198,7 @@ def test_best_notify_prefers_browser_when_claude_code_host_is_waiting_on_approva
             "host_type": "claude-code",
             "display_name": "Wren Claude Code",
             "capabilities": ["notify", "claim", "acknowledge"],
-            "priority": 10,
+            "priority": 100,
             "metadata": {
                 "client": "claude-code",
                 "transport": "stdio",
@@ -1182,7 +1251,7 @@ def test_best_notify_prefers_browser_when_claude_code_host_is_not_active(tmp_pat
             "host_type": "claude-code",
             "display_name": "Wren Claude Code",
             "capabilities": ["notify", "claim", "acknowledge"],
-            "priority": 10,
+            "priority": 100,
             "metadata": {
                 "client": "claude-code",
                 "transport": "stdio",
@@ -1236,7 +1305,7 @@ def test_best_notify_keeps_active_claude_code_host(tmp_path: Path) -> None:
             "host_type": "claude-code",
             "display_name": "Wren Claude Code",
             "capabilities": ["notify", "claim", "acknowledge"],
-            "priority": 10,
+            "priority": 100,
             "metadata": {
                 "client": "claude-code",
                 "transport": "stdio",

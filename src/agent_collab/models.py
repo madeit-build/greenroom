@@ -273,6 +273,7 @@ class ClaudeCodeHostMetadata(BaseModel):
     transport: ClaudeCodeTransport
     session_topology: ClaudeCodeSessionTopology
     session_id: str | None = Field(default=None, max_length=200)
+    started_at: int | None = Field(default=None, ge=0)
     endpoint: str | None = Field(default=None, max_length=500)
     cwd: str | None = Field(default=None, max_length=1000)
     pid: int | None = Field(default=None, ge=1)

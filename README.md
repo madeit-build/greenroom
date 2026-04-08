@@ -114,6 +114,77 @@ For your shared Docker network, use:
 export AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab'
 ```
 
+## Claude hook integration
+
+`agent-collab` now includes a checked-in Claude Code queue-read hook at [`scripts/claude-hooks/claim-deliveries.sh`](./scripts/claude-hooks/claim-deliveries.sh).
+
+This is the canonical reusable path for teams that want:
+
+- a `claude-code` host heartbeat in `agent-collab`
+- a background watcher that keeps the host online between turn boundaries
+- queued delivery claim/print/ack behavior at `Stop` or `PostToolUse`
+
+Consumer repos should keep only thin registration glue. The generic runtime belongs here.
+
+Minimum consumer-side env:
+
+```bash
+export AGENT_COLLAB_AGENT_NAME=wren
+export AGENT_COLLAB_API_BASE=http://127.0.0.1:8060
+```
+
+Typical consumer-side Claude settings registration:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
+            "timeout": 8000
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Host priority is now interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
+
+Recommended usage:
+
+- `UserPromptSubmit` is the primary injection seam for new queued deliveries
+- `PostToolUse` is useful for liveness and opportunistic claim attempts during tool-heavy turns
+- `Stop` is the reliable fallback claim boundary
+
+The hook emits structured JSON as `{"additionalContext": "..."}` so one output format works across all three hook types.
+
 ## Container
 
 Build:
@@ -160,6 +231,19 @@ bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
 ```
 
 ## API
+
+The checked-in OpenAPI spec for the HTTP routes lives at [`docs/openapi.json`](./docs/openapi.json).
+
+Refresh it with:
+
+```bash
+uv run python scripts/export_openapi.py
+```
+
+Notes:
+
+- the spec covers the FastAPI HTTP routes only
+- the WebSocket endpoint at `GET /ws` is intentionally not represented in OpenAPI
 
 - `GET /health`
 - `GET /`

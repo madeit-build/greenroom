@@ -88,6 +88,7 @@ HOST_CONTRACTS: dict[str, HostContractRecord] = {
             "pid",
             "session_id",
             "session_state",
+            "started_at",
             "transcript_path",
         ],
         delivery_modes=[DELIVERY_MODE_QUEUE_READ, DELIVERY_MODE_EXTERNAL_BRIDGE_FUTURE],

@@ -5,7 +5,7 @@ import {
   CLAUDE_CODE_METADATA_DIR,
   CLAUDE_CODE_METADATA_PATH,
   CLAUDE_CODE_HEARTBEAT_SECONDS,
-  CLAUDE_CODE_HOST_ID,
+  resolveClaudeCodeHostId,
   sendClaudeCodeHeartbeat
 } from "./claude-code.js";
 import {
@@ -39,33 +39,34 @@ class ClaudeCodeRuntime {
 
   private readonly consumeOnce = withInFlightGuard(async (): Promise<void> => {
     try {
-      const delivery = await claimDeliveryForHost(AGENT_NAME, CLAUDE_CODE_HOST_ID);
+      const hostId = await resolveClaudeCodeHostId();
+      const delivery = await claimDeliveryForHost(AGENT_NAME, hostId);
       if (!delivery) {
         return;
       }
 
       try {
-        const packet = await buildDeliveryActionPacketForHost(AGENT_NAME, CLAUDE_CODE_HOST_ID, delivery);
+        const packet = await buildDeliveryActionPacketForHost(AGENT_NAME, hostId, delivery);
         if (!AUTO_ACK) {
           console.log(JSON.stringify({
             ok: true,
             mode: DELIVERY_STATUS_CLAIMED,
-            host_id: CLAUDE_CODE_HOST_ID,
+            host_id: hostId,
             packet
           }));
           return;
         }
 
-        const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, CLAUDE_CODE_HOST_ID, delivery.id);
+        const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, hostId, delivery.id);
         console.log(JSON.stringify({
           ok: true,
           mode: DELIVERY_STATUS_ACKNOWLEDGED,
-          host_id: CLAUDE_CODE_HOST_ID,
+          host_id: hostId,
           packet,
           delivery: acknowledged
         }));
       } catch (error) {
-        await releaseDeliveryForHost(AGENT_NAME, CLAUDE_CODE_HOST_ID, delivery.id);
+        await releaseDeliveryForHost(AGENT_NAME, hostId, delivery.id);
         throw error;
       }
     } catch (error) {

@@ -93,6 +93,7 @@ class CollaborationStoreProtocol(Protocol):
         request: HostHeartbeatRequest,
     ) -> HostRegistrationRecord: ...
     def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]: ...
+    def known_agent_names(self) -> set[str]: ...
     def enqueue_agent_notification(
         self,
         *,
@@ -935,11 +936,16 @@ class CollaborationStore:
         if agent_name is not None:
             query += " WHERE agent_name = ?"
             params.append(agent_name)
-        query += " ORDER BY agent_name ASC, priority ASC, last_seen_at DESC"
+        query += " ORDER BY agent_name ASC, priority DESC, last_seen_at DESC"
         with self._connect() as connection:
             self._ensure_columns(connection)
             rows = connection.execute(query, params).fetchall()
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
+
+    def known_agent_names(self) -> set[str]:
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            return self._known_agent_names(connection)
 
     def enqueue_agent_notification(
         self,

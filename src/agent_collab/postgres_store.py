@@ -788,12 +788,17 @@ class PostgresCollaborationStore:
         if agent_name is not None:
             query += " WHERE agent_name = %s"
             params.append(agent_name)
-        query += " ORDER BY agent_name ASC, priority ASC, last_seen_at DESC"
+        query += " ORDER BY agent_name ASC, priority DESC, last_seen_at DESC"
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(query, params)
                 rows = cursor.fetchall()
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
+
+    def known_agent_names(self) -> set[str]:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                return self._known_agent_names(cursor)
 
     def enqueue_agent_notification(
         self,

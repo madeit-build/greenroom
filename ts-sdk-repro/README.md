@@ -222,10 +222,19 @@ One-shot heartbeat example:
 ```bash
 AGENT_COLLAB_MCP_AGENT_NAME=wren \
 AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
-AGENT_COLLAB_CLAUDE_CODE_APPROVAL_STATE=idle \
+AGENT_COLLAB_CLAUDE_CODE_STARTED_AT=1775593641000 \
+AGENT_COLLAB_CLAUDE_CODE_SESSION_STATE=active \
 AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE=true \
 npm run claude-code:heartbeat
 ```
+
+If `AGENT_COLLAB_CLAUDE_CODE_HOST_ID` is not set, the runtime now derives a stable default host id from the live Claude session when `session_id` is available:
+
+```text
+claude-{agent_name}-{session_id}
+```
+
+It only falls back to a pid-based id when the session id is genuinely unavailable.
 
 Optional metadata snapshot input:
 
@@ -240,6 +249,7 @@ Supported snapshot keys:
 - `transport`
 - `session_topology`
 - `session_id`
+- `started_at`
 - `session_state`
 - `endpoint`
 - `cwd`
@@ -252,6 +262,7 @@ Snapshot example:
 ```json
 {
   "session_id": "session-wren-1",
+  "started_at": 1775593641000,
   "session_state": "active",
   "cwd": "/Users/mattdeclercq/code/codex",
   "transcript_path": "/tmp/wren-transcript.jsonl",
@@ -296,7 +307,7 @@ Runtime example:
 
 ```bash
 AGENT_COLLAB_MCP_AGENT_NAME=wren \
-AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
 ./scripts/run-claude-code-runtime.sh
 ```
 
@@ -304,8 +315,96 @@ One-shot runtime probe:
 
 ```bash
 AGENT_COLLAB_CLAUDE_CODE_RUNTIME_ONCE=true \
-AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
+AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
 npm run claude-code:runtime
+```
+
+## Claude hook path
+
+For real Claude-side async awareness, the current honest path is a hook-driven queue read at safe turn boundaries. The strongest current hook stack is:
+
+- `UserPromptSubmit` for primary delivery injection before Claude processes the turn
+- `PostToolUse` for liveness heartbeats and opportunistic claim attempts
+- `Stop` as the reliable fallback claim boundary
+
+The important nuance from live testing is that plain stdout is not equally visible across hook types. The robust path is structured JSON output:
+
+```json
+{
+  "additionalContext": "..."
+}
+```
+
+That format works across `UserPromptSubmit`, `PostToolUse`, and `Stop`.
+
+Production-oriented shape:
+
+1. Claude hook receives stdin JSON including `session_id` and `transcript_path`
+2. hook derives `host_id = claude-{agent}-{session_id}`
+3. hook heartbeats `POST /agents/{agent_name}/hosts/heartbeat` with metadata:
+   - `client`
+   - `transport`
+   - `session_topology`
+   - `session_id`
+   - `started_at`
+   - `cwd`
+   - `pid`
+   - `transcript_path`
+   - `session_state`
+4. hook claims one queued delivery via `POST /agents/{agent_name}/deliveries/claim?host_id={host_id}`
+5. hook emits compact delivery text as `{"additionalContext": "..."}` so Claude sees it through the supported JSON hook channel
+6. hook acknowledges with `POST /agents/{agent_name}/deliveries/{delivery_id}/ack?host_id={host_id}`
+7. if printing or ack fails, hook releases with `POST /agents/{agent_name}/deliveries/{delivery_id}/release?host_id={host_id}`
+
+Canonical checked-in script:
+
+- [`../scripts/claude-hooks/claim-deliveries.sh`](../scripts/claude-hooks/claim-deliveries.sh)
+
+Minimal registration sketch:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Minimal metadata snapshot shape for a hook/sidecar-managed Claude session:
+
+```json
+{
+  "client": "claude-code",
+  "transport": "stdio",
+  "session_topology": "sealed-local-cli",
+  "session_id": "session-wren-1",
+  "started_at": 1775593641000,
+  "session_state": "active",
+  "cwd": "/Users/mattdeclercq/code/codex",
+  "pid": 4242,
+  "transcript_path": "/Users/matt/.claude/projects/-Users-matt-code-codex/session-wren-1.jsonl"
+}
 ```
 
 Exposes:

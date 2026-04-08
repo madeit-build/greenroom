@@ -23,7 +23,6 @@ import type {
 } from "./types.js";
 
 export const CLAUDE_CODE_HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_SECONDS", 30);
-export const CLAUDE_CODE_HOST_ID = process.env.AGENT_COLLAB_CLAUDE_CODE_HOST_ID ?? `claude-code-${AGENT_NAME}-${process.pid}`;
 export const CLAUDE_CODE_DISPLAY_NAME = process.env.AGENT_COLLAB_CLAUDE_CODE_DISPLAY_NAME ?? `${AGENT_NAME} Claude Code`;
 export const CLAUDE_CODE_PRIORITY = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PRIORITY", 120);
 export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ?? DEFAULT_CLAUDE_CODE_CLIENT;
@@ -67,6 +66,7 @@ async function loadClaudeCodeMetadataSnapshot(): Promise<Partial<ClaudeCodeHostM
     transport: asString(parsed.transport) as ClaudeCodeTransport | undefined,
     session_topology: asString(parsed.session_topology) as ClaudeCodeSessionTopology | undefined,
     session_id: asString(parsed.session_id),
+    started_at: asInteger(parsed.started_at),
     endpoint: asString(parsed.endpoint),
     cwd: asString(parsed.cwd),
     pid: asInteger(parsed.pid),
@@ -88,6 +88,7 @@ export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata>
       ?? snapshot.session_topology
       ?? CLAUDE_CODE_SESSION_TOPOLOGY,
     session_id: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_ID") ?? snapshot.session_id,
+    started_at: optionalIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_STARTED_AT") ?? snapshot.started_at,
     endpoint: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_ENDPOINT") ?? snapshot.endpoint,
     cwd: optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_CWD") ?? snapshot.cwd ?? process.cwd(),
     pid: optionalIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PID") ?? snapshot.pid ?? process.pid,
@@ -97,6 +98,23 @@ export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata>
     session_state: (optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_SESSION_STATE") as ClaudeCodeSessionState | undefined)
       ?? snapshot.session_state
   };
+}
+
+export function buildClaudeCodeHostId(sessionId: string | undefined, pid: number | undefined): string {
+  if (sessionId) {
+    return `claude-${AGENT_NAME}-${sessionId}`;
+  }
+  return `claude-code-${AGENT_NAME}-${pid ?? process.pid}`;
+}
+
+export async function resolveClaudeCodeHostId(): Promise<string> {
+  const explicitHostId = optionalStringEnv("AGENT_COLLAB_CLAUDE_CODE_HOST_ID");
+  if (explicitHostId) {
+    return explicitHostId;
+  }
+
+  const metadata = await buildClaudeCodeMetadata();
+  return buildClaudeCodeHostId(metadata.session_id, metadata.pid);
 }
 
 function defaultClaudeCodeCapabilities(): HostCapability[] {
@@ -116,11 +134,12 @@ export function parseClaudeCodeCapabilities(): HostCapability[] {
 
 export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord> {
   const metadata = await buildClaudeCodeMetadata();
+  const hostId = await resolveClaudeCodeHostId();
   return apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify({
-      host_id: CLAUDE_CODE_HOST_ID,
+      host_id: hostId,
       host_type: HOST_TYPE_CLAUDE_CODE,
       display_name: CLAUDE_CODE_DISPLAY_NAME,
       capabilities: parseClaudeCodeCapabilities(),
@@ -140,6 +159,7 @@ export function buildClaudeCodeHeartbeatPayload(record: HostRegistrationRecord):
     session_id: record.metadata["session_id"] ?? null,
     approval_state: record.metadata["approval_state"] ?? null,
     session_state: record.metadata["session_state"] ?? null,
+    started_at: record.metadata["started_at"] ?? null,
     transcript_path: record.metadata["transcript_path"] ?? null,
     cwd: record.metadata["cwd"] ?? null,
     last_seen_at: record.last_seen_at

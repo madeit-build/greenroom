@@ -171,6 +171,7 @@ export type ClaudeCodeHostMetadata = {
   transport: ClaudeCodeTransport;
   session_topology: ClaudeCodeSessionTopology;
   session_id?: string;
+  started_at?: number;
   endpoint?: string;
   cwd?: string;
   pid?: number;

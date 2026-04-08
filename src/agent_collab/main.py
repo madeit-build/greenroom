@@ -47,6 +47,7 @@ from agent_collab.models import (
     ThreadReadCursorRecord,
     ThreadRecord,
 )
+from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import require_agent_identity
 from agent_collab.store import CollaborationStore, CollaborationStoreProtocol, InvalidThreadReferenceError
@@ -450,7 +451,34 @@ async def add_message(
     detail = store.get_thread_detail(thread_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
+    mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
+    targets = resolve_attention_targets(
+        author=message.author,
+        mentions=mentions,
+        has_broadcast=has_broadcast,
+        candidate_agents=store.known_agent_names(),
+    )
+    created_deliveries: list[AgentDeliveryRecord] = []
+    for target_agent_name, reason in targets.items():
+        _, deliveries = store.enqueue_agent_notification(
+            agent_name=target_agent_name,
+            request=NotifyAgentRequest(
+                reason=reason,
+                summary=message.summary or f"New message in thread: {detail.thread.topic}",
+                details=message.details,
+                action_requested=message.action_requested,
+                thread_id=thread_id,
+                message_id=message.id,
+                required_capabilities=["claim", "acknowledge"],
+                fanout="best",
+            ),
+            ttl_seconds=PRESENCE_TTL_SECONDS,
+            claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
+        )
+        created_deliveries.extend(deliveries)
     await broadcast_message_created(detail.thread, message)
+    if created_deliveries:
+        await broadcast_delivery_change()
     return message
 
 
