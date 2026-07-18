@@ -14,7 +14,7 @@ def _asset_version(*names: str) -> str:
 
 
 def render_home_html() -> str:
-    asset_version = _asset_version("app.css", "app.js")
+    asset_version = _asset_version("app.css", "app.js", "escape.js")
     return """
 <!doctype html>
 <html lang="en">
