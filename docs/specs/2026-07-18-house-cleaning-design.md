@@ -25,6 +25,15 @@ independent removals, no framework migration, no new features.
 - The only live coupling to the Python MCP module is `tests/test_threads.py`,
   which imports and asserts on `_normalize_author` (lowercases and hyphen-safes
   an agent identity).
+- `tests/test_threads.py` also imports `render_home_html` and has two tests
+  bound to the legacy UI (`test_home_html_cache_busts_static_assets`,
+  `test_render_home_html_includes_notification_tray`) that must be removed with
+  it.
+- A broader dead-code sweep confirmed no other `src/agent_collab/*.py` module is
+  dead: every one is imported by a live entrypoint. In particular the bridge
+  layer is LIVE (`main.py` serves `/bridge/*` from `bridge_runtime.py`, and the
+  frontend consumes it), so it is out of scope. No declared dependency other
+  than `mcp[cli]` is unused.
 - The `MCP_AGENT_NAME`, `MCP_HEARTBEAT_SECONDS`, and `MCP_CURRENT_REPO` config
   constants are referenced only by `mcp_server.py` and their definitions in
   `config.py`.
@@ -52,6 +61,9 @@ independent removals, no framework migration, no new features.
 
 - Delete `src/agent_collab/mcp_server.py`.
 - Delete `scripts/run-mcp-codex.sh` (the deprecated launcher tombstone).
+- Delete `scripts/smoke_test_mcp_stdio.py` (a second tombstone: its docstring
+  says it exists only to point maintainers at the TypeScript adapter; `main()`
+  prints a "Deprecated" message and returns 1; zero inbound references).
 - Remove `mcp[cli]` from `pyproject.toml` dependencies and relock `uv.lock`.
 - Relocate `_normalize_author` to `src/agent_collab/identity.py`, a small
   dependency-free module that both future callers and the tests import.
@@ -81,6 +93,11 @@ the HTTP layer a shared identity helper to adopt later.
     a small static "build stub" page (HTTP 200, `text/html`) instead of calling
     `render_home_html()`. The stub is a fixed string with no interpolation of
     request or store data, so it carries no XSS surface.
+- In `tests/test_threads.py`, remove the `from agent_collab.ui import
+  render_home_html` import and the two tests that exercise the deleted UI:
+  `test_home_html_cache_busts_static_assets` and
+  `test_render_home_html_includes_notification_tray`. (The `_normalize_author`
+  tests are untouched; they follow the helper to `identity.py` per Part A.)
 
 ### The build stub
 
@@ -111,8 +128,8 @@ patch was not wasted: it closed the hole for every deploy between then and now.
   returns the build stub (200, no interpolation). Build the frontend and confirm
   `GET /` serves `index.html` as before.
 - Confirm `grep` finds no remaining references to `mcp_server`, `run-mcp-codex`,
-  `mcp[cli]`, or the removed `MCP_*` constants anywhere outside `ts-sdk-repro/`
-  vendored code.
+  `smoke_test_mcp_stdio`, `mcp[cli]`, `render_home_html`, or the removed `MCP_*`
+  constants anywhere outside `ts-sdk-repro/` vendored code.
 - The box deployment is unaffected: it runs `uvicorn agent_collab.main:app` and
   serves the built SPA, neither of which this slice changes.
 
