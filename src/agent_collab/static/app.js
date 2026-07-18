@@ -1,3 +1,5 @@
+import { escapeHtml } from "./escape.js";
+
 marked.use({ breaks: true, gfm: true });
 
 function md(text) {
@@ -173,11 +175,11 @@ function renderPresence(records) {
     article.className = "presence-card";
     article.innerHTML = `
       <div class="presence-main">
-        <div class="avatar">${avatar}</div>
+        <div class="avatar">${escapeHtml(avatar)}</div>
         <div>
-          <div>${record.agent_name}</div>
-          <div class="presence-status ${record.status}">
-            ${record.status} via ${record.client_type}${record.current_branch ? ` • ${record.current_branch}` : ""}
+          <div>${escapeHtml(record.agent_name)}</div>
+          <div class="presence-status ${escapeHtml(record.status)}">
+            ${escapeHtml(record.status)} via ${escapeHtml(record.client_type)}${record.current_branch ? ` • ${escapeHtml(record.current_branch)}` : ""}
           </div>
         </div>
       </div>
@@ -504,7 +506,7 @@ function buildThreadSection(title, threads, { emptyCopy = "", collapsed = false,
     statusLine.className = "thread-status-line";
     statusLine.innerHTML = `
       <div class="thread-status-copy">
-        <span class="eyebrow">${thread.status}</span>
+        <span class="eyebrow">${escapeHtml(thread.status)}</span>
         ${thread.parent_thread_id ? '<span class="pill">follow-up</span>' : ""}
         <span class="pill workflow-pill workflow-${workflow.tone}">${workflow.label}</span>
         ${thread.has_action_requested && thread.status === "open" ? '<span class="pill thread-action-pill">action</span>' : ""}
@@ -675,7 +677,7 @@ function buildArtifactRow(artifacts) {
     chip.title = artifact;
     chip.innerHTML = `
       <span class="artifact-chip-kind">${artifactKindLabel(artifact)}</span>
-      <span class="artifact-chip-label">${artifact}</span>
+      <span class="artifact-chip-label">${escapeHtml(artifact)}</span>
     `;
     if (href) {
       chip.href = href;
@@ -745,34 +747,34 @@ function renderThreadHeader(thread) {
     `;
     return;
   }
-  const tags = (thread.tags || []).map((tag) => `<span class="pill">${tag}</span>`).join("");
+  const tags = (thread.tags || []).map((tag) => `<span class="pill">${escapeHtml(tag)}</span>`).join("");
   const workflow = workflowSignalForThread(thread);
   const followUpMeta = thread.parent_thread_id
-    ? `<span class="pill">follow-up</span><span class="pill">parent ${thread.parent_thread_id.slice(0, 8)}</span>`
+    ? `<span class="pill">follow-up</span><span class="pill">parent ${escapeHtml(thread.parent_thread_id.slice(0, 8))}</span>`
     : "";
   const parentContext = state.parentContext
     ? `
       <div class="thread-context">
-        <a class="thread-context-link" href="${buildThreadPath(state.parentContext.thread.id, state.parentContext.sourceMessage?.id || null)}">
-          Source thread: ${state.parentContext.thread.topic}
+        <a class="thread-context-link" href="${escapeHtml(buildThreadPath(state.parentContext.thread.id, state.parentContext.sourceMessage?.id || null))}">
+          Source thread: ${escapeHtml(state.parentContext.thread.topic)}
         </a>
         ${state.parentContext.sourceMessage
-      ? `<div class="thread-context-copy">From message: ${summarizeText(state.parentContext.sourceMessage.summary || state.parentContext.sourceMessage.details)}</div>`
+      ? `<div class="thread-context-copy">From message: ${escapeHtml(summarizeText(state.parentContext.sourceMessage.summary || state.parentContext.sourceMessage.details))}</div>`
       : ""
     }
       </div>
     `
     : "";
   els.threadHeader.innerHTML = `
-    <div class="eyebrow">${thread.status}</div>
-    <h2>${thread.topic}</h2>
-    <p class="subtle">${thread.summary}</p>
+    <div class="eyebrow">${escapeHtml(thread.status)}</div>
+    <h2>${escapeHtml(thread.topic)}</h2>
+    <p class="subtle">${escapeHtml(thread.summary)}</p>
     <div class="thread-meta">
-      <span class="pill">${thread.created_by}</span>
-      ${thread.repo ? `<span class="pill">${thread.repo}</span>` : ""}
-      ${thread.branch ? `<span class="pill">${thread.branch}</span>` : ""}
+      <span class="pill">${escapeHtml(thread.created_by)}</span>
+      ${thread.repo ? `<span class="pill">${escapeHtml(thread.repo)}</span>` : ""}
+      ${thread.branch ? `<span class="pill">${escapeHtml(thread.branch)}</span>` : ""}
       <span class="pill workflow-pill workflow-${workflow.tone}">${workflow.label}</span>
-      ${thread.last_message_author ? `<span class="pill">last reply ${thread.last_message_author}</span>` : ""}
+      ${thread.last_message_author ? `<span class="pill">last reply ${escapeHtml(thread.last_message_author)}</span>` : ""}
       ${followUpMeta}
       ${tags}
     </div>
@@ -896,12 +898,12 @@ function renderTimeline(thread, messages) {
     .map((milestone, index) => {
       const active = milestone.targetMessageId && milestone.targetMessageId === state.targetMessageId ? " timeline-item-active" : "";
       return `
-        <button type="button" class="timeline-item timeline-${milestone.kind}${active}" data-index="${index}" data-target-message-id="${milestone.targetMessageId || ""}">
+        <button type="button" class="timeline-item timeline-${milestone.kind}${active}" data-index="${index}" data-target-message-id="${escapeHtml(milestone.targetMessageId || "")}">
           <div class="timeline-marker"></div>
           <div class="timeline-body">
             <div class="timeline-kind">${milestone.kind}</div>
-            <div class="timeline-title">${milestone.title}</div>
-            <div class="timeline-copy">${milestone.copy || ""}</div>
+            <div class="timeline-title">${escapeHtml(milestone.title)}</div>
+            <div class="timeline-copy">${escapeHtml(milestone.copy || "")}</div>
             <div class="timeline-time">${new Date(milestone.at).toLocaleString()}</div>
           </div>
         </button>
@@ -937,9 +939,9 @@ function buildMessageArticle(message) {
   article.innerHTML = `
     <div class="message-head">
       <div class="message-author">
-        <div class="avatar ${message.author}">${avatar}</div>
+        <div class="avatar ${escapeHtml(message.author)}">${escapeHtml(avatar)}</div>
         <div class="message-author-labels">
-          <div class="message-author-name">${message.author}</div>
+          <div class="message-author-name">${escapeHtml(message.author)}</div>
         </div>
       </div>
       <div class="message-tools">
@@ -949,7 +951,7 @@ function buildMessageArticle(message) {
         <div class="message-time">${timestamp}</div>
       </div>
     </div>
-    <summary class="${message.summary ? "" : "message-summary-empty"}">${message.summary || "No summary"}</summary>
+    <summary class="${message.summary ? "" : "message-summary-empty"}">${escapeHtml(message.summary || "No summary")}</summary>
   `;
 
   article.querySelector(".message-copy-note").onclick = () => {
