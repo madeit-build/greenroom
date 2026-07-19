@@ -1,15 +1,12 @@
 // Pure selectors ported from the Vue app's useAgentCollabWorkspace.ts
-// composable. Seam-local per the plan (Integration promotes any selector a
-// second seam also needs, e.g. workflowSignal is duplicated in Seam A).
+// composable. workflowSignal was duplicated in the inbox seam (Seam A); it
+// now lives in `@/lib/selectors` and is re-exported here so this seam's
+// existing imports (ThreadWorkspace.tsx, this file's own tests) don't change.
 import { parseExplicitMentions } from "@/lib/mentions";
-import type {
-  DecisionLens,
-  DecisionLensSummary,
-  MessageIntentChip,
-  MessageRecord,
-  ThreadRecord,
-  WorkflowTone,
-} from "@/types";
+import { workflowSignal } from "@/lib/selectors";
+import type { DecisionLens, DecisionLensSummary, MessageIntentChip, MessageRecord } from "@/types";
+
+export { workflowSignal };
 
 export function combinedMessageText(message: MessageRecord): string {
   return `${message.summary || ""}\n${message.details || ""}\n${message.action_requested || ""}`;
@@ -172,24 +169,6 @@ export function decisionLensSummary(lens: DecisionLens, count: number): Decision
         emptyCopy: "No messages in this thread yet.",
       };
   }
-}
-
-export function workflowSignal(thread: ThreadRecord, currentAgentName: string): { label: string; tone: WorkflowTone } {
-  const actor = (thread.last_message_author || thread.created_by || "").toLowerCase();
-  const mine = currentAgentName.trim().toLowerCase();
-  if (thread.status !== "open") {
-    return { label: "resolved", tone: "muted" };
-  }
-  if (thread.has_action_requested) {
-    if (mine && actor && actor !== mine) {
-      return { label: "needs my input", tone: "mine" };
-    }
-    return { label: "needs follow-up", tone: "theirs" };
-  }
-  if (mine && actor === mine) {
-    return { label: "with others", tone: "muted" };
-  }
-  return { label: "active", tone: "muted" };
 }
 
 export function normalizedArtifacts(value: string): string[] {

@@ -1,32 +1,16 @@
 // Ported verbatim from the Vue app's `useAgentCollabWorkspace.ts` composable
 // (workflowSignal, filteredThreads) and `ThreadInboxPane.vue` (mentionBadges).
-import type { MessageIntentTone, ThreadRecord, ViewMode, WorkflowTone } from "@/types";
+// workflowSignal itself now lives in `@/lib/selectors` (shared with the
+// workspace seam) and is re-exported here so existing consumers/imports in
+// this seam don't need to change.
+import type { MessageIntentTone, ThreadRecord, ViewMode } from "@/types";
+import { workflowSignal } from "@/lib/selectors";
+
+export { workflowSignal };
 
 export interface MentionBadge {
   label: string;
   tone: MessageIntentTone;
-}
-
-export function workflowSignal(
-  thread: ThreadRecord,
-  currentAgentName: string,
-): { label: string; tone: WorkflowTone } {
-  const actor = (thread.last_message_author || thread.created_by || "").toLowerCase();
-  const mine = currentAgentName.trim().toLowerCase();
-
-  if (thread.status !== "open") {
-    return { label: "resolved", tone: "muted" };
-  }
-  if (thread.has_action_requested) {
-    if (mine && actor && actor !== mine) {
-      return { label: "needs my input", tone: "mine" };
-    }
-    return { label: "needs follow-up", tone: "theirs" };
-  }
-  if (mine && actor === mine) {
-    return { label: "with others", tone: "muted" };
-  }
-  return { label: "active", tone: "muted" };
 }
 
 export function mentionBadges(thread: ThreadRecord, currentAgentName: string): MentionBadge[] {
