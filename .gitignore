@@ -8,4 +8,6 @@ docs/wip-notes.md
 node_modules/
 frontend/dist/
 ts-sdk-repro/dist/
+*.tsbuildinfo
+frontend/.vitest-localstorage.db*
 .DS_Store
