@@ -5,10 +5,9 @@ from fastapi.testclient import TestClient
 import agent_collab.main as main_module
 import agent_collab.security as security_module
 
-from agent_collab.mcp_server import _normalize_author
+from agent_collab.identity import _normalize_author
 from agent_collab.main import app
 from agent_collab.store import CollaborationStore
-from agent_collab.ui import render_home_html
 
 
 def build_client(tmp_path: Path) -> TestClient:
@@ -472,11 +471,16 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
     }
 
 
-def test_home_html_cache_busts_static_assets() -> None:
-    html = render_home_html()
+def test_home_returns_build_stub_when_dist_absent(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "FRONTEND_DIST_DIR", tmp_path)
+    client = TestClient(app)
 
-    assert '<link rel="stylesheet" href="/static/app.css?v=' in html
-    assert '<script type="module" src="/static/app.js?v=' in html
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "has not been built" in response.text
+    assert "npm run build" in response.text
+    assert 'id="notification-tray"' not in response.text
 
 
 def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
@@ -764,10 +768,6 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     assert "external-bridge-future" in claude_payload["delivery_modes"]
     assert any("not proven" in note.lower() for note in claude_payload["notes"])
 
-
-def test_render_home_html_includes_notification_tray() -> None:
-    html = render_home_html()
-    assert 'id="notification-tray"' in html
 
 
 def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path) -> None:
