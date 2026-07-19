@@ -1,0 +1,18 @@
+:root {
+  --grid-line: rgba(15, 23, 42, 0.045);
+  --surface: rgba(255, 255, 255, 0.8);
+  --surface-control: rgba(255, 255, 255, 0.7);
+  --surface-control-hover: rgba(255, 255, 255, 0.92);
+  --border: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.2);
+}
+body {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.mention-token { font-weight: 600; }
+.mention-token.broadcast { color: #475569; }
+.mention-token.targeted { color: #0f172a; text-decoration: underline; }
