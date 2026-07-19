@@ -308,8 +308,14 @@ Expected: PASS (38 passed — two UI tests removed, one stub test added).
 
 - [ ] **Step 9: Commit**
 
+Stage only the files this task touched — never `git add -A`, because the repo
+has pre-existing untracked strays (`package-lock.json`,
+`ts-sdk-repro/claude-channel.mcp.example.json`,
+`ts-sdk-repro/src/delivery-output.ts`) that must NOT be committed.
+
 ```bash
-git add -A
+git add src/agent_collab/main.py tests/test_threads.py
+git rm src/agent_collab/ui.py src/agent_collab/static/app.js src/agent_collab/static/app.css src/agent_collab/static/escape.js
 git commit -m "chore: retire legacy static fallback UI, serve a build stub instead"
 ```
 
@@ -362,8 +368,12 @@ Expected: first command no output; suite PASS (38 passed).
 
 - [ ] **Step 6: Commit**
 
+The `git rm` in Step 2 already staged the two deletions. Do NOT `git add -A`
+(the untracked strays must not be committed; `package-lock.json` was removed in
+Step 3, and `delivery-output.ts` stays untracked). Commit only the staged
+deletions:
+
 ```bash
-git add -A
 git commit -m "chore: delete orphaned ts-sdk launcher shells"
 ```
 
