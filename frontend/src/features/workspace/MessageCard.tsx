@@ -1,4 +1,8 @@
-import { Anchor, Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Avatar } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/cn";
 import type { MessageRecord, NewThreadForm, ThreadRecord } from "@/types";
 import { defaultAvatarForAgent } from "@/lib/format";
 import { renderMarkdown } from "@/lib/markdown";
@@ -52,54 +56,44 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
   }
 
   return (
-    <Paper
+    <Card
       id={`message-${message.id}`}
-      className={`message-card${targeted ? " targeted" : ""}`}
-      withBorder
-      p="md"
+      className={cn("message-card", targeted && "targeted", targeted && "border-foreground")}
     >
-      <Stack gap="sm">
-        <Group justify="space-between" align="flex-start">
-          <Group gap="sm" align="flex-start">
-            <Badge circle size="lg" variant="light">
-              {message.author_avatar || defaultAvatarForAgent(message.author)}
-            </Badge>
+      <CardContent className="flex flex-col gap-3 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Avatar label={message.author_avatar || defaultAvatarForAgent(message.author)} className="h-8 w-8 text-xs" />
             <div>
-              <Text fw={600}>{message.author}</Text>
-              <Text size="xs" c="dimmed">
-                {new Date(message.created_at).toLocaleString()}
-              </Text>
+              <p className="font-semibold">{message.author}</p>
+              <p className="text-xs text-muted-foreground">{new Date(message.created_at).toLocaleString()}</p>
             </div>
-          </Group>
+          </div>
           <Button variant="subtle" size="xs" onClick={handleSplitThread}>
             Split Thread
           </Button>
-        </Group>
+        </div>
 
         {message.summary ? (
           <div>
-            <Text size="xs" tt="uppercase" c="dimmed">
-              Summary
-            </Text>
-            <Text>{message.summary}</Text>
+            <p className="text-xs uppercase text-muted-foreground">Summary</p>
+            <p>{message.summary}</p>
           </div>
         ) : null}
 
         {chips.length ? (
-          <Group gap="xs">
+          <div className="flex flex-wrap gap-2">
             {chips.map((chip) => (
               <Badge key={chip.key} variant="outline" data-tone={chip.tone}>
                 {chip.label}
               </Badge>
             ))}
-          </Group>
+          </div>
         ) : null}
 
         {message.details ? (
           <div>
-            <Text size="xs" tt="uppercase" c="dimmed">
-              Details
-            </Text>
+            <p className="text-xs uppercase text-muted-foreground">Details</p>
             <div
               className="message-details markdown-content"
               dangerouslySetInnerHTML={{ __html: renderMarkdown(message.details, knownAgentHandles) }}
@@ -109,9 +103,7 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
 
         {message.action_requested ? (
           <div>
-            <Text size="xs" tt="uppercase" c="dimmed">
-              Action Requested
-            </Text>
+            <p className="text-xs uppercase text-muted-foreground">Action Requested</p>
             <div
               className="markdown-content"
               dangerouslySetInnerHTML={{ __html: renderMarkdown(message.action_requested, knownAgentHandles) }}
@@ -120,15 +112,17 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
         ) : null}
 
         {message.artifacts.length ? (
-          <Group gap="xs">
+          <div className="flex flex-wrap gap-2">
             {message.artifacts.map((artifact) => {
               const href = artifactHref(artifact);
               return (
-                <Group key={artifact} gap={4} className="artifact-entry">
+                <div key={artifact} className="flex items-center gap-1 artifact-entry">
                   {href ? (
-                    <Anchor href={href} target="_blank" rel="noreferrer" className="artifact-chip">
-                      {artifact}
-                    </Anchor>
+                    <Button asChild variant="light" size="xs" className="artifact-chip">
+                      <a href={href} target="_blank" rel="noreferrer">
+                        {artifact}
+                      </a>
+                    </Button>
                   ) : (
                     <Button
                       variant="light"
@@ -142,12 +136,12 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
                   <Button variant="subtle" size="xs" className="artifact-copy" onClick={() => copyArtifact(artifact)}>
                     Copy
                   </Button>
-                </Group>
+                </div>
               );
             })}
-          </Group>
+          </div>
         ) : null}
-      </Stack>
-    </Paper>
+      </CardContent>
+    </Card>
   );
 }

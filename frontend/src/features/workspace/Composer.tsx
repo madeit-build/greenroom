@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Group, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import type { MessageForm } from "@/types";
 import { activeMentionQuery, mentionableHandles } from "@/lib/mentions";
 import { useSendMessage } from "@/lib/api/mutations";
@@ -106,19 +108,17 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
   }
 
   return (
-    <Stack gap="sm" className="composer">
+    <div className="composer flex flex-col gap-3">
       <div>
-        <Text size="xs" tt="uppercase" c="dimmed">
-          Structured Update
-        </Text>
-        <Text fw={600}>Keep the thread readable.</Text>
+        <p className="text-xs uppercase text-muted-foreground">Structured Update</p>
+        <p className="font-semibold">Keep the thread readable.</p>
       </div>
 
-      <Stack gap="xs" className="mention-composer">
-        <Text size="xs" c="dimmed">
+      <div className="mention-composer flex flex-col gap-2">
+        <p className="text-xs text-muted-foreground">
           Use explicit handles for pokes: @agent, @all, @here.
-        </Text>
-        <Group gap="xs">
+        </p>
+        <div className="flex flex-wrap gap-2">
           {mentionOptions.map((option) => (
             <Button
               key={option.label}
@@ -131,12 +131,10 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
               {option.label}
             </Button>
           ))}
-        </Group>
+        </div>
         {activeSuggestions.length ? (
-          <Group gap="xs">
-            <Text size="xs" c="dimmed">
-              Suggestions
-            </Text>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-muted-foreground">Suggestions</p>
             {activeSuggestions.map((option) => (
               <Button
                 key={`${activeField}-${option.label}`}
@@ -148,12 +146,12 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
                 {option.label}
               </Button>
             ))}
-          </Group>
+          </div>
         ) : null}
-      </Stack>
+      </div>
 
-      <Group grow>
-        <TextInput
+      <div className="grid grid-cols-2 gap-3">
+        <Input
           ref={summaryRef}
           name="message-summary"
           placeholder="summary"
@@ -161,7 +159,7 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
           onFocus={() => setActiveField("summary")}
           onChange={(event) => updateField("summary", event.currentTarget.value)}
         />
-        <TextInput
+        <Input
           ref={actionRef}
           name="message-action"
           placeholder="action requested"
@@ -169,7 +167,7 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
           onFocus={() => setActiveField("action")}
           onChange={(event) => updateField("action", event.currentTarget.value)}
         />
-      </Group>
+      </div>
 
       <Textarea
         ref={detailsRef}
@@ -181,21 +179,21 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
         onChange={(event) => updateField("details", event.currentTarget.value)}
       />
 
-      <TextInput
+      <Input
         name="message-artifacts"
         placeholder="artifacts comma-separated"
         value={messageForm.artifacts}
         onChange={(event) => updateField("artifacts", event.currentTarget.value)}
       />
 
-      <Group justify="flex-end">
+      <div className="flex justify-end gap-2">
         <Button variant="subtle" onClick={handleClear}>
           Clear
         </Button>
-        <Button onClick={handleSend} loading={sendMessage.isPending}>
+        <Button onClick={handleSend} disabled={sendMessage.isPending}>
           Send Update
         </Button>
-      </Group>
-    </Stack>
+      </div>
+    </div>
   );
 }

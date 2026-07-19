@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { Badge, Button, Group, Stack, Text, Title } from "@mantine/core";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { relativeTime } from "@/lib/format";
 import { useThread } from "@/lib/api/queries";
 import { useResolveThread } from "@/lib/api/mutations";
@@ -48,10 +49,10 @@ export function ThreadWorkspace() {
 
   if (!thread) {
     return (
-      <Stack align="center" justify="center" className="empty-state large" py="xl">
-        <Text fw={700}>No thread selected.</Text>
-        <Text c="dimmed">Pick a thread from the inbox or start a new one.</Text>
-      </Stack>
+      <div className="empty-state large flex flex-col items-center justify-center gap-2 py-16">
+        <p className="font-bold">No thread selected.</p>
+        <p className="text-muted-foreground">Pick a thread from the inbox or start a new one.</p>
+      </div>
     );
   }
 
@@ -66,43 +67,37 @@ export function ThreadWorkspace() {
   }
 
   return (
-    <Stack gap="lg" className="workspace-content">
-      <Group justify="space-between" align="flex-start" component="header" className="thread-header">
-        <Stack gap="xs" className="thread-header-copy">
-          <Group gap="xs" className="thread-status-line">
-            <Text size="xs" c="dimmed" className="pane-eyebrow">
-              {thread.repo || "Engineering"}
-            </Text>
-            <Text size="xs" c="dimmed">
-              •
-            </Text>
-            <Text size="xs" c="dimmed">
+    <div className="workspace-content flex flex-col gap-6">
+      <header className="thread-header flex items-start justify-between gap-4">
+        <div className="thread-header-copy flex flex-col gap-2">
+          <div className="thread-status-line flex items-center gap-2">
+            <p className="pane-eyebrow text-xs text-muted-foreground">{thread.repo || "Engineering"}</p>
+            <p className="text-xs text-muted-foreground">•</p>
+            <p className="text-xs text-muted-foreground">
               {relativeTime(thread.latest_message_at || thread.updated_at)}
-            </Text>
-          </Group>
-          <Title order={2}>{thread.topic}</Title>
-          <Text>{thread.summary}</Text>
+            </p>
+          </div>
+          <h2 className="text-2xl font-bold">{thread.topic}</h2>
+          <p>{thread.summary}</p>
 
           {parentThread ? (
-            <Group justify="space-between" className="thread-context-banner">
-              <Stack gap={2} className="thread-context-copy">
-                <Text size="xs" className="thread-context-label">
-                  Follow-up thread
-                </Text>
-                <Text fw={700}>{parentThread.topic || "parent thread"}</Text>
+            <div className="thread-context-banner flex items-start justify-between gap-4 border border-border p-3">
+              <div className="thread-context-copy flex flex-col gap-0.5">
+                <p className="thread-context-label text-xs">Follow-up thread</p>
+                <p className="font-bold">{parentThread.topic || "parent thread"}</p>
                 {sourceMessage ? (
-                  <Text size="sm">
+                  <p className="text-sm">
                     split from “{sourceMessage.summary || sourceMessage.action_requested || "source message"}”
-                  </Text>
+                  </p>
                 ) : null}
-              </Stack>
-              <Text size="xs" className="thread-context-time">
+              </div>
+              <p className="thread-context-time text-xs">
                 {relativeTime(sourceMessage?.created_at || thread.created_at)}
-              </Text>
-            </Group>
+              </p>
+            </div>
           ) : null}
 
-          <Group gap="xs" className="thread-header-meta">
+          <div className="thread-header-meta flex flex-wrap items-center gap-2">
             <Badge variant="light" data-tone={signal.tone} className="thread-pill">
               {signal.label}
             </Badge>
@@ -116,34 +111,32 @@ export function ThreadWorkspace() {
                 {thread.branch}
               </Badge>
             ) : null}
-          </Group>
-        </Stack>
+          </div>
+        </div>
 
-        <Group className="thread-header-actions">
-          <Button variant="default" onClick={handleOpenDrawerMap}>
+        <div className="thread-header-actions flex gap-2">
+          <Button variant="outline" onClick={handleOpenDrawerMap}>
             Thread Map
           </Button>
-          <Button variant="default" onClick={handleResolve} loading={resolveThread.isPending}>
+          <Button variant="outline" onClick={handleResolve} disabled={resolveThread.isPending}>
             Resolve
           </Button>
-        </Group>
-      </Group>
+        </div>
+      </header>
 
-      <Stack gap="lg" className="thread-stream">
+      <div className="thread-stream flex flex-col gap-6">
         {decisionLens !== "all" ? (
-          <Group justify="space-between" className={`lens-summary-card lens-${decisionLens}`} p="md">
+          <div className={`lens-summary-card lens-${decisionLens} flex items-center justify-between gap-4 border border-border p-4`}>
             <div>
-              <Text size="xs" c="dimmed" className="pane-eyebrow">
-                Decision Lens
-              </Text>
-              <Text fw={700}>{summary.label}</Text>
-              <Text size="sm">{summary.description}</Text>
+              <p className="pane-eyebrow text-xs text-muted-foreground">Decision Lens</p>
+              <p className="font-bold">{summary.label}</p>
+              <p className="text-sm">{summary.description}</p>
             </div>
-            <Text className="lens-summary-count">{summary.countLabel}</Text>
-          </Group>
+            <p className="lens-summary-count">{summary.countLabel}</p>
+          </div>
         ) : null}
 
-        <Stack gap="md" className="message-feed">
+        <div className="message-feed flex flex-col gap-4">
           {lens.map((message) => (
             <MessageCard
               key={message.id}
@@ -153,10 +146,10 @@ export function ThreadWorkspace() {
               targeted={targetMessageId === message.id}
             />
           ))}
-        </Stack>
+        </div>
 
         <Composer threadId={thread.id} knownAgentHandles={knownAgentHandles} />
-      </Stack>
-    </Stack>
+      </div>
+    </div>
   );
 }
