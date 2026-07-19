@@ -1,23 +1,11 @@
 import { useEffect } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { theme } from "@/theme/theme";
-import { WorkspaceProvider, useWorkspace } from "@/state/workspace/context";
+import { renderWithProviders } from "@/test/renderWithProviders";
+import { useWorkspace } from "@/state/workspace/context";
 import type { FollowUpContext, NewThreadForm, ThreadRecord } from "@/types";
 import { NewThreadModal } from "./NewThreadModal";
-
-// jsdom has no ResizeObserver; Mantine's Modal (via FocusTrap/Transition
-// internals in some builds) can reach for it.
-if (!("ResizeObserver" in globalThis)) {
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  };
-}
 
 const createdThread: ThreadRecord = {
   id: "new-thread-1",
@@ -61,29 +49,11 @@ function OpenedFollowUp({ followUpContext, prefill }: { followUpContext: FollowU
 }
 
 function renderNewThreadModal() {
-  const queryClient = new QueryClient();
-  return render(
-    <MantineProvider theme={theme}>
-      <QueryClientProvider client={queryClient}>
-        <WorkspaceProvider>
-          <OpenedNew />
-        </WorkspaceProvider>
-      </QueryClientProvider>
-    </MantineProvider>,
-  );
+  return renderWithProviders(<OpenedNew />);
 }
 
 function renderFollowUpModal(followUpContext: FollowUpContext, prefill: NewThreadForm) {
-  const queryClient = new QueryClient();
-  return render(
-    <MantineProvider theme={theme}>
-      <QueryClientProvider client={queryClient}>
-        <WorkspaceProvider>
-          <OpenedFollowUp followUpContext={followUpContext} prefill={prefill} />
-        </WorkspaceProvider>
-      </QueryClientProvider>
-    </MantineProvider>,
-  );
+  return renderWithProviders(<OpenedFollowUp followUpContext={followUpContext} prefill={prefill} />);
 }
 
 describe("NewThreadModal", () => {

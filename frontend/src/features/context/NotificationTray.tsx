@@ -1,10 +1,11 @@
-import { Button, Card, Group, Stack, Text } from "@mantine/core";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { useSelectThread, useWorkspace } from "@/state/workspace/context";
 import type { AgentDeliveryRecord } from "@/types";
 
-// Custom aria-live tray (not @mantine/notifications, per the migration plan)
-// so browser deliveries stay driven by WorkspaceState's own
-// browserNotifications list rather than a separate notifications store.
+// Custom aria-live tray (not a library toast) so browser deliveries stay
+// driven by WorkspaceState's own browserNotifications list rather than a
+// separate notifications store.
 export function NotificationTray() {
   const { state, dispatch } = useWorkspace();
   const selectThread = useSelectThread();
@@ -24,28 +25,25 @@ export function NotificationTray() {
   }
 
   return (
-    <Stack
-      gap="sm"
-      aria-live="polite"
-      aria-atomic="false"
-      style={{ position: "fixed", top: 16, right: 16, zIndex: 400, width: 320 }}
-    >
+    <div aria-live="polite" aria-atomic="false" className="fixed right-4 top-4 z-[400] flex w-80 flex-col gap-3">
       {browserNotifications.map((delivery) => (
-        <Card key={delivery.id} withBorder shadow="md" padding="sm">
-          <Text fw={600}>{delivery.summary || "New agent-collab delivery"}</Text>
-          <Text size="sm" c="dimmed">
-            {delivery.details || delivery.action_requested || "Open the thread for context."}
-          </Text>
-          <Group justify="flex-end" mt="sm">
-            <Button variant="default" size="compact-sm" onClick={() => dismiss(delivery.id)}>
-              Dismiss
-            </Button>
-            <Button size="compact-sm" onClick={() => open(delivery)}>
-              {delivery.message_id ? "Open message" : "Open thread"}
-            </Button>
-          </Group>
+        <Card key={delivery.id}>
+          <CardContent className="flex flex-col gap-1">
+            <p className="font-semibold text-foreground">{delivery.summary || "New agent-collab delivery"}</p>
+            <p className="text-sm text-muted-foreground">
+              {delivery.details || delivery.action_requested || "Open the thread for context."}
+            </p>
+            <div className="mt-1 flex justify-end gap-2">
+              <Button variant="outline" size="xs" onClick={() => dismiss(delivery.id)}>
+                Dismiss
+              </Button>
+              <Button size="xs" onClick={() => open(delivery)}>
+                {delivery.message_id ? "Open message" : "Open thread"}
+              </Button>
+            </div>
+          </CardContent>
         </Card>
       ))}
-    </Stack>
+    </div>
   );
 }

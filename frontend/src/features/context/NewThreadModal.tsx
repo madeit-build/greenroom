@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Button, Group, Modal, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api/client";
 import { useCreateThread } from "@/lib/api/mutations";
 import { useIdentity, useSelectThread, useWorkspace } from "@/state/workspace/context";
@@ -17,6 +19,11 @@ function buildThreadUrl(threadId: string): string {
   url.searchParams.set("thread", threadId);
   return `${url.pathname}${url.search}`;
 }
+
+const textareaClassName =
+  "col-span-2 border border-input bg-background px-3 py-2 text-sm text-foreground shadow-none " +
+  "transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 " +
+  "focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 export function NewThreadModal() {
   const { state, dispatch } = useWorkspace();
@@ -84,92 +91,92 @@ export function NewThreadModal() {
   }
 
   return (
-    <Modal
-      opened={showNewThreadModal}
-      onClose={close}
-      title={
-        <Stack gap={0}>
-          <Text size="xs" c="dimmed">
-            {followUpContext ? "Split Thread" : "New Thread"}
-          </Text>
-          <Text fw={700} size="lg">
-            {followUpContext ? `Follow-up from ${followUpContext.parentTopic}` : "Open a structured thread"}
-          </Text>
-        </Stack>
-      }
-      size="lg"
+    <Dialog
+      open={showNewThreadModal}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
     >
-      <Stack gap="md">
-        {followUpContext && (
-          <Stack gap={2}>
-            <Text size="xs" c="dimmed">
-              Source message
-            </Text>
-            <Text fw={600}>{followUpContext.sourceMessageLabel}</Text>
-          </Stack>
-        )}
+      <DialogContent className="max-w-2xl">
+        <div className="flex flex-col gap-0.5">
+          <p className="text-xs text-muted-foreground">{followUpContext ? "Split Thread" : "New Thread"}</p>
+          <DialogTitle>
+            {followUpContext ? `Follow-up from ${followUpContext.parentTopic}` : "Open a structured thread"}
+          </DialogTitle>
+        </div>
 
-        <SimpleGrid cols={2}>
-          <TextInput
-            placeholder="topic"
-            value={form.topic}
-            onChange={(event) => updateField("topic", event.currentTarget.value)}
-          />
-          <TextInput
-            placeholder="thread summary"
-            value={form.summary}
-            onChange={(event) => updateField("summary", event.currentTarget.value)}
-          />
-          <TextInput
-            placeholder="repo"
-            value={form.repo}
-            onChange={(event) => updateField("repo", event.currentTarget.value)}
-          />
-          <TextInput
-            placeholder="branch"
-            value={form.branch}
-            onChange={(event) => updateField("branch", event.currentTarget.value)}
-          />
-          <TextInput
-            style={{ gridColumn: "1 / -1" }}
-            placeholder="tags comma-separated"
-            value={form.tags}
-            onChange={(event) => updateField("tags", event.currentTarget.value)}
-          />
-          <TextInput
-            placeholder="initial update summary"
-            value={form.initialSummary}
-            onChange={(event) => updateField("initialSummary", event.currentTarget.value)}
-          />
-          <TextInput
-            placeholder="initial action requested"
-            value={form.initialAction}
-            onChange={(event) => updateField("initialAction", event.currentTarget.value)}
-          />
-          <Textarea
-            style={{ gridColumn: "1 / -1" }}
-            placeholder="initial details"
-            rows={5}
-            value={form.initialDetails}
-            onChange={(event) => updateField("initialDetails", event.currentTarget.value)}
-          />
-          <TextInput
-            style={{ gridColumn: "1 / -1" }}
-            placeholder="initial artifacts comma-separated"
-            value={form.initialArtifacts}
-            onChange={(event) => updateField("initialArtifacts", event.currentTarget.value)}
-          />
-        </SimpleGrid>
+        <div className="flex flex-col gap-4">
+          {followUpContext && (
+            <div className="flex flex-col gap-0.5">
+              <p className="text-xs text-muted-foreground">Source message</p>
+              <p className="font-semibold text-foreground">{followUpContext.sourceMessageLabel}</p>
+            </div>
+          )}
 
-        <Group justify="flex-end">
-          <Button variant="default" onClick={close}>
-            Cancel
-          </Button>
-          <Button onClick={handleCreate} loading={submitting}>
-            Open Thread
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              placeholder="topic"
+              value={form.topic}
+              onChange={(event) => updateField("topic", event.currentTarget.value)}
+            />
+            <Input
+              placeholder="thread summary"
+              value={form.summary}
+              onChange={(event) => updateField("summary", event.currentTarget.value)}
+            />
+            <Input
+              placeholder="repo"
+              value={form.repo}
+              onChange={(event) => updateField("repo", event.currentTarget.value)}
+            />
+            <Input
+              placeholder="branch"
+              value={form.branch}
+              onChange={(event) => updateField("branch", event.currentTarget.value)}
+            />
+            <Input
+              className="col-span-2"
+              placeholder="tags comma-separated"
+              value={form.tags}
+              onChange={(event) => updateField("tags", event.currentTarget.value)}
+            />
+            <Input
+              placeholder="initial update summary"
+              value={form.initialSummary}
+              onChange={(event) => updateField("initialSummary", event.currentTarget.value)}
+            />
+            <Input
+              placeholder="initial action requested"
+              value={form.initialAction}
+              onChange={(event) => updateField("initialAction", event.currentTarget.value)}
+            />
+            <textarea
+              className={textareaClassName}
+              rows={5}
+              placeholder="initial details"
+              value={form.initialDetails}
+              onChange={(event) => updateField("initialDetails", event.currentTarget.value)}
+            />
+            <Input
+              className="col-span-2"
+              placeholder="initial artifacts comma-separated"
+              value={form.initialArtifacts}
+              onChange={(event) => updateField("initialArtifacts", event.currentTarget.value)}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <DialogClose asChild>
+              <Button variant="outline" onClick={close}>
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button onClick={handleCreate} disabled={submitting}>
+              {submitting ? "Opening…" : "Open Thread"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
