@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
@@ -7,6 +7,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { theme } from "@/theme/theme";
 import { WorkspaceProvider, useWorkspace } from "@/state/workspace/context";
 import { ContextDrawer } from "./ContextDrawer";
+
+// The test env's localStorage is file-backed (see vite.config.ts) and
+// survives across runs, unlike jsdom's normal in-memory Storage — clear it
+// so persisted identity fields from a previous run don't leak in.
+beforeEach(() => window.localStorage.clear());
 
 // Opens the drawer to a given tab before ContextDrawer mounts, standing in
 // for whatever seam A control eventually dispatches OPEN_DRAWER at runtime.
@@ -91,6 +96,7 @@ describe("ContextDrawer identity form", () => {
     const user = userEvent.setup();
     renderDrawer("session");
     const tokenInput = screen.getByLabelText(/auth token/i);
+    await user.clear(tokenInput);
     await user.type(tokenInput, "secret");
     expect(tokenInput).toHaveValue("secret");
   });

@@ -24,6 +24,7 @@ import { useThread } from "@/lib/api/queries";
 import { relativeTime } from "@/lib/format";
 import { useWorkspace } from "@/state/workspace/context";
 import type { DecisionLens, DrawerTab, TimelineMilestone } from "@/types";
+import { BridgePanel } from "./BridgePanel";
 import { decisionLensOptions, drawerArtifacts } from "./drawerSelectors";
 
 const TAB_TITLES: Record<DrawerTab, string> = {
@@ -231,11 +232,7 @@ export function ContextDrawer({ milestones = [] }: ContextDrawerProps) {
             </Stack>
           )}
 
-          {state.drawerTab === "bridge" && (
-            <Text size="sm" c="dimmed">
-              Bridge settings load here.
-            </Text>
-          )}
+          {state.drawerTab === "bridge" && <BridgePanel />}
 
           {state.drawerTab === "insights" && (
             <Stack gap={2}>
