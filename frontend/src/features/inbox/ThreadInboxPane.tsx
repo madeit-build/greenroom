@@ -1,12 +1,15 @@
 // Port of frontend/src/components/ThreadInboxPane.vue.
 import { useEffect, useMemo, useState } from "react";
-import { ActionIcon, Button, Collapse, Group, ScrollArea, Stack, Text, TextInput, Title } from "@mantine/core";
 import { IconAdjustmentsHorizontal, IconSearch } from "@tabler/icons-react";
 import { useThreads } from "@/lib/api/queries";
 import { useSelectThread, useWorkspace } from "@/state/workspace/context";
 import type { ViewMode } from "@/types";
 import { filteredThreads } from "./selectors";
 import { ThreadCard } from "./ThreadCard";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 
 const VIEW_TITLES: Record<ViewMode, string> = {
   "needs-input": "Needs My Input",
@@ -57,71 +60,75 @@ export function ThreadInboxPane() {
   }
 
   return (
-    <Stack h="100%" gap="sm" p="md">
-      <Group justify="space-between" align="flex-start" wrap="nowrap">
+    <div className="flex h-full flex-col gap-3 p-4">
+      <div className="flex items-start justify-between gap-2">
         <div>
-          <Text size="xs" tt="uppercase" c="dimmed" fw={700}>
-            Inbox
-          </Text>
-          <Title order={2}>Workspaces</Title>
-          <Text size="sm" c="dimmed">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Inbox</p>
+          <h2 className="text-xl font-semibold text-foreground">Workspaces</h2>
+          <p className="text-sm text-muted-foreground">
             {viewTitle} · {visibleThreads.length} threads
-          </Text>
+          </p>
         </div>
-        <Group gap="xs" wrap="nowrap">
+        <div className="flex shrink-0 items-center gap-1">
           {hasActiveFilters && (
-            <Button variant="subtle" color="ink" size="xs" onClick={clearFilters}>
+            <Button variant="subtle" size="xs" onClick={clearFilters}>
               Reset
             </Button>
           )}
-          <ActionIcon
-            variant="subtle"
-            color="ink"
+          <button
+            type="button"
             aria-label="Toggle filters"
             onClick={() => dispatch({ type: "TOGGLE_FILTERS_EXPANDED" })}
+            className="flex h-8 w-8 items-center justify-center border border-transparent text-foreground hover:border-border hover:bg-muted"
           >
             <IconAdjustmentsHorizontal size={18} stroke={1.8} />
-          </ActionIcon>
-        </Group>
-      </Group>
+          </button>
+        </div>
+      </div>
 
-      <TextInput
-        placeholder="Search threads..."
-        leftSection={<IconSearch size={18} stroke={1.8} />}
-        value={searchDraft}
-        onChange={(event) => setSearchDraft(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") commitSearch();
-        }}
-        onBlur={commitSearch}
-      />
+      <div className="relative">
+        <IconSearch
+          size={18}
+          stroke={1.8}
+          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          name="thread-search"
+          placeholder="Search threads..."
+          value={searchDraft}
+          onChange={(event) => setSearchDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commitSearch();
+          }}
+          onBlur={commitSearch}
+          className="pl-9"
+        />
+      </div>
 
-      <Collapse in={state.filtersExpanded}>
-        <Group gap="xs">
-          <TextInput
+      <Collapsible open={state.filtersExpanded}>
+        <CollapsibleContent className="flex gap-2">
+          <Input
+            name="repo-filter"
             placeholder="repo"
             value={state.repoFilter}
             onChange={(event) => dispatch({ type: "SET_REPO_FILTER", value: event.currentTarget.value })}
           />
-          <TextInput
+          <Input
+            name="branch-filter"
             placeholder="branch"
             value={state.branchFilter}
             onChange={(event) => dispatch({ type: "SET_BRANCH_FILTER", value: event.currentTarget.value })}
           />
-        </Group>
-      </Collapse>
+        </CollapsibleContent>
+      </Collapsible>
 
-      <Group justify="space-between">
-        <Text fw={700} size="sm">
-          {viewTitle}
-        </Text>
-        <Text size="sm" c="dimmed">
-          {visibleThreads.length}
-        </Text>
-      </Group>
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-semibold text-foreground">{viewTitle}</span>
+        <span className="text-sm text-muted-foreground">{visibleThreads.length}</span>
+      </div>
 
-      <ScrollArea style={{ flex: 1 }}>
-        <Stack gap="xs">
+      <ScrollArea className="flex-1">
+        <div className="flex flex-col gap-2 pr-2">
           {visibleThreads.map((thread) => (
             <ThreadCard
               key={thread.id}
@@ -133,15 +140,13 @@ export function ThreadInboxPane() {
             />
           ))}
           {visibleThreads.length === 0 && (
-            <Stack align="center" gap={4} py="xl">
-              <Text fw={700}>No threads in this view.</Text>
-              <Text size="sm" c="dimmed">
-                Try another mode or widen the search.
-              </Text>
-            </Stack>
+            <div className="flex flex-col items-center gap-1 py-12">
+              <p className="font-semibold text-foreground">No threads in this view.</p>
+              <p className="text-sm text-muted-foreground">Try another mode or widen the search.</p>
+            </div>
           )}
-        </Stack>
+        </div>
       </ScrollArea>
-    </Stack>
+    </div>
   );
 }

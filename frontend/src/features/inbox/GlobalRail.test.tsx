@@ -1,8 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
-import { theme } from "@/theme/theme";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { GlobalRail } from "./GlobalRail";
 
 const dispatch = vi.fn();
@@ -10,14 +9,11 @@ let currentView = "needs-input";
 
 vi.mock("@/state/workspace/context", () => ({
   useWorkspace: () => ({ state: { currentView }, dispatch }),
+  WorkspaceProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
 function renderRail() {
-  return render(
-    <MantineProvider theme={theme}>
-      <GlobalRail />
-    </MantineProvider>,
-  );
+  return renderWithProviders(<GlobalRail />);
 }
 
 describe("GlobalRail", () => {
