@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { theme } from "@/theme/theme";
-import { WorkspaceProvider } from "@/state/workspace/context";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { Composer } from "./Composer";
 
 vi.mock("@/lib/api/mutations", () => ({
@@ -15,17 +11,6 @@ vi.mock("@/lib/api/mutations", () => ({
 afterEach(() => {
   vi.clearAllMocks();
 });
-
-function renderWithProviders(ui: ReactNode) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <MantineProvider theme={theme}>
-      <QueryClientProvider client={queryClient}>
-        <WorkspaceProvider>{ui}</WorkspaceProvider>
-      </QueryClientProvider>
-    </MantineProvider>,
-  );
-}
 
 describe("Composer", () => {
   test("typing @wr in the details field surfaces the wren suggestion, not dex", async () => {

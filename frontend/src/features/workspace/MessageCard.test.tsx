@@ -1,11 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
 import type { ReactNode } from "react";
 import type { MessageRecord, ThreadRecord } from "@/types";
-import { theme } from "@/theme/theme";
-import { WorkspaceProvider, useWorkspace } from "@/state/workspace/context";
+import { useWorkspace } from "@/state/workspace/context";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { MessageCard } from "./MessageCard";
 
 function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
@@ -60,21 +59,19 @@ function StateProbe() {
   );
 }
 
-function renderWithProviders(ui: ReactNode) {
-  return render(
-    <MantineProvider theme={theme}>
-      <WorkspaceProvider>
-        {ui}
-        <StateProbe />
-      </WorkspaceProvider>
-    </MantineProvider>,
+function renderMessageCard(ui: ReactNode) {
+  return renderWithProviders(
+    <>
+      {ui}
+      <StateProbe />
+    </>,
   );
 }
 
 describe("MessageCard", () => {
   test("renders sanitized markdown with a targeted mention span in the details block", () => {
     const message = makeMessage();
-    renderWithProviders(
+    renderMessageCard(
       <MessageCard message={message} thread={makeThread()} knownAgentHandles={["wren", "dex"]} targeted={false} />,
     );
     const details = document.querySelector(".message-details");
@@ -84,8 +81,20 @@ describe("MessageCard", () => {
     expect(details?.querySelector(".mention-token.targeted")?.textContent).toBe("@wren");
   });
 
+  test("renders an img onerror payload sanitized out of the details block", () => {
+    const message = makeMessage({ details: '<img src="x" onerror="alert(1)">' });
+    renderMessageCard(
+      <MessageCard message={message} thread={makeThread()} knownAgentHandles={["wren", "dex"]} targeted={false} />,
+    );
+    const details = document.querySelector(".message-details");
+    expect(details).not.toBeNull();
+    expect(details?.innerHTML).not.toContain("onerror");
+    const img = details?.querySelector("img");
+    expect(img?.getAttribute("onerror")).toBeNull();
+  });
+
   test("renders author, avatar fallback, and summary", () => {
-    renderWithProviders(
+    renderMessageCard(
       <MessageCard message={makeMessage()} thread={makeThread()} knownAgentHandles={["wren", "dex"]} targeted={false} />,
     );
     expect(screen.getByText("dex")).toBeInTheDocument();
@@ -97,7 +106,7 @@ describe("MessageCard", () => {
     const user = userEvent.setup();
     const thread = makeThread({ id: "t1", topic: "Fix the bug" });
     const message = makeMessage({ id: "m1", summary: "Shipped the fix" });
-    renderWithProviders(<MessageCard message={message} thread={thread} knownAgentHandles={["wren", "dex"]} targeted={false} />);
+    renderMessageCard(<MessageCard message={message} thread={thread} knownAgentHandles={["wren", "dex"]} targeted={false} />);
 
     await user.click(screen.getByRole("button", { name: /split thread/i }));
 
@@ -107,7 +116,7 @@ describe("MessageCard", () => {
   });
 
   test("renders an action-requested chip when the message has an action", () => {
-    renderWithProviders(
+    renderMessageCard(
       <MessageCard
         message={makeMessage({ action_requested: "ship it", details: null })}
         thread={makeThread()}
@@ -119,7 +128,7 @@ describe("MessageCard", () => {
   });
 
   test("renders an artifact chip as a link when it is a URL, and a copy button otherwise", () => {
-    renderWithProviders(
+    renderMessageCard(
       <MessageCard
         message={makeMessage({ artifacts: ["https://example.com/pr/1", "sha:abc123"] })}
         thread={makeThread()}

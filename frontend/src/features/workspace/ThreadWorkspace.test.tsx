@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 import type { MessageRecord, ThreadRecord } from "@/types";
-import { theme } from "@/theme/theme";
-import { WorkspaceProvider, useWorkspace } from "@/state/workspace/context";
+import { useWorkspace } from "@/state/workspace/context";
 import { useThread } from "@/lib/api/queries";
 import { useResolveThread } from "@/lib/api/mutations";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { ThreadWorkspace } from "./ThreadWorkspace";
 
 vi.mock("@/lib/api/queries", () => ({ useThread: vi.fn() }));
@@ -91,21 +90,19 @@ function setupThreadMock(thread: ThreadRecord, messages: MessageRecord[]): void 
   });
 }
 
-function renderWithProviders(ui: ReactNode) {
-  return render(
-    <MantineProvider theme={theme}>
-      <WorkspaceProvider>
-        {ui}
-        <StateProbe />
-      </WorkspaceProvider>
-    </MantineProvider>,
+function renderThreadWorkspace(ui: ReactNode) {
+  return renderWithProviders(
+    <>
+      {ui}
+      <StateProbe />
+    </>,
   );
 }
 
 describe("ThreadWorkspace", () => {
   test("shows the empty state when no thread is selected", () => {
     vi.mocked(useThread).mockReturnValue({ data: undefined } as ReturnType<typeof useThread>);
-    renderWithProviders(<ThreadWorkspace />);
+    renderThreadWorkspace(<ThreadWorkspace />);
     expect(screen.getByText("No thread selected.")).toBeInTheDocument();
   });
 
@@ -115,7 +112,7 @@ describe("ThreadWorkspace", () => {
     setupThreadMock(thread, messages);
     vi.mocked(useResolveThread).mockReturnValue({ mutate: resolveMutate, isPending: false } as unknown as ReturnType<typeof useResolveThread>);
 
-    renderWithProviders(
+    renderThreadWorkspace(
       <Bootstrap threadId="t1">
         <ThreadWorkspace />
       </Bootstrap>,
@@ -133,7 +130,7 @@ describe("ThreadWorkspace", () => {
     setupThreadMock(thread, []);
     vi.mocked(useResolveThread).mockReturnValue({ mutate: resolveMutate, isPending: false } as unknown as ReturnType<typeof useResolveThread>);
 
-    renderWithProviders(
+    renderThreadWorkspace(
       <Bootstrap threadId="t1">
         <ThreadWorkspace />
       </Bootstrap>,
@@ -149,7 +146,7 @@ describe("ThreadWorkspace", () => {
     setupThreadMock(thread, []);
     vi.mocked(useResolveThread).mockReturnValue({ mutate: resolveMutate, isPending: false } as unknown as ReturnType<typeof useResolveThread>);
 
-    renderWithProviders(
+    renderThreadWorkspace(
       <Bootstrap threadId="t1">
         <ThreadWorkspace />
       </Bootstrap>,
