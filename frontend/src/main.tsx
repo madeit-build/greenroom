@@ -13,6 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MantineProvider } from "@mantine/core";
 
 import { theme } from "./theme/theme";
+import { WorkspaceProvider } from "./state/workspace/context";
 import App from "./App";
 
 const queryClient = new QueryClient({
@@ -24,7 +25,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <MantineProvider theme={theme} defaultColorScheme="auto">
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          <WorkspaceProvider>
+            <App />
+          </WorkspaceProvider>
         </BrowserRouter>
       </QueryClientProvider>
     </MantineProvider>
