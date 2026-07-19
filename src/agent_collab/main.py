@@ -51,14 +51,11 @@ from agent_collab.mentions import extract_explicit_mentions, resolve_attention_t
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import require_agent_identity
 from agent_collab.store import CollaborationStore, CollaborationStoreProtocol, InvalidThreadReferenceError
-from agent_collab.ui import render_home_html
 
 app = FastAPI(title=APP_NAME, version="0.1.0")
-STATIC_DIR = Path(__file__).parent / "static"
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 BRIDGE_DATA_DIR = DB_PATH.parent
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend-assets")
 
@@ -148,12 +145,29 @@ async def _broadcast(payload: dict[str, Any]) -> None:
         connections.discard(connection)
 
 
+_BUILD_STUB_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>agent-collab</title>
+  </head>
+  <body>
+    <main>
+      <h1>agent-collab</h1>
+      <p>The API is running. The web UI has not been built.</p>
+      <p>Run <code>npm run build</code> in <code>frontend/</code>. The Docker image builds it automatically.</p>
+    </main>
+  </body>
+</html>
+"""
+
+
 @app.get("/", response_class=HTMLResponse, response_model=None)
 def home():
     index_file = FRONTEND_DIST_DIR / "index.html"
     if index_file.exists():
         return FileResponse(index_file)
-    return render_home_html()
+    return HTMLResponse(_BUILD_STUB_HTML)
 
 
 @app.get("/health")
