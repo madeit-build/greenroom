@@ -1,14 +1,13 @@
 import { describe, expect, test, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
-import { theme } from "@/theme/theme";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { ThreadInboxPane } from "./ThreadInboxPane";
 import type { ThreadRecord } from "@/types";
 
-// jsdom has no ResizeObserver; Mantine's ScrollArea (used by this pane's
-// thread list) needs one on mount. Local polyfill, same shape as the
-// matchMedia one Phase F added to the shared test/setup.ts.
+// jsdom has no ResizeObserver; Radix's ScrollArea (used by this pane's
+// thread list) needs one on mount. Same polyfill the Mantine version of
+// this test used for Mantine's ScrollArea.
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class {
     observe() {}
@@ -64,14 +63,11 @@ vi.mock("@/lib/api/queries", () => ({
 vi.mock("@/state/workspace/context", () => ({
   useWorkspace: () => ({ state: workspaceState, dispatch }),
   useSelectThread: () => selectThread,
+  WorkspaceProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
 function renderPane() {
-  return render(
-    <MantineProvider theme={theme}>
-      <ThreadInboxPane />
-    </MantineProvider>,
-  );
+  return renderWithProviders(<ThreadInboxPane />);
 }
 
 beforeEach(() => {

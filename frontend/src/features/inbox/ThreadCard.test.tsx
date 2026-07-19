@@ -1,8 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
-import { theme } from "@/theme/theme";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { ThreadCard } from "./ThreadCard";
 import type { ThreadRecord } from "@/types";
 
@@ -34,17 +33,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
 
 function renderCard(props: Partial<React.ComponentProps<typeof ThreadCard>> = {}) {
   const onSelect = vi.fn();
-  render(
-    <MantineProvider theme={theme}>
-      <ThreadCard
-        thread={makeThread()}
-        active={false}
-        unreadCount={0}
-        currentAgentName="dex"
-        onSelect={onSelect}
-        {...props}
-      />
-    </MantineProvider>,
+  renderWithProviders(
+    <ThreadCard thread={makeThread()} active={false} unreadCount={0} currentAgentName="dex" onSelect={onSelect} {...props} />,
   );
   return { onSelect };
 }

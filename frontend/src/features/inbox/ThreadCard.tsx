@@ -1,18 +1,21 @@
 // Port of one <button class="thread-row"> row from ThreadInboxPane.vue.
-import { Avatar, Badge, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import type { ThreadRecord, WorkflowTone, MessageIntentTone } from "@/types";
 import { defaultAvatarForAgent, relativeTime } from "@/lib/format";
 import { mentionBadges, workflowSignal } from "./selectors";
+import { cn } from "@/lib/cn";
+import { Avatar } from "@/components/ui/avatar";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 
 // Brand is monochrome (ink scale only, no accent hue) — tones are
 // distinguished by Badge variant/weight, not by color hue.
-const WORKFLOW_VARIANT: Record<WorkflowTone, "filled" | "light" | "outline"> = {
+const WORKFLOW_VARIANT: Record<WorkflowTone, BadgeProps["variant"]> = {
   mine: "filled",
   theirs: "outline",
   muted: "light",
 };
 
-const MENTION_VARIANT: Record<MessageIntentTone, "filled" | "light" | "outline"> = {
+const MENTION_VARIANT: Record<MessageIntentTone, BadgeProps["variant"]> = {
   broadcast: "outline",
   targeted: "filled",
   action: "light",
@@ -31,56 +34,40 @@ export function ThreadCard({ thread, active, unreadCount, currentAgentName, onSe
   const badges = mentionBadges(thread, currentAgentName);
 
   return (
-    <UnstyledButton onClick={onSelect} w="100%" data-active={active}>
-      <Paper withBorder p="sm" bg={active ? "var(--mantine-color-ink-0)" : undefined}>
-        <Stack gap={4}>
-          <Group justify="space-between" wrap="nowrap">
-            <Badge variant={WORKFLOW_VARIANT[signal.tone]} color="ink" size="sm">
-              {signal.label}
-            </Badge>
-            <Text size="xs" c="dimmed">
+    <button type="button" onClick={onSelect} className="block w-full text-left" data-active={active}>
+      <Card className={cn("p-3 transition-colors hover:bg-muted/60", active && "bg-muted")}>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <Badge variant={WORKFLOW_VARIANT[signal.tone]}>{signal.label}</Badge>
+            <span className="text-xs text-muted-foreground">
               {relativeTime(thread.latest_message_at || thread.updated_at)}
-            </Text>
-          </Group>
+            </span>
+          </div>
 
-          <Text fw={600}>{thread.topic}</Text>
-          <Text size="sm" c="dimmed" lineClamp={2}>
-            {thread.summary}
-          </Text>
+          <p className="font-semibold text-foreground">{thread.topic}</p>
+          <p className="line-clamp-2 text-sm text-muted-foreground">{thread.summary}</p>
 
           {badges.length > 0 && (
-            <Group gap={4}>
+            <div className="flex flex-wrap gap-1">
               {badges.map((badge, index) => (
-                <Badge key={`${badge.label}-${index}`} variant={MENTION_VARIANT[badge.tone]} color="ink" size="xs">
+                <Badge key={`${badge.label}-${index}`} variant={MENTION_VARIANT[badge.tone]} className="text-[10px]">
                   {badge.label}
                 </Badge>
               ))}
-            </Group>
+            </div>
           )}
 
-          <Group justify="space-between" gap="xs" wrap="wrap">
-            <Group gap={6}>
-              <Avatar radius={0} size="sm">
-                {defaultAvatarForAgent(thread.created_by)}
-              </Avatar>
-              <Text size="xs">{thread.created_by}</Text>
-            </Group>
-            {thread.repo && (
-              <Text size="xs" c="dimmed">
-                {thread.repo}
-              </Text>
-            )}
-            <Text size="xs" c="dimmed">
-              {thread.message_count} messages
-            </Text>
-            {unreadCount > 0 && (
-              <Badge color="ink" size="xs">
-                {unreadCount} new
-              </Badge>
-            )}
-          </Group>
-        </Stack>
-      </Paper>
-    </UnstyledButton>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-1">
+            <div className="flex items-center gap-1.5">
+              <Avatar label={defaultAvatarForAgent(thread.created_by)} />
+              <span className="text-xs text-foreground">{thread.created_by}</span>
+            </div>
+            {thread.repo && <span className="text-xs text-muted-foreground">{thread.repo}</span>}
+            <span className="text-xs text-muted-foreground">{thread.message_count} messages</span>
+            {unreadCount > 0 && <Badge variant="filled">{unreadCount} new</Badge>}
+          </div>
+        </div>
+      </Card>
+    </button>
   );
 }
