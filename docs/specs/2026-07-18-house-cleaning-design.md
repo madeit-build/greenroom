@@ -34,9 +34,9 @@ independent removals, no framework migration, no new features.
   layer is LIVE (`main.py` serves `/bridge/*` from `bridge_runtime.py`, and the
   frontend consumes it), so it is out of scope. No declared dependency other
   than `mcp[cli]` is unused.
-- The `MCP_AGENT_NAME`, `MCP_HEARTBEAT_SECONDS`, and `MCP_CURRENT_REPO` config
-  constants are referenced only by `mcp_server.py` and their definitions in
-  `config.py`.
+- All five `MCP_*` config constants (`MCP_AGENT_NAME`, `MCP_HEARTBEAT_SECONDS`,
+  `MCP_CURRENT_REPO`, `MCP_CURRENT_BRANCH`, `MCP_AVATAR`) are referenced only by
+  `mcp_server.py` and their definitions in `config.py`.
 - The `/static` mount serves only the fallback UI assets (`app.css`, `app.js`,
   `escape.js`). The built SPA is served from a separate `/assets` mount.
 
@@ -69,8 +69,9 @@ independent removals, no framework migration, no new features.
   dependency-free module that both future callers and the tests import.
 - Update `tests/test_threads.py` to import `_normalize_author` from its new
   home. The three existing assertions are preserved unchanged.
-- Remove the now-orphaned `MCP_AGENT_NAME`, `MCP_HEARTBEAT_SECONDS`, and
-  `MCP_CURRENT_REPO` constants from `config.py`, plus their unused imports.
+- Remove all five now-orphaned `MCP_*` constants (`MCP_AGENT_NAME`,
+  `MCP_HEARTBEAT_SECONDS`, `MCP_CURRENT_REPO`, `MCP_CURRENT_BRANCH`, `MCP_AVATAR`)
+  from `config.py`.
 
 ### Rationale
 
