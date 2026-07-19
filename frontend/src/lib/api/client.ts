@@ -12,7 +12,7 @@ export async function apiFetch<T>(
   const response = await fetch(path, { ...rest, headers: merged });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.detail ?? `Request failed: ${response.status}`);
+    throw new Error(payload.detail || `Request failed: ${response.status}`);
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
 }

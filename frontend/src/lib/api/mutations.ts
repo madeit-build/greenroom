@@ -63,7 +63,10 @@ export function useSendMessage(threadId: string) {
       apiFetch<MessageRecord>(`/threads/${threadId}/messages`, {
         method: "POST", body: JSON.stringify(body), identity,
       }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: queryKeys.thread(threadId) }); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["threads"] });
+      qc.invalidateQueries({ queryKey: queryKeys.thread(threadId) });
+    },
   });
 }
 

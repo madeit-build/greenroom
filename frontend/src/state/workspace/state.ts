@@ -8,6 +8,7 @@ import type {
   ThemePreference,
   ViewMode,
 } from "@/types";
+import { defaultAvatarForAgent } from "@/lib/format";
 
 export interface WorkspaceState {
   currentThreadId: string | null;
@@ -82,7 +83,7 @@ export const initialState: WorkspaceState = {
 
   agentName: "agent",
   agentToken: "",
-  agentAvatar: "M",
+  agentAvatar: defaultAvatarForAgent("agent"),
   selectedBridgeAgentName: "agent",
 
   browserNotifications: [],

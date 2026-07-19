@@ -22,4 +22,11 @@ describe("apiFetch", () => {
     ));
     await expect(apiFetch("/threads")).rejects.toThrow("nope");
   });
+
+  test("falls back to a status message when detail is an empty string", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "" }), { status: 500 }),
+    ));
+    await expect(apiFetch("/threads")).rejects.toThrow("Request failed: 500");
+  });
 });

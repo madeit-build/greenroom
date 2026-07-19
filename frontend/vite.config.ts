@@ -19,5 +19,16 @@ export default defineConfig({
     },
   },
   build: { outDir: "dist", emptyOutDir: true },
-  test: { environment: "jsdom", globals: true, setupFiles: ["./src/test/setup.ts"] },
+  test: {
+    environment: "jsdom",
+    globals: true,
+    setupFiles: ["./src/test/setup.ts"],
+    // Node's own experimental global `localStorage` (which Mantine's color-scheme
+    // manager reads directly, not via `window.localStorage`) warns on every access
+    // unless backed by a file. Silence it so test output stays pristine.
+    poolOptions: {
+      forks: { execArgv: ["--localstorage-file=.vitest-localstorage.db"] },
+      threads: { execArgv: ["--localstorage-file=.vitest-localstorage.db"] },
+    },
+  },
 });

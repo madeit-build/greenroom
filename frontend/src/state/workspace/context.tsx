@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useReducer } from "react";
+// All thread selection routes through SELECT_THREAD (use useSelectThread).
+// URL `?thread=&message=` is a mirror wired at App integration, not a second
+// source of truth. Seams must not set `currentThreadId` any other way and must
+// not write the URL directly — dispatching SELECT_THREAD is the single
+// side-effect site (it clears that thread's unread and resets the decision
+// lens), matching the Vue app's `watch(currentThreadId)`.
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from "react";
 import type { Dispatch, ReactNode } from "react";
 import type { ThemePreference, ViewMode } from "@/types";
 import { usePersistentState } from "../usePersistentState";
@@ -75,4 +81,18 @@ export function useWorkspace(): WorkspaceContextValue {
 export function useIdentity(): { name: string; token: string } {
   const { state } = useWorkspace();
   return { name: state.agentName, token: state.agentToken };
+}
+
+// The single, canonical way to change the selected thread. Dispatches
+// SELECT_THREAD, which is the only place currentThreadId/targetMessageId,
+// unread, and decisionLens change together. Seams call this instead of
+// dispatching SELECT_THREAD directly or touching the URL themselves.
+export function useSelectThread(): (threadId: string, messageId?: string | null) => void {
+  const { dispatch } = useWorkspace();
+  return useCallback(
+    (threadId: string, messageId: string | null = null) => {
+      dispatch({ type: "SELECT_THREAD", threadId, messageId });
+    },
+    [dispatch],
+  );
 }
