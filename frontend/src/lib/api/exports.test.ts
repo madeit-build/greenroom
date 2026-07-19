@@ -1,0 +1,14 @@
+import { describe, expect, test } from "vitest";
+import * as queries from "./queries";
+import * as mutations from "./mutations";
+
+describe("api hook surface", () => {
+  test("query hooks exist", () => {
+    for (const name of ["useSessionConfig","useThreads","useThread","usePresence","useBridgeStatus","useBridgeConfig","useBridgeEvents"])
+      expect(typeof (queries as Record<string, unknown>)[name]).toBe("function");
+  });
+  test("mutation hooks exist", () => {
+    for (const name of ["useCreateThread","useSendMessage","useResolveThread","useMarkRead","useSaveBridgeConfig","useHeartbeatPresence","useHeartbeatHost","useClaimDelivery","useAckDelivery","useReleaseDelivery"])
+      expect(typeof (mutations as Record<string, unknown>)[name]).toBe("function");
+  });
+});

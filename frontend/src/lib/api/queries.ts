@@ -1,0 +1,78 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch, queryKeys } from "./client";
+import { useIdentity } from "@/state/workspace/context";
+import type {
+  BridgeEventRecord,
+  BridgeRuntimeConfigRecord,
+  BridgeStatusRecord,
+  PresenceRecord,
+  SessionConfig,
+  ThreadDetail,
+  ThreadRecord,
+} from "@/types";
+
+export function useSessionConfig() {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: queryKeys.sessionConfig(),
+    queryFn: () => apiFetch<SessionConfig>("/session/config", { identity }),
+  });
+}
+
+export function useThreads(filters: { topic?: string; repo?: string; branch?: string }) {
+  const identity = useIdentity();
+  const params = new URLSearchParams({ limit: "200" });
+  if (filters.topic) params.set("topic", filters.topic);
+  if (filters.repo) params.set("repo", filters.repo);
+  if (filters.branch) params.set("branch", filters.branch);
+  return useQuery({
+    queryKey: queryKeys.threads(filters),
+    queryFn: () => apiFetch<ThreadRecord[]>(`/threads?${params}`, { identity }),
+  });
+}
+
+export function useThread(id: string | null) {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: id ? queryKeys.thread(id) : ["thread", "none"],
+    queryFn: () => apiFetch<ThreadDetail>(`/threads/${id}`, { identity }),
+    enabled: id != null,
+  });
+}
+
+export function usePresence() {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: queryKeys.presence(),
+    queryFn: () => apiFetch<PresenceRecord[]>("/presence", { identity }),
+  });
+}
+
+export function useBridgeStatus() {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: queryKeys.bridgeStatus(),
+    queryFn: () => apiFetch<BridgeStatusRecord[]>("/bridge/status", { identity }),
+  });
+}
+
+export function useBridgeConfig(agent: string) {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: queryKeys.bridgeConfig(agent),
+    queryFn: () =>
+      apiFetch<BridgeRuntimeConfigRecord>(`/bridge/config?agent_name=${encodeURIComponent(agent)}`, { identity }),
+    enabled: Boolean(agent),
+  });
+}
+
+export function useBridgeEvents(agent: string) {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: queryKeys.bridgeEvents(agent),
+    queryFn: () => {
+      const query = agent ? `?agent_name=${encodeURIComponent(agent)}&limit=30` : "?limit=30";
+      return apiFetch<BridgeEventRecord[]>(`/bridge/events${query}`, { identity });
+    },
+  });
+}
