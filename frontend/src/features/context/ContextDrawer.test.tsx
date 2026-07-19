@@ -6,16 +6,6 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { useWorkspace } from "@/state/workspace/context";
 import { ContextDrawer } from "./ContextDrawer";
 
-// jsdom has no ResizeObserver; Radix's ScrollArea (used for the drawer's
-// content pane) needs one.
-if (!("ResizeObserver" in globalThis)) {
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  };
-}
-
 // The test env's localStorage is file-backed (see vite.config.ts) and
 // survives across runs, unlike jsdom's normal in-memory Storage — clear it
 // so persisted identity fields from a previous run don't leak in.

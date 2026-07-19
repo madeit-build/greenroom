@@ -5,17 +5,6 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { ThreadInboxPane } from "./ThreadInboxPane";
 import type { ThreadRecord } from "@/types";
 
-// jsdom has no ResizeObserver; Radix's ScrollArea (used by this pane's
-// thread list) needs one on mount. Same polyfill the Mantine version of
-// this test used for Mantine's ScrollArea.
-if (typeof globalThis.ResizeObserver === "undefined") {
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-}
-
 function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
   return {
     id: "T1",
