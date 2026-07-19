@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
-// jsdom has no matchMedia implementation; Mantine's color-scheme hook needs one.
+// jsdom has no matchMedia; the app's theme resolver and Radix components need it.
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
     matches: false,

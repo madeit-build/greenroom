@@ -1,10 +1,7 @@
-// The shadcn analogue of wrapping a component in <MantineProvider> for a
-// test: everything the live shadcn shell provides above the router
+// Wraps a component in everything the app shell provides above the router
 // (TooltipProvider, WorkspaceProvider, QueryClientProvider), plus a
 // MemoryRouter since tests don't have a real browser location. Use this for
-// components under the shadcn shell (App, and any re-skinned seam once its
-// re-skin lands); the still-Mantine seams keep wrapping themselves in
-// <MantineProvider> directly until their own re-skin.
+// the App shell and any seam component under it.
 import type { ReactElement, ReactNode } from "react";
 import { render, type RenderResult } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";

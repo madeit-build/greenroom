@@ -1,9 +1,7 @@
-/* Made I.T. Tailwind v4 theme for the shadcn shell. Mirrors
-   `frontend/src/theme/tokens.ts` and `frontend/src/theme/brand.css` (the
-   Mantine-era theme, kept for the not-yet-re-skinned seams): the same
-   monochrome ink ramp, the same zero-radius signature, the same blueprint
-   grid — expressed as Tailwind v4 CSS-first theme instead of a Mantine
-   `createTheme()` call. No accent hue anywhere; emphasis is weight/fill only. */
+/* Made I.T. Tailwind v4 theme — the app's sole theme stylesheet: the
+   monochrome ink ramp, the zero-radius signature, and the blueprint grid,
+   expressed as a Tailwind v4 CSS-first `@theme`. No accent hue anywhere;
+   emphasis is weight/fill only. */
 @import "tailwindcss";
 
 @theme inline {

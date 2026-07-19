@@ -3,14 +3,9 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
-// theme/tailwind.css is the shadcn shell's sole theme stylesheet: it already
-// carries the blueprint grid + dark overrides that theme/brand.css provides
-// for the Mantine seams, expressed via the shadcn semantic vars instead of
-// Mantine's --mantine-color-body. Importing both here would have the two
-// files' `body {}` rules race on specificity, and brand.css's rule reads a
-// Mantine CSS variable that no longer exists once MantineProvider is gone
-// from this tree — so brand.css stays scoped to the Mantine seams only,
-// wherever their own tests mount MantineProvider directly.
+// theme/tailwind.css is the app's sole theme stylesheet: the Made I.T. @theme
+// (zero radius, monochrome ink scale, Inter + IBM Plex Mono), the blueprint
+// grid, and the light/dark overrides, all via shadcn semantic vars.
 import "./theme/tailwind.css";
 
 import React from "react";
