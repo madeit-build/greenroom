@@ -1,5 +1,5 @@
 // Port of frontend/src/components/ThreadInboxPane.vue.
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActionIcon, Button, Collapse, Group, ScrollArea, Stack, Text, TextInput, Title } from "@mantine/core";
 import { IconAdjustmentsHorizontal, IconSearch } from "@tabler/icons-react";
 import { useThreads } from "@/lib/api/queries";
@@ -34,7 +34,23 @@ export function ThreadInboxPane() {
   const hasActiveFilters = Boolean(state.searchQuery || state.repoFilter || state.branchFilter);
   const viewTitle = VIEW_TITLES[state.currentView];
 
+  // Vue only re-queried on Enter (ThreadInboxPane.vue + App.vue's reload
+  // handler), not per keystroke. Keep a local draft and commit it to
+  // state.searchQuery (which drives useThreads) on Enter or blur.
+  const [searchDraft, setSearchDraft] = useState(state.searchQuery);
+
+  useEffect(() => {
+    setSearchDraft(state.searchQuery);
+  }, [state.searchQuery]);
+
+  function commitSearch() {
+    if (searchDraft !== state.searchQuery) {
+      dispatch({ type: "SET_SEARCH_QUERY", value: searchDraft });
+    }
+  }
+
   function clearFilters() {
+    setSearchDraft("");
     dispatch({ type: "SET_SEARCH_QUERY", value: "" });
     dispatch({ type: "SET_REPO_FILTER", value: "" });
     dispatch({ type: "SET_BRANCH_FILTER", value: "" });
@@ -72,8 +88,12 @@ export function ThreadInboxPane() {
       <TextInput
         placeholder="Search threads..."
         leftSection={<IconSearch size={18} stroke={1.8} />}
-        value={state.searchQuery}
-        onChange={(event) => dispatch({ type: "SET_SEARCH_QUERY", value: event.currentTarget.value })}
+        value={searchDraft}
+        onChange={(event) => setSearchDraft(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commitSearch();
+        }}
+        onBlur={commitSearch}
       />
 
       <Collapse in={state.filtersExpanded}>

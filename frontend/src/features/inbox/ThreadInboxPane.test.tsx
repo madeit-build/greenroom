@@ -119,21 +119,35 @@ describe("ThreadInboxPane", () => {
     expect(screen.getByText("No threads in this view.")).toBeInTheDocument();
   });
 
-  test("typing in the search field dispatches SET_SEARCH_QUERY", async () => {
+  test("typing in the search field does not dispatch SET_SEARCH_QUERY until Enter", async () => {
     const user = userEvent.setup();
     threads = [];
     renderPane();
     await user.type(screen.getByPlaceholderText("Search threads..."), "x");
+    expect(dispatch).not.toHaveBeenCalledWith({ type: "SET_SEARCH_QUERY", value: "x" });
+  });
+
+  test("pressing Enter in the search field commits SET_SEARCH_QUERY", async () => {
+    const user = userEvent.setup();
+    threads = [];
+    renderPane();
+    await user.type(screen.getByPlaceholderText("Search threads..."), "x{Enter}");
     expect(dispatch).toHaveBeenCalledWith({ type: "SET_SEARCH_QUERY", value: "x" });
   });
 
-  test("Reset only appears when a filter is active and clears all three", async () => {
+  test("Reset is not rendered when no filter is active", () => {
+    threads = [];
+    renderPane();
+    expect(screen.queryByText("Reset")).not.toBeInTheDocument();
+  });
+
+  test("Reset appears when a filter is active and clears all three on click", async () => {
     const user = userEvent.setup();
     threads = [];
-    expect(() => renderPane()).not.toThrow();
     workspaceState = { ...workspaceState, searchQuery: "abc" };
     renderPane();
-    await user.click(screen.getAllByText("Reset")[0]);
+    expect(screen.getByText("Reset")).toBeInTheDocument();
+    await user.click(screen.getByText("Reset"));
     expect(dispatch).toHaveBeenCalledWith({ type: "SET_SEARCH_QUERY", value: "" });
     expect(dispatch).toHaveBeenCalledWith({ type: "SET_REPO_FILTER", value: "" });
     expect(dispatch).toHaveBeenCalledWith({ type: "SET_BRANCH_FILTER", value: "" });
