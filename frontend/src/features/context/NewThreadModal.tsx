@@ -167,9 +167,7 @@ export function NewThreadModal() {
 
           <div className="flex justify-end gap-2">
             <DialogClose asChild>
-              <Button variant="outline" onClick={close}>
-                Cancel
-              </Button>
+              <Button variant="outline">Cancel</Button>
             </DialogClose>
             <Button onClick={handleCreate} disabled={submitting}>
               {submitting ? "Opening…" : "Open Thread"}
