@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import agent_collab.main as main_module
 import agent_collab.security as security_module
 
-from agent_collab.mcp_server import _normalize_author
+from agent_collab.identity import _normalize_author
 from agent_collab.main import app
 from agent_collab.store import CollaborationStore
 from agent_collab.ui import render_home_html
