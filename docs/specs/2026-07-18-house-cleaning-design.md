@@ -118,6 +118,29 @@ slice) protected the fallback UI while it still existed. Deleting the fallback
 removes the vulnerable surface entirely, which is the permanent fix. The interim
 patch was not wasted: it closed the hole for every deploy between then and now.
 
+## Part C: Orphaned launcher scripts and strays
+
+### Changes
+
+- Delete `ts-sdk-repro/scripts/run.sh` and
+  `ts-sdk-repro/scripts/run-claude-code-heartbeat.sh`. Both are tracked launcher
+  shells with zero inbound references (no README, `package.json`, `.vscode/`, or
+  sibling-script mention). The live claude-code heartbeat runs via the
+  `claude-code:heartbeat` npm script (`tsx src/claude-code-heartbeat.ts`), not
+  through the shell wrapper, so the `.ts` entrypoints are untouched.
+- Remove the untracked root `package-lock.json` (an empty
+  `{"packages": {}}` stub with no accompanying `package.json`). Because it is
+  untracked, this is a local `rm`, not a committed change, and it will not appear
+  in the PR diff. Listed here so the cleanup is not forgotten.
+
+### Explicitly retained (found by the sweep, verified NOT dead)
+
+- `ts-sdk-repro/src/delivery-output.ts` is untracked with no current importers,
+  but it is not a stray: it implements the Claude-channel delivery-notification
+  path (`notifications/claude/channel` with a logging-message fallback and meta
+  construction). This is live-adjacent work pending wiring, not dead code. It is
+  kept, and reconnecting it is a separate task outside this cleanup.
+
 ## Testing and verification
 
 - Python suite (`pytest`) stays green, including the relocated
@@ -130,6 +153,9 @@ patch was not wasted: it closed the hole for every deploy between then and now.
 - Confirm `grep` finds no remaining references to `mcp_server`, `run-mcp-codex`,
   `smoke_test_mcp_stdio`, `mcp[cli]`, `render_home_html`, or the removed `MCP_*`
   constants anywhere outside `ts-sdk-repro/` vendored code.
+- Confirm the deleted launcher shells (`run.sh`,
+  `run-claude-code-heartbeat.sh`) have no remaining references and that the
+  `claude-code:heartbeat` npm script still resolves.
 - The box deployment is unaffected: it runs `uvicorn agent_collab.main:app` and
   serves the built SPA, neither of which this slice changes.
 
