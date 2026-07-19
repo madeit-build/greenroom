@@ -16,7 +16,7 @@ import { filteredThreads } from "@/features/inbox/selectors";
 import { ThreadInboxPane } from "@/features/inbox/ThreadInboxPane";
 import { buildTimelineMilestones } from "@/features/workspace/timeline";
 import { ThreadWorkspace } from "@/features/workspace/ThreadWorkspace";
-import { useHeartbeatHost, useHeartbeatPresence } from "@/lib/api/mutations";
+import { useHeartbeatHost, useHeartbeatPresence, useMarkRead } from "@/lib/api/mutations";
 import { usePresence, useSessionConfig, useThread, useThreads } from "@/lib/api/queries";
 import { cn } from "@/lib/cn";
 import { defaultAvatarForAgent } from "@/lib/format";
@@ -87,6 +87,7 @@ export default function App() {
 
   const heartbeatPresence = useHeartbeatPresence();
   const heartbeatHost = useHeartbeatHost(state.agentName.trim().toLowerCase());
+  const markRead = useMarkRead(state.currentThreadId ?? "");
 
   const topPresence = useMemo(() => (presenceList ?? []).slice(0, 4), [presenceList]);
 
@@ -259,6 +260,19 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlThreadState.threadId]);
+
+  // Post a read receipt when the open thread's detail loads, matching the
+  // composable's `loadThread` (useAgentCollabWorkspace.ts ~line 522). The
+  // reducer's SELECT_THREAD already zeroes unread locally; this persists it
+  // server-side so unread doesn't resurrect on the next threads refetch.
+  useEffect(() => {
+    if (!state.agentName.trim()) return;
+    if (!currentThreadDetail || currentThreadDetail.thread.id !== state.currentThreadId) return;
+    const messages = currentThreadDetail.messages;
+    if (messages.length === 0) return;
+    markRead.mutate(messages[messages.length - 1].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentThreadDetail, state.currentThreadId, state.agentName]);
 
   // Auto-select the first visible thread when nothing is selected yet (no
   // deep link on initial load), matching the composable's onMounted fallback.
