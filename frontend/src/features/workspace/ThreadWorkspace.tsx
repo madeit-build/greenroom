@@ -14,7 +14,18 @@ function addHandle(handles: Set<string>, value: string | null | undefined): void
   if (normalized) handles.add(normalized);
 }
 
-export function ThreadWorkspace() {
+export interface ThreadWorkspaceProps {
+  // App-level known handles beyond this thread's own participants — presence
+  // roster + every thread's authors, per the Vue composable's broader
+  // `knownAgentHandles` (it folds in `usePresence()` and all `useThreads()`
+  // authors, not just the current thread's). Merged with this component's own
+  // thread-local derivation so mentions of globally-known-but-not-yet-in-this-
+  // thread agents still highlight + chip correctly. A pure derivation: no
+  // fetching happens here.
+  additionalKnownAgentHandles?: string[];
+}
+
+export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWorkspaceProps = {}) {
   const { state, dispatch } = useWorkspace();
   const { currentThreadId, targetMessageId, decisionLens, agentName, messageForm } = state;
 
@@ -35,6 +46,7 @@ export function ThreadWorkspace() {
   const knownAgentHandles = useMemo(() => {
     const handles = new Set<string>();
     addHandle(handles, agentName);
+    additionalKnownAgentHandles.forEach((handle) => addHandle(handles, handle));
     if (thread) {
       addHandle(handles, thread.created_by);
       addHandle(handles, thread.last_message_author);
@@ -42,7 +54,7 @@ export function ThreadWorkspace() {
     messages.forEach((message) => addHandle(handles, message.author));
     parentQuery.data?.messages.forEach((message) => addHandle(handles, message.author));
     return Array.from(handles);
-  }, [agentName, thread, messages, parentQuery.data]);
+  }, [agentName, additionalKnownAgentHandles, thread, messages, parentQuery.data]);
 
   const lens = lensMessages(messages, decisionLens);
   const summary = decisionLensSummary(decisionLens, lens.length);
