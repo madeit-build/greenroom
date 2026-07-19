@@ -1,20 +1,330 @@
-// shadcn shell skeleton: a CSS-grid replacement for Mantine's <AppShell>.
-// This is foundation only — the region slots below are placeholders; the
-// parallel re-skin phase fills each one with its re-skinned seam component.
+// shadcn shell: wires the three re-skinned seams (inbox, workspace, context)
+// into the CSS-grid shell, replacing Mantine's <AppShell>. Parity reference:
+// the old Vue root `App.vue` + its `useAgentCollabWorkspace` composable.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { IconPlus } from "@tabler/icons-react";
+
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { ContextDrawer } from "@/features/context/ContextDrawer";
+import { NewThreadModal } from "@/features/context/NewThreadModal";
+import { NotificationTray } from "@/features/context/NotificationTray";
+import { useBrowserDeliveries } from "@/features/context/useBrowserDeliveries";
+import { GlobalRail } from "@/features/inbox/GlobalRail";
+import { filteredThreads } from "@/features/inbox/selectors";
+import { ThreadInboxPane } from "@/features/inbox/ThreadInboxPane";
+import { buildTimelineMilestones } from "@/features/workspace/timeline";
+import { ThreadWorkspace } from "@/features/workspace/ThreadWorkspace";
+import { useHeartbeatHost, useHeartbeatPresence } from "@/lib/api/mutations";
+import { usePresence, useSessionConfig, useThread, useThreads } from "@/lib/api/queries";
+import { cn } from "@/lib/cn";
+import { defaultAvatarForAgent } from "@/lib/format";
+import { useLiveUpdates } from "@/lib/useLiveUpdates";
+import { useSelectThread, useWorkspace } from "@/state/workspace/context";
+import { useUrlThreadState } from "@/state/useUrlThreadState";
+import type { ThemePreference } from "@/types";
+
+const PRESENCE_HEARTBEAT_INTERVAL_MS = 15_000;
+const BRIDGE_SURFACE_POLL_INTERVAL_MS = 10_000;
+
+const THEME_LABEL: Record<ThemePreference, string> = {
+  system: "System",
+  dark: "Dark",
+  light: "Light",
+};
+
+function browserHostStorageKey(): string {
+  return "agent-collab:browserHostId";
+}
+
+// Mirrors the Vue composable's module-level `currentBrowserHostId()`: one
+// stable id shared by delivery claim/ack/release (owned by
+// useBrowserDeliveries's own usePersistentState) and the host-heartbeat
+// registration below. Written eagerly here (unlike usePersistentState, which
+// only persists on an explicit `update()`) so whichever of the two call
+// sites runs first in this render wins, and the other reads the same value
+// back out of localStorage instead of minting its own id.
+function ensureBrowserHostId(): string {
+  const existing = window.localStorage.getItem(browserHostStorageKey());
+  if (existing) return existing;
+  const generated = `browser-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+  window.localStorage.setItem(browserHostStorageKey(), generated);
+  return generated;
+}
+
+function resolveTheme(preference: ThemePreference): "light" | "dark" {
+  if (preference !== "system") return preference;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
 export default function App() {
+  const { state, dispatch } = useWorkspace();
+  const selectThread = useSelectThread();
+  const urlThreadState = useUrlThreadState();
+  const queryClient = useQueryClient();
+
+  const [browserHostId] = useState(ensureBrowserHostId);
+  const { consume: consumeBrowserDeliveries } = useBrowserDeliveries();
+
+  const { connectionStatus } = useLiveUpdates({
+    currentThreadId: state.currentThreadId,
+    agentName: state.agentName,
+    onDeliveryChanged: () => {
+      consumeBrowserDeliveries().catch(() => {});
+    },
+  });
+
+  const { data: presenceList } = usePresence();
+  const { data: threads } = useThreads({
+    topic: state.searchQuery.trim(),
+    repo: state.repoFilter.trim(),
+    branch: state.branchFilter.trim(),
+  });
+  const { data: currentThreadDetail } = useThread(state.currentThreadId);
+  const currentThread = currentThreadDetail?.thread ?? null;
+  const sessionConfigQuery = useSessionConfig();
+
+  const heartbeatPresence = useHeartbeatPresence();
+  const heartbeatHost = useHeartbeatHost(state.agentName.trim().toLowerCase());
+
+  const topPresence = useMemo(() => (presenceList ?? []).slice(0, 4), [presenceList]);
+
+  // Cross-seam fix: broaden the mention typeahead's known-handle set beyond
+  // the current thread's own participants (presence roster + every loaded
+  // thread's authors), matching the Vue composable's `knownAgentHandles`
+  // (~useAgentCollabWorkspace.ts line 241). Pure derivation, passed down to
+  // ThreadWorkspace/Composer rather than computed there.
+  const knownAgentHandles = useMemo(() => {
+    const handles = new Set<string>();
+    const addHandle = (value: string | null | undefined) => {
+      const normalized = (value || "").trim().toLowerCase();
+      if (normalized) handles.add(normalized);
+    };
+    addHandle(state.agentName);
+    (presenceList ?? []).forEach((record) => addHandle(record.agent_name));
+    (threads ?? []).forEach((thread) => {
+      addHandle(thread.created_by);
+      addHandle(thread.last_message_author);
+    });
+    return Array.from(handles);
+  }, [state.agentName, presenceList, threads]);
+
+  const milestones = useMemo(() => {
+    if (!currentThread || !currentThreadDetail) return [];
+    return buildTimelineMilestones(currentThread, currentThreadDetail.messages);
+  }, [currentThread, currentThreadDetail]);
+
+  // --- Presence + host heartbeat, every 15s (composable's `heartbeatTimer`).
+  const sendHeartbeats = useCallback(() => {
+    if (!state.agentName.trim()) return;
+    heartbeatPresence.mutate({
+      client_type: "browser",
+      current_repo: state.repoFilter.trim() || currentThread?.repo || null,
+      current_branch: state.branchFilter.trim() || currentThread?.branch || null,
+      avatar: state.agentAvatar.trim() || defaultAvatarForAgent(state.agentName),
+    });
+    const normalizedAgent = state.agentName.trim().toLowerCase();
+    if (!normalizedAgent) return;
+    heartbeatHost.mutate({
+      host_id: browserHostId,
+      host_type: "browser",
+      display_name: `${normalizedAgent} Browser`,
+      capabilities: ["notify", "claim", "acknowledge", "open_thread_url"],
+      metadata: {
+        app_url: window.location.origin,
+        client_id: browserHostId,
+        current_thread_id: state.currentThreadId,
+        user_agent: navigator.userAgent,
+      },
+      priority: 50,
+    });
+  }, [
+    state.agentName,
+    state.repoFilter,
+    state.branchFilter,
+    state.agentAvatar,
+    state.currentThreadId,
+    currentThread,
+    heartbeatPresence,
+    heartbeatHost,
+    browserHostId,
+  ]);
+
+  useEffect(() => {
+    sendHeartbeats();
+    const timer = window.setInterval(sendHeartbeats, PRESENCE_HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [sendHeartbeats]);
+
+  // --- Session config: title + default identity, matching the composable's
+  // `loadSessionConfig` (only seeds agentName/agentAvatar when the user has
+  // never customized them — a raw localStorage read, same key the
+  // WorkspaceProvider persists to, distinguishes "never set" from "set to
+  // the fallback value").
+  useEffect(() => {
+    const sessionConfig = sessionConfigQuery.data;
+    if (!sessionConfig) return;
+    document.title = sessionConfig.app_name;
+    const hasStoredAgentName = Boolean(window.localStorage.getItem("agent-collab:agentName"));
+    if (hasStoredAgentName) return;
+    const defaultAgentName = sessionConfig.default_agent_name || "agent";
+    dispatch({ type: "SET_AGENT_NAME", value: defaultAgentName });
+    const hasStoredAvatar = Boolean(window.localStorage.getItem("agent-collab:agentAvatar"));
+    if (!hasStoredAvatar) {
+      dispatch({ type: "SET_AGENT_AVATAR", value: defaultAvatarForAgent(defaultAgentName) });
+    }
+  }, [sessionConfigQuery.data, dispatch]);
+
+  // Drain any pending browser deliveries once at startup; the live-updates
+  // socket triggers subsequent drains on `delivery.changed`.
+  useEffect(() => {
+    consumeBrowserDeliveries().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // --- Bridge-surface poll, every 10s (composable's `bridgePollTimer`).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      queryClient.invalidateQueries({ queryKey: ["bridge"] });
+    }, BRIDGE_SURFACE_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [queryClient]);
+
+  // --- applyTheme: resolve "system" via matchMedia and write the dataset
+  // attribute the CSS's dual trigger reads; re-resolve on OS scheme changes
+  // while the preference is "system".
+  useEffect(() => {
+    function applyTheme(): void {
+      document.documentElement.dataset.theme = resolveTheme(state.themePreference);
+    }
+    applyTheme();
+    if (state.themePreference !== "system" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [state.themePreference]);
+
+  // --- Escape: close the modal first, else close the drawer.
+  useEffect(() => {
+    function handleKeydown(event: KeyboardEvent): void {
+      if (event.key !== "Escape") return;
+      if (state.showNewThreadModal) {
+        dispatch({ type: "CLOSE_NEW_THREAD_MODAL" });
+        return;
+      }
+      if (state.drawerOpen) {
+        dispatch({ type: "CLOSE_DRAWER" });
+      }
+    }
+    window.addEventListener("keydown", handleKeydown);
+    return () => window.removeEventListener("keydown", handleKeydown);
+  }, [state.showNewThreadModal, state.drawerOpen, dispatch]);
+
+  // --- URL <-> selection sync. `useUrlThreadState`/`useSelectThread` are the
+  // only two doors onto `?thread=&message=`; SELECT_THREAD stays the single
+  // side-effect site (context.tsx), this just mirrors it onto the URL and
+  // vice versa.
+  const lastKnownUrlThreadRef = useRef<string | null>(null);
+  const firstReflectRef = useRef(true);
+
+  // A `?thread=` deep link wins over anything else, once, on mount.
+  useEffect(() => {
+    if (urlThreadState.threadId) {
+      lastKnownUrlThreadRef.current = urlThreadState.threadId;
+      selectThread(urlThreadState.threadId, urlThreadState.messageId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Reflect the current selection into the URL. Skips its first run (mount)
+  // so it doesn't clobber the deep-link bootstrap above before that
+  // dispatch has landed.
+  useEffect(() => {
+    if (firstReflectRef.current) {
+      firstReflectRef.current = false;
+      return;
+    }
+    lastKnownUrlThreadRef.current = state.currentThreadId;
+    urlThreadState.setThreadTarget(state.currentThreadId, state.targetMessageId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.currentThreadId, state.targetMessageId]);
+
+  // External URL changes (back/forward, a pasted link) drive selection too.
+  useEffect(() => {
+    if (urlThreadState.threadId === lastKnownUrlThreadRef.current) return;
+    lastKnownUrlThreadRef.current = urlThreadState.threadId;
+    if (urlThreadState.threadId) {
+      selectThread(urlThreadState.threadId, urlThreadState.messageId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlThreadState.threadId]);
+
+  // Auto-select the first visible thread when nothing is selected yet (no
+  // deep link on initial load), matching the composable's onMounted fallback.
+  useEffect(() => {
+    if (state.currentThreadId) return;
+    if (!threads || threads.length === 0) return;
+    const visible = filteredThreads(threads, state.currentView, state.agentName);
+    if (visible[0]) {
+      selectThread(visible[0].id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threads, state.currentThreadId, state.currentView, state.agentName]);
+
   return (
-    <div className="grid h-screen grid-cols-[72px_1fr_360px] grid-rows-[56px_1fr] bg-background text-foreground">
+    <div
+      className={cn(
+        "grid h-screen grid-rows-[56px_1fr] bg-background text-foreground",
+        state.drawerOpen ? "grid-cols-[72px_1fr_360px]" : "grid-cols-[72px_1fr_56px]",
+      )}
+    >
       <header className="col-span-3 flex items-center justify-between border-b border-border px-4">
-        <span className="font-mono text-base font-bold">agent-collab</span>
+        <div className="flex items-baseline gap-3">
+          <span className="font-mono text-base font-bold">agent-collab</span>
+          <span className="text-xs text-muted-foreground">{connectionStatus}</span>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="flex -space-x-1.5">
+            {topPresence.map((member) => (
+              <Avatar
+                key={member.agent_name}
+                label={member.avatar || defaultAvatarForAgent(member.agent_name)}
+                title={`${member.agent_name} • ${member.status}`}
+                className="ring-2 ring-background"
+              />
+            ))}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => dispatch({ type: "TOGGLE_THEME" })}>
+            {THEME_LABEL[state.themePreference]}
+          </Button>
+          <Button size="sm" onClick={() => dispatch({ type: "OPEN_NEW_THREAD_MODAL" })}>
+            <IconPlus size={16} stroke={1.8} />
+            New Thread
+          </Button>
+        </div>
       </header>
 
-      <nav className="row-start-2 border-r border-border">{/* Seam A′: GlobalRail */}</nav>
+      <nav className="row-start-2 border-r border-border">
+        <GlobalRail />
+      </nav>
 
-      <main className="row-start-2 overflow-hidden">
-        {/* Seam A′: ThreadInboxPane + Seam B′: ThreadWorkspace */}
+      <main className="row-start-2 grid grid-cols-[340px_1fr] overflow-hidden">
+        <div className="overflow-hidden border-r border-border">
+          <ThreadInboxPane />
+        </div>
+        <div className="overflow-y-auto p-6">
+          <ThreadWorkspace additionalKnownAgentHandles={knownAgentHandles} />
+        </div>
       </main>
 
-      <aside className="row-start-2 border-l border-border">{/* Seam C′: ContextDrawer */}</aside>
+      <aside className="row-start-2 overflow-hidden border-l border-border">
+        <ContextDrawer milestones={milestones} />
+      </aside>
+
+      <NotificationTray />
+      <NewThreadModal />
     </div>
   );
 }
