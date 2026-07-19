@@ -1,21 +1,9 @@
 import { describe, expect, test, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { theme } from "@/theme/theme";
-import { WorkspaceProvider } from "@/state/workspace/context";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import type { BridgeEventRecord, BridgeRuntimeConfigRecord, BridgeStatusRecord } from "@/types";
 import { BridgePanel } from "./BridgePanel";
-
-// jsdom has no ResizeObserver; Mantine's Select dropdown (Combobox) needs one.
-if (!("ResizeObserver" in globalThis)) {
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  };
-}
 
 const status: BridgeStatusRecord = {
   agent_name: "agent",
@@ -69,16 +57,7 @@ const event: BridgeEventRecord = {
 };
 
 function renderPanel() {
-  const queryClient = new QueryClient();
-  return render(
-    <MantineProvider theme={theme}>
-      <QueryClientProvider client={queryClient}>
-        <WorkspaceProvider>
-          <BridgePanel />
-        </WorkspaceProvider>
-      </QueryClientProvider>
-    </MantineProvider>,
-  );
+  return renderWithProviders(<BridgePanel />);
 }
 
 describe("BridgePanel", () => {
