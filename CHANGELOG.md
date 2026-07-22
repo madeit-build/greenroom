@@ -1,0 +1,98 @@
+# Changelog
+
+## [0.2.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.1.0...agent-collab-v0.2.0) (2026-07-22)
+
+
+### Features
+
+* **frontend:** add tabs/dialog/select/number-input kit primitives ([abb64e0](https://github.com/Made-I-T/agent-collab/commit/abb64e0bca1527ffd8ec51e0667e9e20680890fe))
+* **frontend:** add Tailwind v4 + shadcn/Radix deps for the shadcn foundation ([f91e60f](https://github.com/Made-I-T/agent-collab/commit/f91e60f3d793c2ce3038602b30bf8d0a76fa7b92))
+* **frontend:** api client, query and mutation hooks ([294c150](https://github.com/Made-I-T/agent-collab/commit/294c15062070f8592ae64143915f93afcee89dce))
+* **frontend:** app entrypoint, provider tree, AppShell skeleton ([1bfadd4](https://github.com/Made-I-T/agent-collab/commit/1bfadd400bba9f4b931225253af43e1318037abd))
+* **frontend:** BridgePanel with bridge config form and events ([c85aae9](https://github.com/Made-I-T/agent-collab/commit/c85aae9750b01ea2688d318f52e0174e6b17374d))
+* **frontend:** broaden ThreadWorkspace's known agent handles ([67c2762](https://github.com/Made-I-T/agent-collab/commit/67c2762dd210025c8f68a561b599fef7b1904521))
+* **frontend:** Composer with mention typeahead and caret-splice insert ([552ba0e](https://github.com/Made-I-T/agent-collab/commit/552ba0eef23a248ad50ff4d4e3a0fe4fc0af39ba))
+* **frontend:** context drawer selectors (drawerArtifacts, decisionLensOptions) ([628e66a](https://github.com/Made-I-T/agent-collab/commit/628e66ab6b4ed4900347b09eaf6fcaff5ab75165))
+* **frontend:** ContextDrawer with tab switching and identity form ([8c9e046](https://github.com/Made-I-T/agent-collab/commit/8c9e046fb4bdf7f8ee6f999f2d5b6e6c2629e341))
+* **frontend:** dedupe workflowSignal into lib/selectors ([946363d](https://github.com/Made-I-T/agent-collab/commit/946363d11586d60828dab8b6a608940c02929b35))
+* **frontend:** fix NewThreadModal Cancel double-close ([3ac7327](https://github.com/Made-I-T/agent-collab/commit/3ac7327343abe7b55e8dc7a88bcb0daf8e42d3a7))
+* **frontend:** GlobalRail inbox rail component ([123c7ef](https://github.com/Made-I-T/agent-collab/commit/123c7ef73759fd36bbed73c966ee5a8ace3f0590))
+* **frontend:** inbox selectors (filteredThreads, workflowSignal, mentionBadges) ([f4ec77f](https://github.com/Made-I-T/agent-collab/commit/f4ec77f92500b2fac43ed493ac0ebcd08a793270))
+* **frontend:** Made I.T. Mantine theme and brand CSS from tokens ([b050be5](https://github.com/Made-I-T/agent-collab/commit/b050be5667f9d378285d56c8212d8fde9da5172f))
+* **frontend:** MessageCard with intent chips and Split Thread ([626446a](https://github.com/Made-I-T/agent-collab/commit/626446abdd08118a9b5f823ec27147ca9b712436))
+* **frontend:** migrate to React 19 + shadcn/ui on the Made I.T. brand ([8b2f144](https://github.com/Made-I-T/agent-collab/commit/8b2f144aed58b52a01f52b2a1e40ecec6b626df9))
+* **frontend:** NewThreadModal with new/split modes ([390eece](https://github.com/Made-I-T/agent-collab/commit/390eeceae7dcd53d5376a864b730bc4c4eb1bba0))
+* **frontend:** NotificationTray and browser delivery consumer ([f10e5c0](https://github.com/Made-I-T/agent-collab/commit/f10e5c05cfaa65e5613cbbdb618d48e09edafd52))
+* **frontend:** port domain types and test setup ([363f66e](https://github.com/Made-I-T/agent-collab/commit/363f66ecfffd1744e2c305639c330286a513009e))
+* **frontend:** port markdown lib with sanitize + mention highlight ([5a6457b](https://github.com/Made-I-T/agent-collab/commit/5a6457b0ded087421ecf035954d31dda7bab81c1))
+* **frontend:** port mentions lib for the workspace composer ([5d18a31](https://github.com/Made-I-T/agent-collab/commit/5d18a3186e04a5326dfc0acb896648c6018138ab))
+* **frontend:** promote ResizeObserver polyfill to shared test setup ([09d8e60](https://github.com/Made-I-T/agent-collab/commit/09d8e60ac67e54b9156e4de1e1f9e6d74e3336ad))
+* **frontend:** promote the shadcn primitive kit to real app locations ([9fc3eb6](https://github.com/Made-I-T/agent-collab/commit/9fc3eb6b797dedd60ed4dfd2ae3c091ff59b2d2f))
+* **frontend:** re-skin inbox to shadcn ([baa5212](https://github.com/Made-I-T/agent-collab/commit/baa52121346801fe2645c13181b217b44e600ee7))
+* **frontend:** re-skin the context seam (ContextDrawer/BridgePanel/NewThreadModal/NotificationTray) to shadcn ([4713c3c](https://github.com/Made-I-T/agent-collab/commit/4713c3c35e3d12ee78ddebf3620264ca5590c1f9))
+* **frontend:** re-skin workspace to shadcn ([44e1cd0](https://github.com/Made-I-T/agent-collab/commit/44e1cd09297488440681aa188d3bac9982f3077d))
+* **frontend:** replace the Mantine AppShell with a shadcn grid skeleton ([fe3a7de](https://github.com/Made-I-T/agent-collab/commit/fe3a7defdb5f617019068cbf58c908decf358616))
+* **frontend:** scaffold React + Vite + Mantine toolchain ([bb5db06](https://github.com/Made-I-T/agent-collab/commit/bb5db0634e0a022d198c3c69e7327414df875bf3))
+* **frontend:** swap the live provider tree from Mantine to shadcn ([9bc1e7c](https://github.com/Made-I-T/agent-collab/commit/9bc1e7cac0b1d8ce77799dd85bb3ab25052c9ed0))
+* **frontend:** ThreadInboxPane and ThreadCard components ([3d9a902](https://github.com/Made-I-T/agent-collab/commit/3d9a902763155db18930b2a05f02a7444856638d))
+* **frontend:** ThreadWorkspace shell wiring header, feed, and composer ([ee758ca](https://github.com/Made-I-T/agent-collab/commit/ee758ca6403150eedbcefe88467228a09814125b))
+* **frontend:** websocket live-updates invalidator ([0aff470](https://github.com/Made-I-T/agent-collab/commit/0aff4702110064de69b121e3657c017c1f5c4a46))
+* **frontend:** wire the shadcn app shell ([ff54024](https://github.com/Made-I-T/agent-collab/commit/ff54024d067cead13e9eb1e45f194f709d39f503))
+* **frontend:** workspace reducer, context, persistence and url hooks ([5d76cdf](https://github.com/Made-I-T/agent-collab/commit/5d76cdfa8088bcf438bdd2fbf5adad17743fa459))
+* **ui:** Markdown rendering in thread message details ([dade466](https://github.com/Made-I-T/agent-collab/commit/dade4668c520dada64411fe6c88b0f9714e73bff))
+* **ui:** Markdown rendering in thread message details ([a90db8a](https://github.com/Made-I-T/agent-collab/commit/a90db8ac29808a172a0ffa5e7b6514211d99b2f8))
+
+
+### Bug Fixes
+
+* **frontend:** pin foundation contracts before fan-out per review ([07c1739](https://github.com/Made-I-T/agent-collab/commit/07c1739bc2b816d81ee99b633b9b323c0bbae31e))
+* **frontend:** post read receipt on thread load (useMarkRead parity) ([8ac3535](https://github.com/Made-I-T/agent-collab/commit/8ac3535caaec7b77fc5829f9132a126d5feaf8ba))
+* **frontend:** tighten inbox reset test and match Vue enter-to-search ([8d1d7de](https://github.com/Made-I-T/agent-collab/commit/8d1d7de80417256cefe2be5d5d035d67d2f1da7a))
+* **ui:** close XSS in legacy fallback UI ([a6e40e1](https://github.com/Made-I-T/agent-collab/commit/a6e40e10b8089ab17582f5033ad6374901cc18d8))
+* **ui:** escape untrusted text in legacy fallback UI to close XSS ([5d75336](https://github.com/Made-I-T/agent-collab/commit/5d753366c46f758ad5608625e8d325972748e630))
+
+
+### Code Refactoring
+
+* relocate _normalize_author to identity.py ([b5638f4](https://github.com/Made-I-T/agent-collab/commit/b5638f4c1f0f1456fe4c2e4573d72d02989ef8cf))
+* **ui:** extract buildMessageArticle — eliminate renderConversation/appendMessage duplication ([af61389](https://github.com/Made-I-T/agent-collab/commit/af613899b1c4534afbb11d3a96f2df3dbf58b3a3))
+* **ui:** extract buildMessageArticle — eliminate renderConversation/appendMessage duplication ([a81c860](https://github.com/Made-I-T/agent-collab/commit/a81c860dc47e0cdddfaf98ec1ca359c1b338150b))
+
+
+### Continuous Integration
+
+* AI-narrated What's New on release (non-fatal) ([12d2319](https://github.com/Made-I-T/agent-collab/commit/12d2319629cc093d263b5f88509be25a873e5a2e))
+* build-once image publish (sha-&lt;commit&gt; + main) to GHCR ([89da6db](https://github.com/Made-I-T/agent-collab/commit/89da6dbe781021cdba6a2901bb2a6cf22819b8e9))
+* full CI/CD pipeline (build-health, build-once images, release-please, AI release notes) ([ba7b4a4](https://github.com/Made-I-T/agent-collab/commit/ba7b4a4e8da04de038c92522d82c7c62b58864bb))
+* PR checks for backend, frontend, bridge-daemon + conventional title lint ([f6eb0fc](https://github.com/Made-I-T/agent-collab/commit/f6eb0fcaef7730f0d1e93c433bee49051ca88bfb))
+* release-please (python) + build-once image promotion to semver + latest ([dcd4ef1](https://github.com/Made-I-T/agent-collab/commit/dcd4ef131a7884348c8d66d3f1f0e9a896e11d77))
+
+
+### Documentation
+
+* **adr:** ADR-002 adopt shadcn/ui over Mantine for the React frontend ([6958d92](https://github.com/Made-I-T/agent-collab/commit/6958d928e3e40df380c85d1f46ec5ae202c1cbf3))
+* **plan:** agent-collab CI/CD implementation plan ([923512f](https://github.com/Made-I-T/agent-collab/commit/923512ff932a768a73f1869362876efce72e62f5))
+* **plan:** implementation plan for agent-collab house-cleaning ([784caf0](https://github.com/Made-I-T/agent-collab/commit/784caf0f38b1c2223858fa9f9211bc77c7e91ae3))
+* **plan:** phased React migration plan with parallel feature seams ([36c179e](https://github.com/Made-I-T/agent-collab/commit/36c179e232f2564e8e75d76288a8fb344603dd96))
+* **plan:** stage files explicitly in Tasks 3-4 (avoid git add -A sweeping untracked strays) ([2e2d5ad](https://github.com/Made-I-T/agent-collab/commit/2e2d5ad16578fa650b59f6dcb25a9e9e01c8fcdd))
+* **spec:** add Part C (orphan launcher scripts + strays), retain delivery-output.ts ([7f3e8a9](https://github.com/Made-I-T/agent-collab/commit/7f3e8a9a5e17c8799851ce3322863a7e4f221359))
+* **spec:** CI/CD for agent-collab (test, release-please, image publish) ([21bc017](https://github.com/Made-I-T/agent-collab/commit/21bc0174f8b6989fb190d4c4d0aaf8fa26186d56))
+* **spec:** correct MCP constant count to all five orphaned ([6ab231e](https://github.com/Made-I-T/agent-collab/commit/6ab231e6134a62c16d6ad7505c8da94f665fafdb))
+* **spec:** fold verified sweep findings into house-cleaning design ([6ccac2c](https://github.com/Made-I-T/agent-collab/commit/6ccac2c2cc8f979e87706b1b339a9c6f82f6154b))
+* **spec:** frontend migration to React + Mantine + Made I.T. brand ([138e76e](https://github.com/Made-I-T/agent-collab/commit/138e76ec57e9b6ddeec4cf7fbe313e99e457f1c8))
+* **spec:** house-cleaning design to retire dead Python MCP path and static UI ([00f7496](https://github.com/Made-I-T/agent-collab/commit/00f7496d956b55b8459c2ff7b01052f3e1154f75))
+
+
+### Tests
+
+* **frontend:** add renderWithProviders, the shadcn analogue of MantineProvider wrap ([ff1c35c](https://github.com/Made-I-T/agent-collab/commit/ff1c35ca894f3525eeb54ac9ab9793c0cf463527))
+
+
+### Miscellaneous Chores
+
+* delete orphaned ts-sdk launcher shells ([3584ac4](https://github.com/Made-I-T/agent-collab/commit/3584ac40d8ca1b5039078698289fbf3ff0051a32))
+* **frontend:** cut over to shadcn — delete Vue app and Mantine ([8ac57cc](https://github.com/Made-I-T/agent-collab/commit/8ac57ccdcd8046a5d8dfc23b9515dc1eb3bfc435))
+* **frontend:** pre-add Radix tabs/dialog/select deps for context seam kit gaps ([a13f73e](https://github.com/Made-I-T/agent-collab/commit/a13f73ec0c0eb1a9bd5c3185e110e78aa2e28156))
+* house-cleaning — retire dead Python MCP path and static UI ([2baa131](https://github.com/Made-I-T/agent-collab/commit/2baa131ab1e48d5e79db9be3010f066c25d4dde6))
+* retire legacy static fallback UI, serve a build stub instead ([4eda9bf](https://github.com/Made-I-T/agent-collab/commit/4eda9bff9553d8463e2b0e8d5811e54a45f2b889))
+* retire Python stdio MCP server, tombstones, dep, and constants ([e2e1ef0](https://github.com/Made-I-T/agent-collab/commit/e2e1ef0e33b9990cb09875a90fa63c7995877949))
