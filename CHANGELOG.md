@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.2.1...agent-collab-v0.2.2) (2026-07-22)
+
+
+### Continuous Integration
+
+* **release:** dispatch adopted-release event to box.provisioning ([#69](https://github.com/Made-I-T/agent-collab/issues/69)) ([be46d6c](https://github.com/Made-I-T/agent-collab/commit/be46d6c91e1cee810432c7f1c061f4aa208f2f02))
+
 ## [0.2.1](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.2.0...agent-collab-v0.2.1) (2026-07-22)
 
 
