@@ -1,0 +1,72 @@
+name: Build & Publish Image
+
+# Build-once-promote: every shipping commit on main produces one immutable image
+# in GHCR, tagged `sha-<commit>`. Release aliases that exact image to the semver
+# tag instead of rebuilding, so the released bytes are the bytes CI validated.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - '.claude/**'
+      - '.editorconfig'
+      - '.gitignore'
+  workflow_dispatch:
+
+concurrency:
+  group: build-images-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build agent-collab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/agent-collab
+          tags: |
+            type=sha,prefix=sha-,format=long
+            type=raw,value=main,enable={{is_default_branch}}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Publish image reference to summary
+        run: |
+          {
+            echo "### agent-collab"
+            echo ""
+            echo "- **Immutable ref:** \`ghcr.io/${{ github.repository_owner }}/agent-collab:sha-${{ github.sha }}\`"
+            echo "- **Digest:** \`${{ steps.push.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
