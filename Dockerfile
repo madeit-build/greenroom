@@ -24,7 +24,12 @@ COPY pyproject.toml uv.lock README.md /app/
 COPY src /app/src
 COPY frontend/package.json /app/frontend/package.json
 
-RUN uv sync --locked --no-dev
+# --frozen, not --locked: install exactly what uv.lock says without asserting it
+# matches pyproject.toml. A release commit bumps pyproject's version, and the
+# strict check turned that metadata skew into an unbuildable release tree
+# (v0.2.0). CI + release-please extra-files keep the lock honest; the image
+# build should never brick on the version technicality.
+RUN uv sync --frozen --no-dev
 
 FROM python:3.12-slim
 
