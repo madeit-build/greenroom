@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.2.0...agent-collab-v0.2.1) (2026-07-22)
+
+
+### Bug Fixes
+
+* **release:** keep uv.lock in sync with release version bumps ([b28effd](https://github.com/Made-I-T/agent-collab/commit/b28effd2ec3100e86c62fd5363708bef039ec459))
+* **release:** keep uv.lock in sync with release version bumps ([5fbe3de](https://github.com/Made-I-T/agent-collab/commit/5fbe3de98560e7a6006834536ba5f94964cdbed3))
+
 ## [0.2.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.1.0...agent-collab-v0.2.0) (2026-07-22)
 
 
