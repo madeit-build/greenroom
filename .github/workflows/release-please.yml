@@ -69,3 +69,32 @@ jobs:
           bash .github/scripts/enduserify_release_notes.sh \
             --tag "${{ needs.release-please.outputs.tag_name }}" \
             --repo "${{ github.repository }}"
+
+      # Piece 2 notify: tell box.provisioning a release exists so its
+      # collab-adopt workflow can open the VM-gated adoption PR. Non-fatal: the
+      # box's weekly belt catches a missed event.
+      - name: Generate box notify token
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        id: box-token
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: box.provisioning
+
+      - name: Send release dispatch
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.box-token.outputs.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          DIGEST="$(docker buildx imagetools inspect \
+            "ghcr.io/made-i-t/agent-collab:${TAG}" --format '{{json .Manifest}}' \
+            | jq -r .digest)"
+          gh api "repos/${{ github.repository_owner }}/box.provisioning/dispatches" \
+            -f event_type=agent-collab-release \
+            -f "client_payload[tag]=${TAG}" \
+            -f "client_payload[digest]=${DIGEST}"
+          echo "notified box.provisioning: ${TAG} ${DIGEST}"
