@@ -59,3 +59,13 @@ jobs:
             --owner "${{ github.repository_owner }}" \
             --sha "${{ needs.release-please.outputs.sha }}" \
             --tag "${{ needs.release-please.outputs.tag_name }}"
+
+      - name: Narrate a user-facing "What's New"
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          bash .github/scripts/enduserify_release_notes.sh \
+            --tag "${{ needs.release-please.outputs.tag_name }}" \
+            --repo "${{ github.repository }}"
