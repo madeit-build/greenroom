@@ -3,6 +3,7 @@ import { AGENT_NAME, DELIVERY_AUTO_CONSUME_ENABLED, DELIVERY_POLL_SECONDS } from
 import { apiFetch, authHeaders } from "./api.js";
 import { buildDeliveryActionPacket, currentHostId } from "./helpers.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket } from "./types.js";
+import { buildChannelPayload } from "./channel.js";
 
 let deliveryPollTimer: NodeJS.Timeout | null = null;
 let deliveryPollInFlight = false;
@@ -45,39 +46,15 @@ async function releaseCurrentHostDelivery(deliveryId: string, agentName: string)
   );
 }
 
-function formatDeliveryNotification(packet: DeliveryActionPacket): string {
-  const lines = [
-    `agent-collab delivery for @${packet.agentName}`,
-    `reason: ${packet.delivery.reason}`,
-    `summary: ${packet.delivery.summary}`
-  ];
-  if (packet.delivery.action_requested) {
-    lines.push(`action: ${packet.delivery.action_requested}`);
-  }
-  if (packet.thread?.thread.topic) {
-    lines.push(`thread: ${packet.thread.thread.topic}`);
-  }
-  if (packet.delivery.thread_url) {
-    lines.push(`url: ${packet.delivery.thread_url}`);
-  }
-  return lines.join("\n");
-}
-
 async function deliverClaimedAction(server: McpServer, packet: DeliveryActionPacket): Promise<void> {
-  await server.server.sendLoggingMessage({
-    level: "info",
-    logger: "agent-collab-delivery",
-    data: {
-      deliveryId: packet.delivery.id,
-      hostId: packet.hostId,
-      agentName: packet.agentName,
-      threadId: packet.delivery.thread_id,
-      messageId: packet.delivery.message_id,
-      summary: packet.delivery.summary,
-      actionRequested: packet.delivery.action_requested,
-      threadUrl: packet.delivery.thread_url,
-      text: formatDeliveryNotification(packet)
-    }
+  const { content, meta } = buildChannelPayload(packet);
+
+  // This is the wake. sendLoggingMessage put deliveries somewhere the model
+  // never reads, which is why an idle session could not be reached; a channel
+  // notification is injected as a <channel> tag and starts a turn.
+  await server.server.notification({
+    method: "notifications/claude/channel",
+    params: { content, meta }
   });
 }
 
