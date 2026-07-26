@@ -1636,6 +1636,23 @@ def test_message_intent_defaults_to_fyi(client):
 
 def test_message_intent_is_carried_to_attention_and_delivery(client):
     headers = {"X-Agent-Name": "matt"}
+    wren_headers = {"X-Agent-Name": "wren"}
+    client.post(
+        "/agents/wren/hosts/heartbeat",
+        json={
+            "host_id": "wren-host",
+            "host_type": "codex-rpc",
+            "capabilities": ["claim", "acknowledge"],
+            "metadata": {
+                "client": "codex-tui",
+                "transport": "websocket",
+                "session_topology": "shared-app-server",
+                "thread_id": "thread-wren",
+                "endpoint": "ws://127.0.0.1:9891",
+            },
+        },
+        headers=wren_headers,
+    )
     thread = client.post(
         "/threads", json={"topic": "t", "summary": "s"}, headers=headers
     ).json()
@@ -1644,8 +1661,11 @@ def test_message_intent_is_carried_to_attention_and_delivery(client):
         json={"summary": "s", "details": "@wren is it on the calendar?", "intent": "question"},
         headers=headers,
     )
-    inbox = client.get("/agents/wren/inbox", headers={"X-Agent-Name": "wren"}).json()
+    inbox = client.get("/agents/wren/inbox", headers=wren_headers).json()
     assert inbox[0]["intent"] == "question"
+
+    deliveries = client.get("/agents/wren/deliveries").json()
+    assert deliveries[0]["intent"] == "question"
 
 
 def test_unrecognised_intent_is_rejected_not_silently_kept(client):
@@ -1662,3 +1682,17 @@ def test_unrecognised_intent_is_rejected_not_silently_kept(client):
     # boundary rather than travelling as an unknown string that only defaults to
     # fyi three layers later.
     assert response.status_code == 422
+
+
+def test_notify_plan_echoes_requested_intent(client):
+    response = client.post(
+        "/agents/wren/notify/plan",
+        json={
+            "reason": "handoff",
+            "summary": "Need Wren to take this over.",
+            "intent": "handoff",
+        },
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 200
+    assert response.json()["intent"] == "handoff"

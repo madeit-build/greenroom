@@ -289,6 +289,7 @@ def plan_agent_notification(
         message_id=request.message_id,
         thread_url=request.thread_url,
         required_capabilities=request.required_capabilities,
+        intent=request.intent,
         fanout=request.fanout,
         matched_host_count=len(hosts),
         selected_hosts=selected_hosts,
