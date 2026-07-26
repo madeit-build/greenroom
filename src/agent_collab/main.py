@@ -484,6 +484,7 @@ async def add_message(
                 thread_id=thread_id,
                 message_id=message.id,
                 required_capabilities=["claim", "acknowledge"],
+                intent=message.intent,
                 fanout="best",
             ),
             ttl_seconds=PRESENCE_TTL_SECONDS,

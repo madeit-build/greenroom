@@ -2,6 +2,7 @@ from pathlib import Path
 import sqlite3
 
 from fastapi.testclient import TestClient
+import pytest
 import agent_collab.main as main_module
 import agent_collab.security as security_module
 
@@ -16,6 +17,11 @@ def build_client(tmp_path: Path) -> TestClient:
     main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
     main_module.BRIDGE_DATA_DIR = tmp_path
     return TestClient(app)
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    return build_client(tmp_path)
 
 
 def test_empty_auth_token_is_treated_as_disabled(tmp_path: Path) -> None:
@@ -1613,3 +1619,46 @@ def test_bridge_status_skips_malformed_state_files(tmp_path: Path) -> None:
     status_response = client.get("/bridge/status")
     assert status_response.status_code == 200
     assert [record["agent_name"] for record in status_response.json()] == ["dex"]
+
+
+def test_message_intent_defaults_to_fyi(client):
+    headers = {"X-Agent-Name": "matt"}
+    thread = client.post(
+        "/threads", json={"topic": "t", "summary": "s"}, headers=headers
+    ).json()
+    message = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "s", "details": "@wren ping"},
+        headers=headers,
+    ).json()
+    assert message["intent"] == "fyi"
+
+
+def test_message_intent_is_carried_to_attention_and_delivery(client):
+    headers = {"X-Agent-Name": "matt"}
+    thread = client.post(
+        "/threads", json={"topic": "t", "summary": "s"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "s", "details": "@wren is it on the calendar?", "intent": "question"},
+        headers=headers,
+    )
+    inbox = client.get("/agents/wren/inbox", headers={"X-Agent-Name": "wren"}).json()
+    assert inbox[0]["intent"] == "question"
+
+
+def test_unrecognised_intent_is_rejected_not_silently_kept(client):
+    headers = {"X-Agent-Name": "matt"}
+    thread = client.post(
+        "/threads", json={"topic": "t", "summary": "s"}, headers=headers
+    ).json()
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "s", "details": "@wren hi", "intent": "explode"},
+        headers=headers,
+    )
+    # Pydantic rejects a value outside the Literal, so a typo fails loudly at the
+    # boundary rather than travelling as an unknown string that only defaults to
+    # fyi three layers later.
+    assert response.status_code == 422

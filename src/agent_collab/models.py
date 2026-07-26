@@ -43,6 +43,14 @@ PresenceClientType = Literal[PRESENCE_CLIENT_TYPE_MCP, PRESENCE_CLIENT_TYPE_BROW
 HostStatus = Literal[HOST_STATUS_ONLINE, HOST_STATUS_OFFLINE]
 DeliveryStatus = Literal[DELIVERY_STATUS_PENDING, DELIVERY_STATUS_CLAIMED, DELIVERY_STATUS_ACKNOWLEDGED]
 AttentionReason = Literal[ATTENTION_REASON_TARGETED_MENTION, ATTENTION_REASON_BROADCAST_MENTION]
+
+INTENT_FYI = "fyi"
+INTENT_QUESTION = "question"
+INTENT_HANDOFF = "handoff"
+
+# The default is deliberate and load-bearing. A sender who says nothing gets the
+# behaviour that cannot surprise them: the woken session surfaces and stops.
+MessageIntent = Literal[INTENT_FYI, INTENT_QUESTION, INTENT_HANDOFF]
 HostCapability = Literal[
     CAPABILITY_ACKNOWLEDGE,
     CAPABILITY_CLAIM,
@@ -91,6 +99,7 @@ class MessageCreateRequest(BaseModel):
     details: str = Field(min_length=1)
     action_requested: str | None = Field(default=None, max_length=500)
     artifacts: list[str] = Field(default_factory=list)
+    intent: MessageIntent = INTENT_FYI
 
 
 class ResolveThreadRequest(BaseModel):
@@ -113,6 +122,7 @@ class MessageRecord(BaseModel):
     details: str
     action_requested: str | None = None
     artifacts: list[str] = Field(default_factory=list)
+    intent: MessageIntent = INTENT_FYI
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -183,6 +193,7 @@ class AgentAttentionRecord(BaseModel):
     message_summary: str | None = None
     message_details: str
     message_action_requested: str | None = None
+    intent: MessageIntent = INTENT_FYI
 
 
 class HydratedTurnResponse(BaseModel):
@@ -359,6 +370,7 @@ class NotifyAgentRequest(BaseModel):
     message_id: str | None = Field(default=None, max_length=64)
     thread_url: str | None = Field(default=None, max_length=500)
     required_capabilities: list[str] = Field(default_factory=list)
+    intent: MessageIntent = INTENT_FYI
     fanout: Literal["best", "all"] = "best"
 
 
@@ -372,6 +384,7 @@ class NotifyAgentPlan(BaseModel):
     message_id: str | None = None
     thread_url: str | None = None
     required_capabilities: list[str] = Field(default_factory=list)
+    intent: MessageIntent = INTENT_FYI
     fanout: Literal["best", "all"] = "best"
     matched_host_count: int = 0
     selected_hosts: list[HostRegistrationRecord] = Field(default_factory=list)
@@ -390,6 +403,7 @@ class AgentDeliveryRecord(BaseModel):
     message_id: str | None = None
     thread_url: str | None = None
     required_capabilities: list[str] = Field(default_factory=list)
+    intent: MessageIntent = INTENT_FYI
     status: DeliveryStatus = DELIVERY_STATUS_PENDING
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     claimed_at: datetime | None = None
