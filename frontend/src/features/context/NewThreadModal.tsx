@@ -70,7 +70,7 @@ export function NewThreadModal() {
         });
       }
 
-      if (followUpContext) {
+      if (followUpContext && !followUpContext.parentDecided) {
         await apiFetch(`/threads/${followUpContext.parentThreadId}/messages`, {
           method: "POST",
           identity,

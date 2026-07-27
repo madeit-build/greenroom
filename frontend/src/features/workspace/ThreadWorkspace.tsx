@@ -160,7 +160,11 @@ export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWork
           ))}
         </div>
 
-        <Composer threadId={thread.id} knownAgentHandles={knownAgentHandles} />
+        <Composer
+          threadId={thread.id}
+          knownAgentHandles={knownAgentHandles}
+          threadDecided={Boolean(thread.decision_message_id)}
+        />
       </div>
     </div>
   );

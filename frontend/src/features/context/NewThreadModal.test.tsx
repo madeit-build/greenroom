@@ -50,6 +50,16 @@ function OpenedFollowUp({ followUpContext, prefill }: { followUpContext: FollowU
   return <NewThreadModal />;
 }
 
+function StateProbe() {
+  const { state } = useWorkspace();
+  return (
+    <div>
+      <span data-testid="current-thread">{state.currentThreadId ?? ""}</span>
+      <span data-testid="form-topic">{state.newThreadForm.topic}</span>
+    </div>
+  );
+}
+
 function renderNewThreadModal() {
   return renderWithProviders(<OpenedNew />);
 }
@@ -115,6 +125,7 @@ describe("NewThreadModal", () => {
       parentTopic: "Original topic",
       sourceMessageId: "M1",
       sourceMessageLabel: "source message",
+      parentDecided: false,
     };
     const prefill: NewThreadForm = {
       topic: "Follow-up: source message",
@@ -151,6 +162,58 @@ describe("NewThreadModal", () => {
       expect(body.parent_thread_id).toBe("T1");
       expect(body.source_message_id).toBe("M1");
     });
+  });
+
+  test("Split from a decided parent finishes without posting a breadcrumb to the locked parent", async () => {
+    const user = userEvent.setup();
+    const followUpContext: FollowUpContext = {
+      parentThreadId: "T1",
+      parentTopic: "Original topic",
+      sourceMessageId: "M1",
+      sourceMessageLabel: "the decision",
+      parentDecided: true,
+    };
+    const prefill: NewThreadForm = {
+      topic: "Revisit: the decision",
+      summary: "Split from Original topic",
+      repo: "repo-a",
+      branch: "main",
+      tags: "",
+      initialSummary: "",
+      initialDetails: "",
+      initialAction: "",
+      initialArtifacts: "",
+    };
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === "/threads" && init?.method === "POST") {
+        return new Response(JSON.stringify(createdThread), { status: 200 });
+      }
+      if (url === "/threads/T1/messages") {
+        // The backend rejects every post to a decided thread; a breadcrumb
+        // attempt here is the failure this test exists to catch.
+        return new Response(
+          JSON.stringify({ detail: { message: "Thread is decided.", decision_message_id: "M1" } }),
+          { status: 409 },
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithProviders(
+      <>
+        <OpenedFollowUp followUpContext={followUpContext} prefill={prefill} />
+        <StateProbe />
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /open thread/i }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByTestId("current-thread").textContent).toBe(createdThread.id);
+    expect(screen.getByTestId("form-topic").textContent).toBe("");
+    expect(fetchMock.mock.calls.some(([url]) => url.toString() === "/threads/T1/messages")).toBe(false);
   });
 
   test("Cancel closes the modal", async () => {

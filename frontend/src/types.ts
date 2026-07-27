@@ -105,6 +105,9 @@ export interface FollowUpContext {
   parentTopic: string;
   sourceMessageId: string;
   sourceMessageLabel: string;
+  // A decided parent rejects new messages, so the split cannot leave a
+  // breadcrumb there. The lineage graph already records the split.
+  parentDecided: boolean;
 }
 
 export interface TimelineMilestone {

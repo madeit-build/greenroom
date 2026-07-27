@@ -44,6 +44,7 @@ describe("additional load-bearing transitions", () => {
       parentTopic: "Original topic",
       sourceMessageId: "M1",
       sourceMessageLabel: "source message",
+      parentDecided: false,
     };
     const prefill = {
       topic: "Follow-up: source message",

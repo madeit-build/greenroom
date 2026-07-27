@@ -54,6 +54,7 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
         parentTopic: thread.topic,
         sourceMessageId: message.id,
         sourceMessageLabel: message.summary || "source message",
+        parentDecided: threadDecided,
       },
       prefill: buildFollowUpPrefill(thread, message),
     });
