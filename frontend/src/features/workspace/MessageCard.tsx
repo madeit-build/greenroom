@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import type { MessageRecord, NewThreadForm, ThreadRecord } from "@/types";
 import { defaultAvatarForAgent } from "@/lib/format";
+import { useDecideThread } from "@/lib/api/mutations";
 import { renderMarkdown } from "@/lib/markdown";
 import { useWorkspace } from "@/state/workspace/context";
 import { messageIntentChips } from "./selectors";
@@ -41,6 +42,9 @@ function buildFollowUpPrefill(thread: ThreadRecord, message: MessageRecord): New
 export function MessageCard({ message, thread, knownAgentHandles, targeted }: MessageCardProps) {
   const { dispatch } = useWorkspace();
   const chips = messageIntentChips(message, knownAgentHandles);
+  const decideThread = useDecideThread(thread.id);
+  const isDecision = thread.decision_message_id === message.id;
+  const threadDecided = Boolean(thread.decision_message_id);
 
   function handleSplitThread(): void {
     dispatch({
@@ -69,9 +73,21 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
               <p className="text-xs text-muted-foreground">{new Date(message.created_at).toLocaleString()}</p>
             </div>
           </div>
-          <Button variant="subtle" size="xs" onClick={handleSplitThread}>
-            Split Thread
-          </Button>
+          <div className="flex items-center gap-2">
+            {threadDecided ? null : (
+              <Button
+                variant="subtle"
+                size="xs"
+                disabled={decideThread.isPending}
+                onClick={() => decideThread.mutate({ message_id: message.id })}
+              >
+                Mark as Decision
+              </Button>
+            )}
+            <Button variant="subtle" size="xs" onClick={handleSplitThread}>
+              Split Thread
+            </Button>
+          </div>
         </div>
 
         {message.summary ? (
@@ -81,8 +97,13 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
           </div>
         ) : null}
 
-        {chips.length ? (
+        {chips.length || isDecision ? (
           <div className="flex flex-wrap gap-2">
+            {isDecision ? (
+              <Badge variant="outline" data-tone="decision">
+                Decision
+              </Badge>
+            ) : null}
             {chips.map((chip) => (
               <Badge key={chip.key} variant="outline" data-tone={chip.tone}>
                 {chip.label}

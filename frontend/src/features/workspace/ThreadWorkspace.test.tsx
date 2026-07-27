@@ -14,6 +14,7 @@ vi.mock("@/lib/api/queries", () => ({ useThread: vi.fn() }));
 vi.mock("@/lib/api/mutations", () => ({
   useResolveThread: vi.fn(),
   useSendMessage: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+  useDecideThread: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
 }));
 
 const resolveMutate = vi.fn();
@@ -44,6 +45,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     source_message_id: null,
     resolved_at: null,
     resolution_note: null,
+    decision_message_id: null,
+    decided_by: null,
     ...overrides,
   };
 }

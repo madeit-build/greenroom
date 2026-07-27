@@ -85,6 +85,21 @@ export function useResolveThread(threadId: string) {
   });
 }
 
+export function useDecideThread(threadId: string) {
+  const identity = useIdentity();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { message_id: string }) =>
+      apiFetch<ThreadRecord>(`/threads/${threadId}/decision`, {
+        method: "POST", body: JSON.stringify(body), identity,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["threads"] });
+      qc.invalidateQueries({ queryKey: queryKeys.thread(threadId) });
+    },
+  });
+}
+
 export function useMarkRead(threadId: string) {
   const identity = useIdentity();
   return useMutation({

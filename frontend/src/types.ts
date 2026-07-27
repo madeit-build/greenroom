@@ -31,6 +31,8 @@ export interface ThreadRecord {
   source_message_id: string | null;
   resolved_at: string | null;
   resolution_note: string | null;
+  decision_message_id: string | null;
+  decided_by: string | null;
 }
 
 export interface MessageRecord {

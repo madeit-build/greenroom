@@ -29,6 +29,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     source_message_id: null,
     resolved_at: null,
     resolution_note: null,
+    decision_message_id: null,
+    decided_by: null,
     ...overrides,
   };
 }
@@ -139,5 +141,45 @@ describe("MessageCard", () => {
     const link = screen.getByRole("link", { name: "https://example.com/pr/1" });
     expect(link).toHaveAttribute("href", "https://example.com/pr/1");
     expect(screen.getByText("sha:abc123")).toBeInTheDocument();
+  });
+
+  test("a decided message shows the decision badge and no mark action", () => {
+    const message = makeMessage({ id: "m_882" });
+    renderMessageCard(
+      <MessageCard
+        message={message}
+        thread={makeThread({ decision_message_id: "m_882", status: "resolved" })}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.getByText(/decision/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mark as decision/i })).not.toBeInTheDocument();
+  });
+
+  test("an ordinary message on an open thread offers the mark action", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ id: "m_1" })}
+        thread={makeThread({ decision_message_id: null, status: "open" })}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /mark as decision/i })).toBeInTheDocument();
+  });
+
+  test("a message on an already decided thread offers no mark action", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ id: "m_2" })}
+        thread={makeThread({ decision_message_id: "m_882", status: "resolved" })}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    // Locked is permanent: once a thread is decided no other message can become
+    // the decision, so the action must be gone rather than merely failing.
+    expect(screen.queryByRole("button", { name: /mark as decision/i })).not.toBeInTheDocument();
   });
 });

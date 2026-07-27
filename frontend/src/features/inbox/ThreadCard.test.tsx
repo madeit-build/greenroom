@@ -27,6 +27,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     source_message_id: null,
     resolved_at: null,
     resolution_note: null,
+    decision_message_id: null,
+    decided_by: null,
     ...overrides,
   };
 }

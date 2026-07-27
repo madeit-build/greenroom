@@ -35,6 +35,7 @@ vi.mock("@/lib/api/mutations", () => ({
   useCreateThread: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSendMessage: () => ({ mutate: vi.fn(), isPending: false }),
   useResolveThread: () => ({ mutate: vi.fn(), isPending: false }),
+  useDecideThread: () => ({ mutate: vi.fn(), isPending: false }),
   useMarkRead: () => ({ mutate: markReadSpy }),
   useSaveBridgeConfig: () => ({ mutate: vi.fn(), isPending: false }),
   useHeartbeatPresence: () => ({ mutate: heartbeatPresenceSpy }),
