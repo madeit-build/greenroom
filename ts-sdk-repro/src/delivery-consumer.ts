@@ -46,7 +46,7 @@ async function releaseCurrentHostDelivery(deliveryId: string, agentName: string)
   );
 }
 
-async function deliverClaimedAction(server: McpServer, packet: DeliveryActionPacket): Promise<void> {
+export async function deliverClaimedAction(server: McpServer, packet: DeliveryActionPacket): Promise<void> {
   const { content, meta } = buildChannelPayload(packet);
 
   // This is the wake. sendLoggingMessage put deliveries somewhere the model

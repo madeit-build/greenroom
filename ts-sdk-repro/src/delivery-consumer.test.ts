@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildChannelPayload } from "./channel.js";
+import type { DeliveryActionPacket } from "./types.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -21,10 +23,80 @@ function stubServer(notification = vi.fn(async () => {})): {
   };
 }
 
+function claimedPacket(): DeliveryActionPacket {
+  return {
+    agentName: "wren",
+    hostId: "host-1",
+    thread: null,
+    delivery: {
+      id: "d_44",
+      agent_name: "wren",
+      host_id: "host-1",
+      host_type: "claude-code",
+      reason: "targeted_mention",
+      summary: "is the restore drill on the calendar?",
+      details: null,
+      action_requested: "confirm the drill date",
+      thread_id: "t_19f",
+      message_id: "m_882",
+      thread_url: "http://127.0.0.1:8060/threads/t_19f",
+      required_capabilities: [],
+      status: "claimed",
+      created_at: "2026-07-26T00:00:00Z",
+      claimed_at: "2026-07-26T00:00:01Z",
+      acknowledged_at: null,
+      intent: "question"
+    },
+    message: {
+      id: "m_882",
+      thread_id: "t_19f",
+      author: "dex",
+      author_avatar: null,
+      summary: "restore drill",
+      details: "Wren, is the vault restore drill on the calendar?",
+      action_requested: null,
+      artifacts: [],
+      created_at: "2026-07-26T00:00:00Z"
+    }
+  };
+}
+
 afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("deliverClaimedAction", () => {
+  // A typo in this method string is accepted by the SDK, written to stdio, and
+  // dropped by the client with no error reaching anyone. Nothing else in the
+  // system would notice, so the string is asserted literally.
+  it("emits the channel notification with the built payload", async () => {
+    const { deliverClaimedAction } = await loadDeliveryConsumer({});
+    const { server, notification } = stubServer();
+    const packet = claimedPacket();
+
+    await deliverClaimedAction(server, packet);
+
+    expect(notification).toHaveBeenCalledTimes(1);
+    expect(notification).toHaveBeenCalledWith({
+      method: "notifications/claude/channel",
+      params: buildChannelPayload(packet)
+    });
+  });
+
+  // The consume lifecycle releases the delivery back to the queue on any throw,
+  // so a swallowed emit failure would silently acknowledge an undelivered wake.
+  it("propagates a failed emit instead of swallowing it", async () => {
+    const { deliverClaimedAction } = await loadDeliveryConsumer({});
+    const { server } = stubServer(
+      vi.fn(async () => {
+        throw new Error("transport closed");
+      })
+    );
+
+    await expect(deliverClaimedAction(server, claimedPacket())).rejects.toThrow("transport closed");
+  });
 });
 
 describe("startDeliveryPollLoop", () => {

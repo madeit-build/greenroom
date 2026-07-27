@@ -44,6 +44,25 @@ jobs:
       - name: Build (also typechecks via tsc -b)
         run: npm run build
 
+  ts-sdk-repro:
+    name: TS SDK Adapter Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ts-sdk-repro
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ts-sdk-repro/package-lock.json
+      - run: npm ci
+      - name: Build (also typechecks via tsc -p)
+        run: npm run build
+      - name: Test
+        run: npm test
+
   bridge-daemon:
     name: Bridge Daemon Checks
     runs-on: ubuntu-latest
