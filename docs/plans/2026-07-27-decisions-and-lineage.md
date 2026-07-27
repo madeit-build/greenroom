@@ -312,7 +312,15 @@ async def decide_thread(
     return thread
 ```
 
-- [ ] **Step 9: Mark resolve deprecated**
+- [ ] **Step 9: Mark resolve deprecated, and guard it**
+
+Deprecated does not mean unguarded. `/resolve` updates `resolved_at` and
+`resolution_note` unconditionally, so without a guard it can write through the
+lock on an already decided thread and rewrite its metadata. That collides with
+the Global Constraint "Locked is permanent, no edit." A decided thread must
+reject a resolve attempt with 409, reusing `ThreadAlreadyDecidedError` rather
+than introducing a second error type for the same condition. A thread with no
+decision must still resolve exactly as before, so cover both directions.
 
 Change the existing resolve route decorator to carry the deprecation, so it still works for any caller but is flagged in the schema:
 
