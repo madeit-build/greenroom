@@ -59,6 +59,7 @@ class CollaborationStoreProtocol(Protocol):
         topic: str | None = None,
         limit: int = 100,
     ) -> list[ThreadRecord]: ...
+    def get_thread(self, thread_id: str) -> ThreadRecord | None: ...
     def get_thread_detail(self, thread_id: str) -> ThreadDetail | None: ...
     def thread_lineage(self, thread_id: str) -> ThreadLineage | None: ...
     def add_message(
@@ -566,6 +567,36 @@ class CollaborationStore:
             rows = connection.execute(query, params).fetchall()
         return [self._row_to_thread(row) for row in rows]
 
+    def get_thread(self, thread_id: str) -> ThreadRecord | None:
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            row = connection.execute(
+                """
+                SELECT
+                    threads.*,
+                    (
+                        SELECT COALESCE(messages.summary, '') || CHAR(10) || COALESCE(messages.details, '') || CHAR(10) || COALESCE(messages.action_requested, '')
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                        ORDER BY messages.created_at DESC
+                        LIMIT 1
+                    ) AS latest_message_text,
+                    EXISTS(
+                        SELECT 1
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                          AND messages.action_requested IS NOT NULL
+                          AND TRIM(messages.action_requested) != ''
+                    ) AS has_action_requested
+                FROM threads
+                WHERE id = ?
+                """,
+                (thread_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_thread(row)
+
     def get_thread_detail(self, thread_id: str) -> ThreadDetail | None:
         with self._connect() as connection:
             self._ensure_columns(connection)
@@ -783,15 +814,19 @@ class CollaborationStore:
             ).fetchone()
             if message_row is None:
                 raise InvalidThreadReferenceError("message_id does not belong to this thread.")
-            connection.execute(
+            # The read above catches the common case, but only a conditional
+            # write makes "locked is permanent" hold against a concurrent decide.
+            updated = connection.execute(
                 """
                 UPDATE threads
                 SET status = 'resolved', updated_at = ?, resolved_at = ?,
                     decision_message_id = ?, decided_by = ?
-                WHERE id = ?
+                WHERE id = ? AND decision_message_id IS NULL
                 """,
                 (now.isoformat(), now.isoformat(), message_id, decided_by, thread_id),
             )
+            if updated.rowcount != 1:
+                raise ThreadAlreadyDecidedError("Thread is already decided.")
             connection.execute(
                 """
                 UPDATE agent_attention

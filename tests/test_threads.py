@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
@@ -9,7 +10,7 @@ import agent_collab.security as security_module
 
 from agent_collab.identity import _normalize_author
 from agent_collab.main import app
-from agent_collab.store import CollaborationStore
+from agent_collab.store import CollaborationStore, ThreadAlreadyDecidedError
 
 
 def build_client(tmp_path: Path) -> TestClient:
@@ -1791,6 +1792,49 @@ def test_a_decided_thread_cannot_be_decided_again(client):
     # Locked is permanent. Superseding is the only way to change a decision, so a
     # second decision must fail rather than quietly overwrite the first.
     assert response.status_code == 409
+
+
+def test_a_decide_that_lands_after_another_decide_does_not_overwrite_it(client):
+    thread = _thread(client)
+    first = _message(client, thread["id"])
+    second = _message(client, thread["id"], details="second thoughts")
+    store = main_module.store
+    original_connect = store._connect
+    raced = []
+
+    @contextmanager
+    def connect_with_a_racing_decider():
+        with original_connect() as connection:
+
+            def trace(statement: str) -> None:
+                # Fires on the last read before the write, which is exactly the
+                # window the pre-read guard cannot cover.
+                if raced or "FROM messages WHERE id" not in statement:
+                    return
+                raced.append(True)
+                connection.set_trace_callback(None)
+                with original_connect() as rival:
+                    rival.execute(
+                        "UPDATE threads SET decision_message_id = ?, decided_by = ? WHERE id = ?",
+                        (second["id"], "dex", thread["id"]),
+                    )
+
+            connection.set_trace_callback(trace)
+            try:
+                yield connection
+            finally:
+                connection.set_trace_callback(None)
+
+    store._connect = connect_with_a_racing_decider
+    try:
+        with pytest.raises(ThreadAlreadyDecidedError):
+            store.decide_thread(thread["id"], message_id=first["id"], decided_by="wren")
+    finally:
+        del store._connect
+
+    assert raced == [True]
+    assert store.get_thread(thread["id"]).decision_message_id == second["id"]
+    assert store.get_thread(thread["id"]).decided_by == "dex"
 
 
 def test_resolving_a_decided_thread_is_rejected(client):

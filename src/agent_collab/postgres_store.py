@@ -399,6 +399,37 @@ class PostgresCollaborationStore:
                 rows = cursor.fetchall()
         return [self._row_to_thread(row) for row in rows]
 
+    def get_thread(self, thread_id: str) -> ThreadRecord | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        threads.*,
+                        (
+                            SELECT COALESCE(messages.summary, '') || CHR(10) || COALESCE(messages.details, '') || CHR(10) || COALESCE(messages.action_requested, '')
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                            ORDER BY messages.created_at DESC
+                            LIMIT 1
+                        ) AS latest_message_text,
+                        EXISTS(
+                            SELECT 1
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                              AND messages.action_requested IS NOT NULL
+                              AND BTRIM(messages.action_requested) != ''
+                        ) AS has_action_requested
+                    FROM threads
+                    WHERE id = %s
+                    """,
+                    (thread_id,),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            return None
+        return self._row_to_thread(row)
+
     def get_thread_detail(self, thread_id: str) -> ThreadDetail | None:
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -633,15 +664,21 @@ class PostgresCollaborationStore:
                 if cursor.fetchone() is None:
                     connection.rollback()
                     raise InvalidThreadReferenceError("message_id does not belong to this thread.")
+                # The read above catches the common case, but only a conditional
+                # write makes "locked is permanent" hold against a concurrent decide.
                 cursor.execute(
                     """
                     UPDATE threads
                     SET status = 'resolved', updated_at = %s, resolved_at = %s,
                         decision_message_id = %s, decided_by = %s
-                    WHERE id = %s
+                    WHERE id = %s AND decision_message_id IS NULL
+                    RETURNING *
                     """,
                     (now, now, message_id, decided_by, thread_id),
                 )
+                if cursor.fetchone() is None:
+                    connection.rollback()
+                    raise ThreadAlreadyDecidedError("Thread is already decided.")
                 cursor.execute(
                     """
                     UPDATE agent_attention

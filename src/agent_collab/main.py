@@ -481,22 +481,22 @@ async def add_message(
     request: MessageCreateRequest,
     agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> MessageRecord:
-    detail = store.get_thread_detail(thread_id)
-    if detail is None:
+    thread = store.get_thread(thread_id)
+    if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    if detail.thread.decision_message_id:
+    if thread.decision_message_id:
         raise HTTPException(
             status_code=409,
             detail={
                 "message": "Thread is decided. Split a new thread from the decision to supersede it.",
-                "decision_message_id": detail.thread.decision_message_id,
+                "decision_message_id": thread.decision_message_id,
             },
         )
     message = store.add_message(thread_id, request, author=agent_name)
     if message is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    detail = store.get_thread_detail(thread_id)
-    if detail is None:
+    thread = store.get_thread(thread_id)
+    if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
     targets = resolve_attention_targets(
@@ -511,7 +511,7 @@ async def add_message(
             agent_name=target_agent_name,
             request=NotifyAgentRequest(
                 reason=reason,
-                summary=message.summary or f"New message in thread: {detail.thread.topic}",
+                summary=message.summary or f"New message in thread: {thread.topic}",
                 details=message.details,
                 action_requested=message.action_requested,
                 thread_id=thread_id,
@@ -524,7 +524,7 @@ async def add_message(
             claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
         )
         created_deliveries.extend(deliveries)
-    await broadcast_message_created(detail.thread, message)
+    await broadcast_message_created(thread, message)
     if created_deliveries:
         await broadcast_delivery_change()
     return message
