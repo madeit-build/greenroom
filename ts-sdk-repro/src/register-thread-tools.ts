@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { apiFetch, authHeaders } from "./api.js";
-import { THREAD_STATUS_VALUES } from "./constants.js";
+import { MESSAGE_INTENT_DESCRIPTION, MESSAGE_INTENT_VALUES, THREAD_STATUS_VALUES } from "./constants.js";
 import type {
   MessageRecord,
   ThreadDetail,
@@ -125,10 +125,11 @@ export function registerThreadTools(server: McpServer): void {
         summary: z.string().min(1),
         details: z.string().min(1),
         actionRequested: z.string().optional(),
-        artifacts: z.array(z.string()).optional()
+        artifacts: z.array(z.string()).optional(),
+        intent: z.enum(MESSAGE_INTENT_VALUES).optional().describe(MESSAGE_INTENT_DESCRIPTION)
       }
     },
-    async ({ threadId, summary, details, actionRequested, artifacts }) => {
+    async ({ threadId, summary, details, actionRequested, artifacts, intent }) => {
       const message = await apiFetch<MessageRecord>(`/threads/${encodeURIComponent(threadId)}/messages`, {
         method: "POST",
         headers: authHeaders(),
@@ -136,7 +137,8 @@ export function registerThreadTools(server: McpServer): void {
           summary,
           details,
           action_requested: actionRequested,
-          artifacts: artifacts ?? []
+          artifacts: artifacts ?? [],
+          intent
         })
       });
       return {

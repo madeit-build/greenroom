@@ -6,6 +6,16 @@ const child = spawn("./node_modules/.bin/tsx", ["src/server.ts"], {
   stdio: ["pipe", "pipe", "pipe"]
 });
 
+// The server logs startup facts and warnings on stderr, so stderr is forwarded
+// rather than treated as a failure. A dead child is what fails the run.
+child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+child.on("exit", (code) => {
+  if (code !== null && code !== 0) {
+    console.error(`server exited with code ${code}`);
+    process.exitCode = 1;
+  }
+});
+
 function send(message) {
   child.stdin.write(`${JSON.stringify(message)}\n`);
 }
@@ -25,18 +35,18 @@ function readMessage() {
       resolve(JSON.parse(body));
     };
 
-    const onError = (chunk) => {
+    const onExit = () => {
       cleanup();
-      reject(new Error(chunk.toString("utf8")));
+      reject(new Error("server exited before answering"));
     };
 
     const cleanup = () => {
       child.stdout.off("data", onData);
-      child.stderr.off("data", onError);
+      child.off("exit", onExit);
     };
 
     child.stdout.on("data", onData);
-    child.stderr.on("data", onError);
+    child.on("exit", onExit);
   });
 }
 

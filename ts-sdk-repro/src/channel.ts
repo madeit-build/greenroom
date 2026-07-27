@@ -1,3 +1,4 @@
+import { MESSAGE_INTENT_FYI, MESSAGE_INTENT_VALUES } from "./constants.js";
 import type { DeliveryActionPacket } from "./types.js";
 
 // Claude Code turns each meta entry into an attribute on the <channel> tag and
@@ -5,12 +6,12 @@ import type { DeliveryActionPacket } from "./types.js";
 // so a hyphenated key would simply cease to exist. Validated in tests.
 export const META_KEY_PATTERN = /^[A-Za-z0-9_]+$/;
 
-const KNOWN_INTENTS = new Set(["fyi", "question", "handoff"]);
+const KNOWN_INTENTS = new Set<string>(MESSAGE_INTENT_VALUES);
 
 // Anything unknown becomes fyi. A sender who typos an intent gets the behaviour
 // that cannot surprise them rather than an unhandled branch.
 function normaliseIntent(value: unknown): string {
-  return typeof value === "string" && KNOWN_INTENTS.has(value) ? value : "fyi";
+  return typeof value === "string" && KNOWN_INTENTS.has(value) ? value : MESSAGE_INTENT_FYI;
 }
 
 export function buildChannelPayload(
