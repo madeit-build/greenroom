@@ -426,7 +426,15 @@ Expected: the first FAILS with 200 or 201, because posting currently succeeds. T
 
 - [ ] **Step 3: Add the guard**
 
-In `src/agent_collab/main.py`, in the `add_message` handler, after the thread detail is fetched and the 404 raised (around line 470), add:
+In `src/agent_collab/main.py`, in the `add_message` handler. **The guard must run
+before any write.** The handler currently calls `store.add_message` before it
+fetches thread detail, so placing the check next to the existing 404 puts it
+after the message row is inserted, the count incremented, the attention record
+created, and the transaction committed. That returns 409 while persisting the
+message, which is not a refusal. Restructure so the thread is fetched and
+guarded first, then written. Preserve the existing 404 behaviour.
+
+Add:
 
 ```python
     if detail.thread.decision_message_id:
