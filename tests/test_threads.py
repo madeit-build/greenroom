@@ -1960,4 +1960,36 @@ def test_lineage_returns_the_ancestor_chain_in_root_first_order(client):
 
     lineage = client.get(f"/threads/{leaf['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
     assert [entry["id"] for entry in lineage["ancestors"]] == [root["id"], middle["id"]]
+    # Every hop in this chain is a genuine supersession, so both ancestor
+    # entries must say so too, not just the child-side entries checked above.
+    assert [entry["supersedes"] for entry in lineage["ancestors"]] == [True, True]
     assert lineage["children"] == []
+
+
+def test_an_ancestor_link_from_an_ordinary_message_is_a_tangent_not_a_supersession(client):
+    parent = _thread(client, topic="original call")
+    decision = _message(client, parent["id"], details="we go weekly")
+    aside = _message(client, parent["id"], details="unrelated note")
+    client.post(
+        f"/threads/{parent['id']}/decision",
+        json={"message_id": decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    child = client.post(
+        "/threads",
+        json={
+            "topic": "a tangent",
+            "summary": "not about the decision",
+            "parent_thread_id": parent["id"],
+            "source_message_id": aside["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+    # Same fixture as the tangent test above, viewed from the other side of the
+    # link: the child's own lineage must call its one ancestor entry a tangent
+    # too, proving the ancestor-side formula in the negative, not just the
+    # child-side one.
+    lineage = client.get(f"/threads/{child['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    assert [entry["id"] for entry in lineage["ancestors"]] == [parent["id"]]
+    assert lineage["ancestors"][0]["supersedes"] is False
