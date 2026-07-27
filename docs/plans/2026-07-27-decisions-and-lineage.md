@@ -843,7 +843,7 @@ Expected: all three PASS.
 
 - [ ] **Step 7: Run the whole frontend suite and typecheck**
 
-Run: `cd frontend && npm run typecheck && npm test`
+Run: `cd frontend && npx tsc -b && npm test`
 Expected: no regressions.
 
 - [ ] **Step 8: Commit**
@@ -887,7 +887,7 @@ Delete the corresponding cases from `drawerSelectors.test.ts`. Then grep for `"d
 
 - [ ] **Step 2: Run the suite to confirm nothing else depended on them**
 
-Run: `cd frontend && npm run typecheck && npm test`
+Run: `cd frontend && npx tsc -b && npm test`
 Expected: PASS. If a component still switches on `"decisions"` or `"handoffs"`, fix it now rather than leaving it.
 
 - [ ] **Step 3: Add the lineage type and query**
@@ -1039,7 +1039,7 @@ Expected: both PASS.
 
 - [ ] **Step 9: Run everything**
 
-Run: `cd frontend && npm run typecheck && npm test` and `uv run pytest -q`
+Run: `cd frontend && npx tsc -b && npm test` and `uv run pytest -q`
 Expected: no regressions on either side.
 
 - [ ] **Step 10: Commit**
@@ -1095,7 +1095,7 @@ git commit -m "docs: refresh the schema and unblock the composer intent spec"
 ## Verification (whole feature, before PR)
 
 - [ ] `uv run pytest -q` passes
-- [ ] `cd frontend && npm run typecheck && npm test` passes
+- [ ] `cd frontend && npx tsc -b && npm test` passes
 - [ ] `grep -rn "isDecisionMessage\|isHandoffMessage" frontend/src` returns nothing
 - [ ] `grep -rn "\"decisions\"\|\"handoffs\"" frontend/src` returns nothing outside historical docs
 - [ ] By hand: decide a thread, confirm posting to it returns 409 naming the decision, split a new thread from the decision message, and confirm the child reads as superseding the parent in the drawer
