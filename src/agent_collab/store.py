@@ -42,6 +42,10 @@ class InvalidThreadReferenceError(ValueError):
     pass
 
 
+class ThreadAlreadyDecidedError(Exception):
+    """A decided thread cannot be decided again; supersede it instead."""
+
+
 class CollaborationStoreProtocol(Protocol):
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord: ...
     def list_threads(
@@ -62,6 +66,13 @@ class CollaborationStoreProtocol(Protocol):
         author: MessageAuthor,
     ) -> MessageRecord | None: ...
     def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None: ...
+    def decide_thread(
+        self,
+        thread_id: str,
+        *,
+        message_id: str,
+        decided_by: MessageAuthor,
+    ) -> ThreadRecord | None: ...
     def list_messages_after(
         self,
         thread_id: str,
@@ -294,6 +305,10 @@ class CollaborationStore:
             connection.execute("ALTER TABLE threads ADD COLUMN parent_thread_id TEXT")
         if "source_message_id" not in columns:
             connection.execute("ALTER TABLE threads ADD COLUMN source_message_id TEXT")
+        if "decision_message_id" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN decision_message_id TEXT")
+        if "decided_by" not in columns:
+            connection.execute("ALTER TABLE threads ADD COLUMN decided_by TEXT")
         message_columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(messages)").fetchall()
@@ -654,6 +669,66 @@ class CollaborationStore:
             )
             if updated.rowcount != 1:
                 return None
+            connection.execute(
+                """
+                UPDATE agent_attention
+                SET cleared_at = ?
+                WHERE thread_id = ?
+                  AND cleared_at IS NULL
+                """,
+                (now.isoformat(), thread_id),
+            )
+            row = connection.execute(
+                """
+                SELECT
+                    threads.*,
+                    EXISTS(
+                        SELECT 1
+                        FROM messages
+                        WHERE messages.thread_id = threads.id
+                          AND messages.action_requested IS NOT NULL
+                          AND TRIM(messages.action_requested) != ''
+                    ) AS has_action_requested
+                FROM threads
+                WHERE id = ?
+                """,
+                (thread_id,),
+            ).fetchone()
+        return self._row_to_thread(row)
+
+    def decide_thread(
+        self,
+        thread_id: str,
+        *,
+        message_id: str,
+        decided_by: MessageAuthor,
+    ) -> ThreadRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            thread_row = connection.execute(
+                "SELECT decision_message_id FROM threads WHERE id = ?",
+                (thread_id,),
+            ).fetchone()
+            if thread_row is None:
+                return None
+            if thread_row["decision_message_id"]:
+                raise ThreadAlreadyDecidedError("Thread is already decided.")
+            message_row = connection.execute(
+                "SELECT id FROM messages WHERE id = ? AND thread_id = ?",
+                (message_id, thread_id),
+            ).fetchone()
+            if message_row is None:
+                raise InvalidThreadReferenceError("message_id does not belong to this thread.")
+            connection.execute(
+                """
+                UPDATE threads
+                SET status = 'resolved', updated_at = ?, resolved_at = ?,
+                    decision_message_id = ?, decided_by = ?
+                WHERE id = ?
+                """,
+                (now.isoformat(), now.isoformat(), message_id, decided_by, thread_id),
+            )
             connection.execute(
                 """
                 UPDATE agent_attention
@@ -1215,6 +1290,8 @@ class CollaborationStore:
             source_message_id=row["source_message_id"] if "source_message_id" in row.keys() else None,
             resolved_at=datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
             resolution_note=row["resolution_note"],
+            decision_message_id=row["decision_message_id"] if "decision_message_id" in row.keys() else None,
+            decided_by=row["decided_by"] if "decided_by" in row.keys() else None,
         )
 
     @staticmethod

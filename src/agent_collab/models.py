@@ -106,6 +106,10 @@ class ResolveThreadRequest(BaseModel):
     resolution_note: str | None = Field(default=None, max_length=500)
 
 
+class DecideThreadRequest(BaseModel):
+    message_id: str = Field(min_length=1, max_length=64)
+
+
 class PresenceHeartbeatRequest(BaseModel):
     client_type: PresenceClientType
     current_repo: str | None = Field(default=None, max_length=200)
@@ -153,6 +157,8 @@ class ThreadRecord(BaseModel):
     source_message_id: str | None = None
     resolved_at: datetime | None = None
     resolution_note: str | None = None
+    decision_message_id: str | None = None
+    decided_by: MessageAuthor | None = None
 
 
 class ThreadDetail(BaseModel):

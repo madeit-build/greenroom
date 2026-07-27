@@ -1728,3 +1728,66 @@ def test_notify_plan_echoes_requested_intent(client):
     )
     assert response.status_code == 200
     assert response.json()["intent"] == "handoff"
+
+
+def _thread(client, topic="decide me"):
+    return client.post(
+        "/threads",
+        json={"topic": topic, "summary": "a thread to decide"},
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+
+def _message(client, thread_id, details="the call"):
+    return client.post(
+        f"/threads/{thread_id}/messages",
+        json={"author": "matt", "summary": "s", "details": details},
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+
+def test_deciding_marks_the_message_and_locks_the_thread(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    response = client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "dex"},
+    )
+    assert response.status_code == 200
+    decided = response.json()
+    assert decided["decision_message_id"] == message["id"]
+    assert decided["decided_by"] == "dex"
+    assert decided["status"] == "resolved"
+    assert decided["resolved_at"] is not None
+
+
+def test_deciding_with_a_message_from_another_thread_is_rejected(client):
+    thread = _thread(client)
+    other = _thread(client, topic="somewhere else")
+    stray = _message(client, other["id"])
+    response = client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": stray["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 422
+
+
+def test_a_decided_thread_cannot_be_decided_again(client):
+    thread = _thread(client)
+    first = _message(client, thread["id"])
+    second = _message(client, thread["id"], details="second thoughts")
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": first["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": second["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    # Locked is permanent. Superseding is the only way to change a decision, so a
+    # second decision must fail rather than quietly overwrite the first.
+    assert response.status_code == 409
