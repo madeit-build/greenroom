@@ -1813,3 +1813,41 @@ def test_resolving_a_decided_thread_is_rejected(client):
     # be untouched, which is what a bare 409 assertion would miss.
     assert thread_after["resolution_note"] is None
     assert thread_after["decision_message_id"] == message["id"]
+
+
+def test_posting_to_a_decided_thread_is_rejected_and_names_the_decision(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "matt", "summary": "s", "details": "one more thing"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 409
+    body = response.json()
+    assert body["detail"]["decision_message_id"] == message["id"]
+    assert "supersede" in body["detail"]["message"].lower()
+
+
+def test_a_legacy_resolved_thread_still_accepts_messages(client):
+    thread = _thread(client)
+    _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/resolve",
+        json={"resolution_note": "closed the old way"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "matt", "summary": "s", "details": "still talking"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code in (200, 201)
+    thread_after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    assert thread_after["thread"]["resolution_note"] == "closed the old way"
+    assert thread_after["thread"]["decision_message_id"] is None

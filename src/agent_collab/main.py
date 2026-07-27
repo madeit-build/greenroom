@@ -475,6 +475,14 @@ async def add_message(
     detail = store.get_thread_detail(thread_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
+    if detail.thread.decision_message_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Thread is decided. Split a new thread from the decision to supersede it.",
+                "decision_message_id": detail.thread.decision_message_id,
+            },
+        )
     mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
     targets = resolve_attention_targets(
         author=message.author,
