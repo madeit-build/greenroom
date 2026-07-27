@@ -63,8 +63,6 @@ function renderPanel() {
 describe("BridgePanel", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    // The test env's localStorage is file-backed (see vite.config.ts) and
-    // survives across runs, unlike jsdom's normal in-memory Storage.
     window.localStorage.clear();
     vi.stubGlobal(
       "fetch",
