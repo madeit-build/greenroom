@@ -152,11 +152,23 @@ export default function App() {
     browserHostId,
   ]);
 
+  // `sendHeartbeats` is recreated whenever its useMutation results hand back
+  // a new wrapper object (react-query v5 does this on every render). Read it
+  // through a ref so the interval below survives that churn instead of
+  // clearing and firing an extra heartbeat on every re-render.
+  const sendHeartbeatsRef = useRef(sendHeartbeats);
   useEffect(() => {
-    sendHeartbeats();
-    const timer = window.setInterval(sendHeartbeats, PRESENCE_HEARTBEAT_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    sendHeartbeatsRef.current = sendHeartbeats;
   }, [sendHeartbeats]);
+
+  useEffect(() => {
+    sendHeartbeatsRef.current();
+    const timer = window.setInterval(() => sendHeartbeatsRef.current(), PRESENCE_HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+    // Empty deps: this must run exactly once (mount) and on the interval,
+    // never when sendHeartbeats itself is recreated.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // --- Session config: title + default identity, matching the composable's
   // `loadSessionConfig` (only seeds agentName/agentAvatar when the user has
