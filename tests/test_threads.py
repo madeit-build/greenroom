@@ -1,6 +1,7 @@
 from pathlib import Path
 import sqlite3
 
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 import pytest
 import agent_collab.main as main_module
@@ -447,6 +448,37 @@ def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     assert typed_payload["thread"]["last_message_author"] == "dex"
     assert typed_payload["message"]["summary"] == "Schema draft"
     assert changed_payload == {"type": "thread.changed"}
+
+
+class _DeadWebSocketConnection:
+    """Stands in for a browser tab that closed without a clean handshake."""
+
+    async def send_json(self, payload: dict) -> None:
+        raise WebSocketDisconnect(code=1000)
+
+
+def test_broadcast_survives_a_dead_websocket_connection(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    main_module.connections.clear()
+    dead_connection = _DeadWebSocketConnection()
+    main_module.connections.add(dead_connection)
+
+    response = client.post(
+        "/presence/heartbeat",
+        json={"client_type": "browser", "avatar": "M"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 200
+    assert dead_connection not in main_module.connections
+
+    # If the dead connection weren't removed, this second broadcast would
+    # hit it again and fail the same way.
+    second_response = client.post(
+        "/agents/matt/hosts/heartbeat",
+        json={"host_id": "terminal-1", "host_type": "terminal"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert second_response.status_code == 200
 
 
 def test_write_endpoints_require_agent_name_header(tmp_path: Path) -> None:

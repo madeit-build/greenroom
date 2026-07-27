@@ -135,11 +135,14 @@ def _require_matching_agent(path_agent_name: str, current_agent_name: MessageAut
 
 
 async def _broadcast(payload: dict[str, Any]) -> None:
+    # Broadcasting is a best-effort side channel: a subscriber that already
+    # went away must not fail the request that triggered the broadcast, and
+    # must be dropped so it doesn't fail every broadcast after it too.
     stale_connections: list[WebSocket] = []
     for connection in connections:
         try:
             await connection.send_json(payload)
-        except RuntimeError:
+        except (RuntimeError, WebSocketDisconnect):
             stale_connections.append(connection)
     for connection in stale_connections:
         connections.discard(connection)
