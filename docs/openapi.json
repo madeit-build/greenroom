@@ -40,6 +40,16 @@
             "title": "Id",
             "type": "string"
           },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
+            "type": "string"
+          },
           "message_action_requested": {
             "anyOf": [
               {
@@ -186,6 +196,16 @@
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
             "type": "string"
           },
           "message_id": {
@@ -571,6 +591,21 @@
         "title": "BridgeStatusRecord",
         "type": "object"
       },
+      "DecideThreadRequest": {
+        "properties": {
+          "message_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "title": "DecideThreadRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -856,6 +891,16 @@
             "title": "Details",
             "type": "string"
           },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
+            "type": "string"
+          },
           "summary": {
             "anyOf": [
               {
@@ -923,6 +968,16 @@
             "title": "Id",
             "type": "string"
           },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
+            "type": "string"
+          },
           "summary": {
             "title": "Summary",
             "type": "string"
@@ -977,6 +1032,16 @@
               "all"
             ],
             "title": "Fanout",
+            "type": "string"
+          },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
             "type": "string"
           },
           "matched_host_count": {
@@ -1080,6 +1145,16 @@
               "all"
             ],
             "title": "Fanout",
+            "type": "string"
+          },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
             "type": "string"
           },
           "message_id": {
@@ -1187,6 +1262,16 @@
               "all"
             ],
             "title": "Fanout",
+            "type": "string"
+          },
+          "intent": {
+            "default": "fyi",
+            "enum": [
+              "fyi",
+              "question",
+              "handoff"
+            ],
+            "title": "Intent",
             "type": "string"
           },
           "matched_host_count": {
@@ -1495,6 +1580,69 @@
         "title": "ThreadDetail",
         "type": "object"
       },
+      "ThreadLineage": {
+        "properties": {
+          "ancestors": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadLineageEntry"
+            },
+            "title": "Ancestors",
+            "type": "array"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadLineageEntry"
+            },
+            "title": "Children",
+            "type": "array"
+          }
+        },
+        "title": "ThreadLineage",
+        "type": "object"
+      },
+      "ThreadLineageEntry": {
+        "properties": {
+          "decision_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Message Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "supersedes": {
+            "default": false,
+            "title": "Supersedes",
+            "type": "boolean"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "topic",
+          "status"
+        ],
+        "title": "ThreadLineageEntry",
+        "type": "object"
+      },
       "ThreadMessagesAfterResponse": {
         "properties": {
           "after": {
@@ -1581,6 +1729,28 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decision_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Message Id"
           },
           "has_action_requested": {
             "default": false,
@@ -3308,6 +3478,158 @@
         "summary": "Get Thread"
       }
     },
+    "/threads/{thread_id}/decision": {
+      "post": {
+        "operationId": "decide_thread_threads__thread_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Name"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Thread"
+      }
+    },
+    "/threads/{thread_id}/lineage": {
+      "get": {
+        "operationId": "get_thread_lineage_threads__thread_id__lineage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Name"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadLineage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thread Lineage"
+      }
+    },
     "/threads/{thread_id}/messages": {
       "get": {
         "operationId": "get_thread_messages_threads__thread_id__messages_get",
@@ -3543,6 +3865,7 @@
     },
     "/threads/{thread_id}/resolve": {
       "post": {
+        "deprecated": true,
         "operationId": "resolve_thread_threads__thread_id__resolve_post",
         "parameters": [
           {
