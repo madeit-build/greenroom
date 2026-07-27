@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { DELIVERY_STATUS_VALUES } from "./constants.js";
+import { DELIVERY_STATUS_VALUES, MESSAGE_INTENT_DESCRIPTION, MESSAGE_INTENT_VALUES } from "./constants.js";
 import { buildDeliveryActionPacket, currentHostId, fetchCurrentHostDeliveries } from "./helpers.js";
 import type {
   AgentDeliveryRecord,
@@ -116,10 +116,11 @@ export function registerHostDeliveryTools(server: McpServer): void {
         messageId: z.string().optional(),
         threadUrl: z.string().optional(),
         requiredCapabilities: z.array(z.string()).optional(),
+        intent: z.enum(MESSAGE_INTENT_VALUES).optional().describe(MESSAGE_INTENT_DESCRIPTION),
         fanout: z.enum(["best", "all"]).optional()
       }
     },
-    async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, fanout }) => {
+    async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, intent, fanout }) => {
       const plan = await apiFetch<NotifyAgentPlan>(`/agents/${encodeURIComponent(agentName)}/notify/plan`, {
         method: "POST",
         headers: authHeaders(),
@@ -132,6 +133,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
           message_id: messageId,
           thread_url: threadUrl,
           required_capabilities: requiredCapabilities ?? [],
+          intent,
           fanout: fanout ?? "best"
         })
       });
@@ -157,10 +159,11 @@ export function registerHostDeliveryTools(server: McpServer): void {
         messageId: z.string().optional(),
         threadUrl: z.string().optional(),
         requiredCapabilities: z.array(z.string()).optional(),
+        intent: z.enum(MESSAGE_INTENT_VALUES).optional().describe(MESSAGE_INTENT_DESCRIPTION),
         fanout: z.enum(["best", "all"]).optional()
       }
     },
-    async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, fanout }) => {
+    async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, intent, fanout }) => {
       const result = await apiFetch<NotifyAgentResult>(`/agents/${encodeURIComponent(agentName)}/notify`, {
         method: "POST",
         headers: authHeaders(),
@@ -173,6 +176,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
           message_id: messageId,
           thread_url: threadUrl,
           required_capabilities: requiredCapabilities ?? [],
+          intent,
           fanout: fanout ?? "best"
         })
       });

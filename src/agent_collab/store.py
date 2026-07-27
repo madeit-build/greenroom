@@ -179,6 +179,7 @@ class CollaborationStore:
                     details TEXT NOT NULL,
                     action_requested TEXT,
                     artifacts_json TEXT NOT NULL,
+                    intent TEXT NOT NULL DEFAULT 'fyi',
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 );
@@ -245,6 +246,7 @@ class CollaborationStore:
                     message_id TEXT,
                     thread_url TEXT,
                     required_capabilities_json TEXT NOT NULL,
+                    intent TEXT NOT NULL DEFAULT 'fyi',
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     claimed_at TEXT,
@@ -298,6 +300,8 @@ class CollaborationStore:
         }
         if "author_avatar" not in message_columns:
             connection.execute("ALTER TABLE messages ADD COLUMN author_avatar TEXT")
+        if "intent" not in message_columns:
+            connection.execute("ALTER TABLE messages ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
         cursor_tables = {
             row["name"]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
@@ -369,6 +373,7 @@ class CollaborationStore:
                     message_id TEXT,
                     thread_url TEXT,
                     required_capabilities_json TEXT NOT NULL,
+                    intent TEXT NOT NULL DEFAULT 'fyi',
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     claimed_at TEXT,
@@ -411,6 +416,8 @@ class CollaborationStore:
         }
         if "claimed_at" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN claimed_at TEXT")
+        if "intent" not in delivery_columns:
+            connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -595,6 +602,7 @@ class CollaborationStore:
             details=request.details,
             action_requested=request.action_requested,
             artifacts=request.artifacts,
+            intent=request.intent,
             created_at=now,
         )
         with self._connect() as connection:
@@ -612,9 +620,9 @@ class CollaborationStore:
             connection.execute(
                 """
                 INSERT INTO messages (
-                    id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, created_at
+                    id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, intent, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     message.id,
@@ -625,6 +633,7 @@ class CollaborationStore:
                     message.details,
                     message.action_requested,
                     json.dumps(message.artifacts),
+                    message.intent,
                     message.created_at.isoformat(),
                 ),
             )
@@ -813,7 +822,8 @@ class CollaborationStore:
                     messages.author AS message_author,
                     messages.summary AS message_summary,
                     messages.details AS message_details,
-                    messages.action_requested AS message_action_requested
+                    messages.action_requested AS message_action_requested,
+                    messages.intent AS intent
                 FROM agent_attention
                 JOIN threads ON threads.id = agent_attention.thread_id
                 JOIN messages ON messages.id = agent_attention.message_id
@@ -852,7 +862,8 @@ class CollaborationStore:
                     messages.author AS message_author,
                     messages.summary AS message_summary,
                     messages.details AS message_details,
-                    messages.action_requested AS message_action_requested
+                    messages.action_requested AS message_action_requested,
+                    messages.intent AS intent
                 FROM agent_attention
                 JOIN threads ON threads.id = agent_attention.thread_id
                 JOIN messages ON messages.id = agent_attention.message_id
@@ -986,6 +997,7 @@ class CollaborationStore:
                     message_id=request.message_id,
                     thread_url=request.thread_url,
                     required_capabilities=request.required_capabilities,
+                    intent=request.intent,
                     status=DELIVERY_STATUS_PENDING,
                     created_at=created_at,
                     acknowledged_at=None,
@@ -994,9 +1006,9 @@ class CollaborationStore:
                     """
                     INSERT INTO agent_deliveries (
                         id, agent_name, host_id, host_type, reason, summary, details, action_requested,
-                        thread_id, message_id, thread_url, required_capabilities_json, status, created_at, claimed_at, acknowledged_at
+                        thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         delivery.id,
@@ -1011,6 +1023,7 @@ class CollaborationStore:
                         delivery.message_id,
                         delivery.thread_url,
                         json.dumps(delivery.required_capabilities),
+                        delivery.intent,
                         delivery.status,
                         delivery.created_at.isoformat(),
                         delivery.claimed_at,
@@ -1029,6 +1042,7 @@ class CollaborationStore:
                 message_id=request.message_id,
                 thread_url=request.thread_url,
                 required_capabilities=request.required_capabilities,
+                intent=request.intent,
                 fanout=request.fanout,
                 matched_host_count=len(hosts),
                 selected_hosts=selected_hosts,
@@ -1214,6 +1228,7 @@ class CollaborationStore:
             details=row["details"],
             action_requested=row["action_requested"],
             artifacts=json.loads(row["artifacts_json"]),
+            intent=row["intent"],
             created_at=datetime.fromisoformat(row["created_at"]),
         )
 
@@ -1288,6 +1303,7 @@ class CollaborationStore:
             message_id=row["message_id"],
             thread_url=row["thread_url"],
             required_capabilities=json.loads(row["required_capabilities_json"]) if row["required_capabilities_json"] else [],
+            intent=row["intent"],
             status=row["status"],
             created_at=datetime.fromisoformat(row["created_at"]),
             claimed_at=datetime.fromisoformat(row["claimed_at"]) if row["claimed_at"] else None,
@@ -1312,6 +1328,7 @@ class CollaborationStore:
             message_summary=row["message_summary"],
             message_details=row["message_details"],
             message_action_requested=row["message_action_requested"],
+            intent=row["intent"],
         )
 
     def _create_attention_records(self, connection: sqlite3.Connection, *, message: MessageRecord) -> None:

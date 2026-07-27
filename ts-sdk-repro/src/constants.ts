@@ -47,6 +47,22 @@ export const DELIVERY_STATUS_VALUES = [
   DELIVERY_STATUS_ACKNOWLEDGED
 ] as const;
 
+export const MESSAGE_INTENT_FYI = "fyi";
+export const MESSAGE_INTENT_QUESTION = "question";
+export const MESSAGE_INTENT_HANDOFF = "handoff";
+export const MESSAGE_INTENT_VALUES = [
+  MESSAGE_INTENT_FYI,
+  MESSAGE_INTENT_QUESTION,
+  MESSAGE_INTENT_HANDOFF
+] as const;
+
+// Read by the sending agent when it picks an intent, and the reason the intent
+// parameter is worth exposing at all: it decides what a woken session does.
+export const MESSAGE_INTENT_DESCRIPTION =
+  "What you want from the recipient. fyi (the default) is awareness only and gets no reply. " +
+  "question asks for an answer posted back to the thread. handoff passes work over and asks for " +
+  "an acknowledgement, not for the work to start. Anything unrecognised is treated as fyi.";
+
 export const ATTENTION_REASON_TARGETED_MENTION = "targeted-mention";
 export const ATTENTION_REASON_BROADCAST_MENTION = "broadcast-mention";
 

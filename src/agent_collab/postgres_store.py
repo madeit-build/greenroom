@@ -83,6 +83,7 @@ class PostgresCollaborationStore:
                         details TEXT NOT NULL,
                         action_requested TEXT,
                         artifacts_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        intent TEXT NOT NULL DEFAULT 'fyi',
                         created_at TIMESTAMPTZ NOT NULL
                     )
                     """
@@ -177,6 +178,7 @@ class PostgresCollaborationStore:
                         message_id TEXT,
                         thread_url TEXT,
                         required_capabilities_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        intent TEXT NOT NULL DEFAULT 'fyi',
                         status TEXT NOT NULL,
                         created_at TIMESTAMPTZ NOT NULL,
                         claimed_at TIMESTAMPTZ,
@@ -220,6 +222,18 @@ class PostgresCollaborationStore:
                     """
                     ALTER TABLE messages
                     ADD COLUMN IF NOT EXISTS author_avatar TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE messages
+                    ADD COLUMN IF NOT EXISTS intent TEXT NOT NULL DEFAULT 'fyi'
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE agent_deliveries
+                    ADD COLUMN IF NOT EXISTS intent TEXT NOT NULL DEFAULT 'fyi'
                     """
                 )
                 cursor.execute(
@@ -428,6 +442,7 @@ class PostgresCollaborationStore:
             details=request.details,
             action_requested=request.action_requested,
             artifacts=request.artifacts,
+            intent=request.intent,
             created_at=now,
         )
         with self._connect() as connection:
@@ -446,9 +461,9 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     INSERT INTO messages (
-                        id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, created_at
+                        id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, intent, created_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                     """,
                     (
                         message.id,
@@ -459,6 +474,7 @@ class PostgresCollaborationStore:
                         message.details,
                         message.action_requested,
                         json.dumps(message.artifacts),
+                        message.intent,
                         message.created_at,
                     ),
                 )
@@ -660,7 +676,8 @@ class PostgresCollaborationStore:
                         messages.author AS message_author,
                         messages.summary AS message_summary,
                         messages.details AS message_details,
-                        messages.action_requested AS message_action_requested
+                        messages.action_requested AS message_action_requested,
+                        messages.intent AS intent
                     FROM agent_attention
                     JOIN threads ON threads.id = agent_attention.thread_id
                     JOIN messages ON messages.id = agent_attention.message_id
@@ -701,7 +718,8 @@ class PostgresCollaborationStore:
                         messages.author AS message_author,
                         messages.summary AS message_summary,
                         messages.details AS message_details,
-                        messages.action_requested AS message_action_requested
+                        messages.action_requested AS message_action_requested,
+                        messages.intent AS intent
                     FROM agent_attention
                     JOIN threads ON threads.id = agent_attention.thread_id
                     JOIN messages ON messages.id = agent_attention.message_id
@@ -839,6 +857,7 @@ class PostgresCollaborationStore:
                         message_id=request.message_id,
                         thread_url=request.thread_url,
                         required_capabilities=request.required_capabilities,
+                        intent=request.intent,
                         status=DELIVERY_STATUS_PENDING,
                         created_at=created_at,
                         claimed_at=None,
@@ -848,9 +867,9 @@ class PostgresCollaborationStore:
                         """
                         INSERT INTO agent_deliveries (
                             id, agent_name, host_id, host_type, reason, summary, details, action_requested,
-                            thread_id, message_id, thread_url, required_capabilities_json, status, created_at, claimed_at, acknowledged_at
+                            thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
                         """,
                         (
                             delivery.id,
@@ -865,6 +884,7 @@ class PostgresCollaborationStore:
                             delivery.message_id,
                             delivery.thread_url,
                             json.dumps(delivery.required_capabilities),
+                            delivery.intent,
                             delivery.status,
                             delivery.created_at,
                             delivery.claimed_at,
@@ -884,6 +904,7 @@ class PostgresCollaborationStore:
                 message_id=request.message_id,
                 thread_url=request.thread_url,
                 required_capabilities=request.required_capabilities,
+                intent=request.intent,
                 fanout=request.fanout,
                 matched_host_count=len(hosts),
                 selected_hosts=selected_hosts,
@@ -1078,6 +1099,7 @@ class PostgresCollaborationStore:
             details=row["details"],
             action_requested=row["action_requested"],
             artifacts=row["artifacts_json"] or [],
+            intent=row["intent"],
             created_at=row["created_at"],
         )
 
@@ -1142,6 +1164,7 @@ class PostgresCollaborationStore:
             message_id=row["message_id"],
             thread_url=row["thread_url"],
             required_capabilities=row["required_capabilities_json"] or [],
+            intent=row["intent"],
             status=row["status"],
             created_at=row["created_at"],
             claimed_at=row["claimed_at"],
@@ -1166,6 +1189,7 @@ class PostgresCollaborationStore:
             message_summary=row["message_summary"],
             message_details=row["message_details"],
             message_action_requested=row["message_action_requested"],
+            intent=row["intent"],
         )
 
     def _create_attention_records(self, cursor: psycopg.Cursor[Any], *, message: MessageRecord) -> None:

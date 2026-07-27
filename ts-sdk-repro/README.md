@@ -26,9 +26,10 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 - `AGENT_COLLAB_MCP_HOST_TYPE`
 - `AGENT_COLLAB_MCP_HOST_DISPLAY_NAME`
 - `AGENT_COLLAB_MCP_HOST_PRIORITY`
-- `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
+- `AGENT_COLLAB_MCP_HOST_CAPABILITIES` `claim` and `acknowledge` are dropped from this list, set or defaulted, unless the channel is enabled
 - `AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED`
 - `AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS`
+- `AGENT_COLLAB_MCP_CHANNEL_ENABLED` default `false`, required for the delivery poll loop to start and for this host to advertise that it consumes deliveries
 - `AGENT_COLLAB_CODEX_RPC_HOST_ID`
 - `AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS`
 - `AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE`
@@ -63,11 +64,13 @@ Standalone `codex-rpc` host heartbeat environment:
 
 When host heartbeat is enabled, the adapter registers itself as a reachable host for the current agent.
 
-When delivery auto-consume is enabled, the adapter will:
+When delivery auto-consume and `AGENT_COLLAB_MCP_CHANNEL_ENABLED` are both enabled, the adapter will:
 - poll the current host delivery queue
 - claim one pending delivery for its own host id
-- emit an MCP `notifications/message` payload with the hydrated delivery context
+- emit a `notifications/claude/channel` payload with the hydrated delivery context
 - acknowledge the delivery on successful notification send
+
+With `AGENT_COLLAB_MCP_CHANNEL_ENABLED` unset or false the poll loop never starts and says so on stderr, so deliveries stay queued for a host that can actually wake a session.
 
 Empty queues stay quiet; failed delivery attempts remain claimed until the server-side lease expires and requeues them.
 
@@ -324,79 +327,19 @@ AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
 npm run claude-code:runtime
 ```
 
-## Claude hook path
+## Claude Code wake
 
-For real Claude-side async awareness, the current honest path is a hook-driven queue read at safe turn boundaries. The strongest current hook stack is:
+Real Claude-side async awareness no longer goes through a hook. This server
+declares the `claude/channel` capability, so the delivery poll loop that claims
+a queued delivery also pushes a `<channel>` event into the running session,
+waking it directly. There is no separate script to register and nothing that
+polls from outside the session.
 
-- `UserPromptSubmit` for primary delivery injection before Claude processes the turn
-- `PostToolUse` for liveness heartbeats and opportunistic claim attempts
-- `Stop` as the reliable fallback claim boundary
+See [`../README.md`](../README.md) under "Waking a session with the channel"
+for the launch command and the reply-tool permission grant.
 
-The important nuance from live testing is that plain stdout is not equally visible across hook types. The robust path is structured JSON output:
-
-```json
-{
-  "additionalContext": "..."
-}
-```
-
-That format works across `UserPromptSubmit`, `PostToolUse`, and `Stop`.
-
-Production-oriented shape:
-
-1. Claude hook receives stdin JSON including `session_id` and `transcript_path`
-2. hook derives `host_id = claude-{agent}-{session_id}`
-3. hook heartbeats `POST /agents/{agent_name}/hosts/heartbeat` with metadata:
-   - `client`
-   - `transport`
-   - `session_topology`
-   - `session_id`
-   - `started_at`
-   - `cwd`
-   - `pid`
-   - `transcript_path`
-   - `session_state`
-4. hook claims one queued delivery via `POST /agents/{agent_name}/deliveries/claim?host_id={host_id}`
-5. hook emits compact delivery text as `{"additionalContext": "..."}` so Claude sees it through the supported JSON hook channel
-6. hook acknowledges with `POST /agents/{agent_name}/deliveries/{delivery_id}/ack?host_id={host_id}`
-7. if printing or ack fails, hook releases with `POST /agents/{agent_name}/deliveries/{delivery_id}/release?host_id={host_id}`
-
-Canonical checked-in script:
-
-- [`../scripts/claude-hooks/claim-deliveries.sh`](../scripts/claude-hooks/claim-deliveries.sh)
-
-Minimal registration sketch:
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
-            "timeout": 5000
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
-            "timeout": 5000
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-Minimal metadata snapshot shape for a hook/sidecar-managed Claude session:
+Minimal metadata snapshot shape for a runtime-managed Claude session, used by
+the `Claude Code shape` and `Claude Code runtime` paths above:
 
 ```json
 {

@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CHANNEL_INSTRUCTIONS } from "./channel.js";
 import { registerCoreTools } from "./register-core-tools.js";
 import { registerHostDeliveryTools } from "./register-host-delivery-tools.js";
 import { registerInboxTools } from "./register-inbox-tools.js";
@@ -16,8 +17,13 @@ const server = new McpServer(
   },
   {
     capabilities: {
-      logging: {}
-    }
+      logging: {},
+      // Presence of this key is what makes Claude Code register a channel
+      // listener for this server. Without it, notifications/claude/channel is
+      // accepted by the transport and dropped with no error to us.
+      experimental: { "claude/channel": {} }
+    },
+    instructions: CHANNEL_INSTRUCTIONS
   }
 );
 

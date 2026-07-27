@@ -1,9 +1,33 @@
 import { spawn } from "node:child_process";
 
+const SMOKE_TIMEOUT_MS = Number.parseInt(process.env.AGENT_COLLAB_SMOKE_TIMEOUT_MS ?? "30000", 10);
+
 const cwd = new URL("../", import.meta.url);
 const child = spawn("./node_modules/.bin/tsx", ["src/server.ts"], {
   cwd,
   stdio: ["pipe", "pipe", "pipe"]
+});
+
+// A server that logs an error and then stalls would otherwise block the run
+// forever, since stderr is no longer treated as a failure and a live child
+// holds the event loop open. Killing it turns the stall into a failed read.
+let timedOut = false;
+const watchdog = setTimeout(() => {
+  timedOut = true;
+  process.exitCode = 1;
+  console.error(`smoke test timed out after ${SMOKE_TIMEOUT_MS}ms with no reply; killing the server`);
+  child.kill("SIGKILL");
+}, SMOKE_TIMEOUT_MS);
+watchdog.unref?.();
+
+// The server logs startup facts and warnings on stderr, so stderr is forwarded
+// rather than treated as a failure. A dead child is what fails the run.
+child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+child.on("exit", (code) => {
+  if (code !== null && code !== 0) {
+    console.error(`server exited with code ${code}`);
+    process.exitCode = 1;
+  }
 });
 
 function send(message) {
@@ -25,18 +49,20 @@ function readMessage() {
       resolve(JSON.parse(body));
     };
 
-    const onError = (chunk) => {
+    const onExit = () => {
       cleanup();
-      reject(new Error(chunk.toString("utf8")));
+      reject(new Error(
+        timedOut ? `server did not answer within ${SMOKE_TIMEOUT_MS}ms` : "server exited before answering"
+      ));
     };
 
     const cleanup = () => {
       child.stdout.off("data", onData);
-      child.stderr.off("data", onError);
+      child.off("exit", onExit);
     };
 
     child.stdout.on("data", onData);
-    child.stderr.on("data", onError);
+    child.on("exit", onExit);
   });
 }
 
@@ -61,5 +87,6 @@ try {
   send({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });
   console.log(JSON.stringify(await readMessage(), null, 2));
 } finally {
+  clearTimeout(watchdog);
   child.kill("SIGTERM");
 }

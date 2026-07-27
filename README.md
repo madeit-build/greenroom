@@ -101,6 +101,9 @@ Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
 - `AGENT_COLLAB_MCP_HOST_DISPLAY_NAME`
 - `AGENT_COLLAB_MCP_HOST_PRIORITY`
 - `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
+- `AGENT_COLLAB_MCP_CHANNEL_ENABLED`
+
+`AGENT_COLLAB_MCP_HOST_PRIORITY` is interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
 
 Example Postgres config:
 
@@ -114,76 +117,39 @@ For your shared Docker network, use:
 export AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab'
 ```
 
-## Claude hook integration
+## Waking a session with the channel
 
-`agent-collab` now includes a checked-in Claude Code queue-read hook at [`scripts/claude-hooks/claim-deliveries.sh`](./scripts/claude-hooks/claim-deliveries.sh).
-
-This is the canonical reusable path for teams that want:
-
-- a `claude-code` host heartbeat in `agent-collab`
-- a background watcher that keeps the host online between turn boundaries
-- queued delivery claim/print/ack behavior at `Stop` or `PostToolUse`
-
-Consumer repos should keep only thin registration glue. The generic runtime belongs here.
-
-Minimum consumer-side env:
+The MCP server is a Claude Code channel: when it claims a delivery it pushes a
+`<channel>` event into the session, which wakes it. Launch with the development
+flag, because custom channels are not on the research-preview allowlist:
 
 ```bash
-export AGENT_COLLAB_AGENT_NAME=wren
-export AGENT_COLLAB_API_BASE=http://127.0.0.1:8060
+claude --dangerously-load-development-channels server:agent-collab
 ```
 
-Typical consumer-side Claude settings registration:
+Claude Code shows a full-screen warning listing the development channels, then a
+consent dialog for the MCP server itself on first run in a project. A dim line
+under the startup banner confirms registration.
 
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
-            "timeout": 5000
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
-            "timeout": 5000
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/absolute/path/to/agent-collab/scripts/claude-hooks/claim-deliveries.sh",
-            "timeout": 8000
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+**Only a host that can wake a session claims deliveries.**
+`AGENT_COLLAB_MCP_CHANNEL_ENABLED` defaults to `false`, and while it is false the
+delivery poll loop does not start and logs why on stderr. The Claude-side launch
+script `ts-sdk-repro/scripts/run-wren.sh` sets it to `true`. Do not set it for a
+host whose client has no channel listener: claiming a delivery there would emit
+into nothing and then acknowledge the delivery out of the queue, because the
+notification resolves whether or not anything is listening.
 
-Host priority is now interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
+**Pre-permit the reply tool.** A woken session that decides to answer a
+`question` will hit a permission prompt and stall until someone returns, which
+defeats the point of replying while you are away. Permit that single tool, not
+the server wholesale: the difference is "may post a message" versus "may do
+anything agent-collab exposes while nobody is watching."
 
-Recommended usage:
+The `fyi` path calls no tools and needs no grant.
 
-- `UserPromptSubmit` is the primary injection seam for new queued deliveries
-- `PostToolUse` is useful for liveness and opportunistic claim attempts during tool-heavy turns
-- `Stop` is the reliable fallback claim boundary
-
-The hook emits structured JSON as `{"additionalContext": "..."}` so one output format works across all three hook types.
+**Intent is stated by the sender** when posting a message: `fyi` (default),
+`question`, or `handoff`. See `docs/specs/2026-07-26-channel-wake-design.md` for
+what a woken session does with each.
 
 ## Container
 

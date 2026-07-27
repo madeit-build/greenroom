@@ -237,6 +237,7 @@ export type AgentDeliveryRecord = {
   created_at: string;
   claimed_at: string | null;
   acknowledged_at: string | null;
+  intent: "fyi" | "question" | "handoff";
 };
 
 export type NotifyAgentResult = NotifyAgentPlan & {

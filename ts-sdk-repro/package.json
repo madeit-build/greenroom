@@ -7,6 +7,8 @@
     "dev": "tsx src/server.ts",
     "start": "node --enable-source-maps dist/server.js",
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run",
     "smoke": "node scripts/smoke_test_stdio.mjs",
     "claude-code:heartbeat": "tsx src/claude-code-heartbeat.ts",
     "claude-code:consume": "tsx src/claude-code-delivery-consumer.ts",
@@ -22,6 +24,7 @@
   "devDependencies": {
     "@types/node": "^24.6.0",
     "tsx": "^4.20.5",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
   }
 }
