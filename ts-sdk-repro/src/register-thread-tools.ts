@@ -174,10 +174,37 @@ export function registerThreadTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "decide_thread",
+    {
+      title: "Decide Thread",
+      description:
+        "Mark one message as the thread's decision. This locks the thread permanently: it stops accepting " +
+        "messages, cannot be reopened, and the decision cannot be changed or unmarked. To revisit a decision, " +
+        "split a new thread from the decided message instead, which the system reports as superseding this one.",
+      inputSchema: {
+        threadId: z.string().min(1),
+        messageId: z.string().min(1)
+      }
+    },
+    async ({ threadId, messageId }) => {
+      const thread = await apiFetch<ThreadRecord>(`/threads/${encodeURIComponent(threadId)}/decision`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ message_id: messageId })
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify(thread) }],
+        structuredContent: thread
+      };
+    }
+  );
+
+  server.registerTool(
     "resolve_thread",
     {
       title: "Resolve Thread",
-      description: "Resolve a collaboration thread.",
+      description:
+        "Deprecated: use decide_thread, which records which message is the decision. Resolve a collaboration thread.",
       inputSchema: {
         threadId: z.string().min(1),
         resolutionNote: z.string().optional()
