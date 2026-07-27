@@ -6,11 +6,15 @@ export interface LineagePanelProps {
 }
 
 export function LineagePanel({ threadId }: LineagePanelProps) {
-  const { data, isLoading } = useThreadLineage(threadId);
+  const { data, isLoading, isError } = useThreadLineage(threadId);
   const selectThread = useSelectThread();
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading lineage...</p>;
-  if (!data || (!data.ancestors.length && !data.children.length)) {
+  if (isError || !data) {
+    // "Stands alone" is a claim about the graph; a failed read cannot make it.
+    return <p className="text-sm text-muted-foreground">Could not load this thread's lineage.</p>;
+  }
+  if (!data.ancestors.length && !data.children.length) {
     return <p className="text-sm text-muted-foreground">This thread stands alone.</p>;
   }
 

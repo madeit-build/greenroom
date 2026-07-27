@@ -8,7 +8,11 @@ describe("api hook surface", () => {
       expect(typeof (queries as Record<string, unknown>)[name]).toBe("function");
   });
   test("mutation hooks exist", () => {
-    for (const name of ["useCreateThread","useSendMessage","useResolveThread","useMarkRead","useSaveBridgeConfig","useHeartbeatPresence","useHeartbeatHost","useClaimDelivery","useAckDelivery","useReleaseDelivery"])
+    for (const name of ["useCreateThread","useSendMessage","useDecideThread","useMarkRead","useSaveBridgeConfig","useHeartbeatPresence","useHeartbeatHost","useClaimDelivery","useAckDelivery","useReleaseDelivery"])
       expect(typeof (mutations as Record<string, unknown>)[name]).toBe("function");
+  });
+
+  test("useResolveThread is retired from the browser", () => {
+    expect((mutations as Record<string, unknown>).useResolveThread).toBeUndefined();
   });
 });

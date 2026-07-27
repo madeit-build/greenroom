@@ -1,6 +1,7 @@
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { useThreadLineage } from "@/lib/api/queries";
 import { LineagePanel } from "./LineagePanel";
 
 const lineage = {
@@ -13,11 +14,22 @@ const lineage = {
   ],
 };
 
-vi.mock("@/lib/api/queries", () => ({
-  useThreadLineage: () => ({ data: lineage, isLoading: false }),
-}));
+vi.mock("@/lib/api/queries", () => ({ useThreadLineage: vi.fn() }));
+
+function mockLineage(result: Partial<ReturnType<typeof useThreadLineage>>): void {
+  vi.mocked(useThreadLineage).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    ...result,
+  } as ReturnType<typeof useThreadLineage>);
+}
 
 describe("LineagePanel", () => {
+  beforeEach(() => {
+    mockLineage({ data: lineage } as Partial<ReturnType<typeof useThreadLineage>>);
+  });
+
   test("labels a superseding child and does not label a tangent", () => {
     renderWithProviders(<LineagePanel threadId="t_me" />);
     const superseding = screen.getByText("revisited").closest("li");
@@ -31,5 +43,18 @@ describe("LineagePanel", () => {
   test("renders the ancestor chain", () => {
     renderWithProviders(<LineagePanel threadId="t_me" />);
     expect(screen.getByText("original call")).toBeInTheDocument();
+  });
+
+  test("says the graph stands alone only when the graph is empty", () => {
+    mockLineage({ data: { ancestors: [], children: [] } } as Partial<ReturnType<typeof useThreadLineage>>);
+    renderWithProviders(<LineagePanel threadId="t_me" />);
+    expect(screen.getByText("This thread stands alone.")).toBeInTheDocument();
+  });
+
+  test("a failed fetch reads as a failure, not as an empty graph", () => {
+    mockLineage({ isError: true });
+    renderWithProviders(<LineagePanel threadId="t_me" />);
+    expect(screen.queryByText("This thread stands alone.")).not.toBeInTheDocument();
+    expect(screen.getByText(/could not load/i)).toBeInTheDocument();
   });
 });

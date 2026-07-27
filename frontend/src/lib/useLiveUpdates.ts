@@ -30,7 +30,12 @@ export function handleLiveMessage(payload: LiveMessagePayload, ctx: LiveMessageC
 
   if (payload.type === "thread.changed" || payload.type === "thread.resolved") {
     ctx.invalidate(["threads"]);
-    if (ctx.currentThreadId) ctx.invalidate(["thread", ctx.currentThreadId]);
+    if (ctx.currentThreadId) {
+      ctx.invalidate(["thread", ctx.currentThreadId]);
+      // Both events can change this thread's lineage answer: resolving carries
+      // a decision, and a change can be a child thread splitting off it.
+      ctx.invalidate(["thread-lineage", ctx.currentThreadId]);
+    }
     return;
   }
 

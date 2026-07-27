@@ -23,10 +23,6 @@ export interface CreateThreadInput {
   source_message_id: string | null;
 }
 
-export interface ResolveThreadInput {
-  resolution_note: string;
-}
-
 export interface PresenceHeartbeatInput {
   client_type: string;
   current_repo: string | null;
@@ -70,21 +66,6 @@ export function useSendMessage(threadId: string) {
   });
 }
 
-export function useResolveThread(threadId: string) {
-  const identity = useIdentity();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: ResolveThreadInput) =>
-      apiFetch<ThreadRecord>(`/threads/${threadId}/resolve`, {
-        method: "POST", body: JSON.stringify(body), identity,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["threads"] });
-      qc.invalidateQueries({ queryKey: queryKeys.thread(threadId) });
-    },
-  });
-}
-
 export function useDecideThread(threadId: string) {
   const identity = useIdentity();
   const qc = useQueryClient();
@@ -96,6 +77,9 @@ export function useDecideThread(threadId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["threads"] });
       qc.invalidateQueries({ queryKey: queryKeys.thread(threadId) });
+      // decision_message_id is the operand for every child's supersedes flag,
+      // so deciding rewrites this thread's own lineage answer.
+      qc.invalidateQueries({ queryKey: ["thread-lineage", threadId] });
     },
   });
 }
