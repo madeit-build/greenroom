@@ -44,40 +44,12 @@ export function messageIntentChips(message: MessageRecord, knownAgentHandles: st
   return chips;
 }
 
-export function isDecisionMessage(message: MessageRecord): boolean {
-  const summary = (message.summary || "").trim();
-  const details = (message.details || "").trim();
-  return Boolean(
-    summary
-      && summary !== "No summary"
-      && (details.length >= 140 || summary.length >= 36 || message.artifacts.length > 0),
-  );
-}
-
 export function isOpenAskMessage(message: MessageRecord): boolean {
   return Boolean((message.action_requested || "").trim());
 }
 
 export function isArtifactMessage(message: MessageRecord): boolean {
   return message.artifacts.length > 0;
-}
-
-export function isHandoffMessage(message: MessageRecord): boolean {
-  const summary = (message.summary || "").trim();
-  const details = (message.details || "").trim().toLowerCase();
-  return Boolean(
-    summary.startsWith("Created follow-up thread:")
-      || details.includes("follow-up thread")
-      || details.includes("handoff")
-      || details.includes("review")
-      || details.includes("take it from here"),
-  );
-}
-
-function decisionScore(message: MessageRecord): number {
-  const summary = (message.summary || "").trim();
-  const details = (message.details || "").trim();
-  return summary.length + Math.min(details.length, 320) + (message.artifacts.length * 80);
 }
 
 function askScore(message: MessageRecord): number {
@@ -88,25 +60,9 @@ function artifactScore(message: MessageRecord): number {
   return (message.artifacts.length * 100) + Math.min((message.details || "").trim().length, 120);
 }
 
-function handoffScore(message: MessageRecord): number {
-  const summary = (message.summary || "").trim().toLowerCase();
-  const details = (message.details || "").trim().toLowerCase();
-  let score = 0;
-  if (summary.startsWith("created follow-up thread:")) score += 200;
-  if (details.includes("follow-up thread")) score += 80;
-  if (details.includes("handoff")) score += 60;
-  if (details.includes("review")) score += 40;
-  if (details.includes("take it from here")) score += 40;
-  return score;
-}
-
 export function lensMessages(messages: MessageRecord[], lens: DecisionLens): MessageRecord[] {
   const copy = [...messages];
   switch (lens) {
-    case "decisions":
-      return copy
-        .filter(isDecisionMessage)
-        .sort((left, right) => decisionScore(right) - decisionScore(left) || messageTime(right) - messageTime(left));
     case "open-asks":
       return copy
         .filter(isOpenAskMessage)
@@ -115,10 +71,6 @@ export function lensMessages(messages: MessageRecord[], lens: DecisionLens): Mes
       return copy
         .filter(isArtifactMessage)
         .sort((left, right) => artifactScore(right) - artifactScore(left) || messageTime(right) - messageTime(left));
-    case "handoffs":
-      return copy
-        .filter(isHandoffMessage)
-        .sort((left, right) => handoffScore(right) - handoffScore(left) || messageTime(right) - messageTime(left));
     case "all":
     default:
       return copy;
@@ -127,14 +79,6 @@ export function lensMessages(messages: MessageRecord[], lens: DecisionLens): Mes
 
 export function decisionLensSummary(lens: DecisionLens, count: number): DecisionLensSummary {
   switch (lens) {
-    case "decisions":
-      return {
-        key: "decisions",
-        label: "Decisions",
-        description: "Pull the strongest decision points to the top so the thread reads like a distilled record.",
-        countLabel: `${count} decision${count === 1 ? "" : "s"}`,
-        emptyCopy: "No decision-heavy messages in this thread yet.",
-      };
     case "open-asks":
       return {
         key: "open-asks",
@@ -151,20 +95,12 @@ export function decisionLensSummary(lens: DecisionLens, count: number): Decision
         countLabel: `${count} artifact message${count === 1 ? "" : "s"}`,
         emptyCopy: "No artifact-bearing messages in this thread yet.",
       };
-    case "handoffs":
-      return {
-        key: "handoffs",
-        label: "Handoffs",
-        description: "Highlight moments where work was delegated, split, or explicitly passed along.",
-        countLabel: `${count} handoff${count === 1 ? "" : "s"}`,
-        emptyCopy: "No obvious handoff moments in this thread yet.",
-      };
     case "all":
     default:
       return {
         key: "all",
         label: "All activity",
-        description: "Read the full thread chronologically with every decision, ask, artifact, and handoff intact.",
+        description: "Read the full thread chronologically with every ask and artifact intact.",
         countLabel: `${count} message${count === 1 ? "" : "s"}`,
         emptyCopy: "No messages in this thread yet.",
       };

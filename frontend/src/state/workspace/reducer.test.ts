@@ -3,7 +3,7 @@ import { reducer, initialState } from "./reducer";
 import type { WorkspaceState } from "./state";
 
 test("SELECT_THREAD clears that thread's unread and resets lens", () => {
-  const s = { ...initialState, unread: { T1: 3 }, decisionLens: "decisions" as const };
+  const s = { ...initialState, unread: { T1: 3 }, decisionLens: "open-asks" as const };
   const next = reducer(s, { type: "SELECT_THREAD", threadId: "T1", messageId: null });
   expect(next.currentThreadId).toBe("T1");
   expect(next.unread.T1).toBeUndefined();

@@ -19,6 +19,7 @@ import { useWorkspace } from "@/state/workspace/context";
 import type { DecisionLens, DrawerTab, TimelineMilestone } from "@/types";
 import { BridgePanel } from "./BridgePanel";
 import { decisionLensOptions, drawerArtifacts } from "./drawerSelectors";
+import { LineagePanel } from "./LineagePanel";
 
 const TAB_TITLES: Record<DrawerTab, string> = {
   map: "Thread Map",
@@ -39,10 +40,8 @@ const TAB_ITEMS: Array<{ key: DrawerTab; label: string; icon: typeof IconTimelin
 ];
 
 const LENS_DESCRIPTIONS: Record<DecisionLens, string> = {
-  decisions: "Decision points first",
   "open-asks": "Unresolved asks first",
   artifacts: "Reference-heavy messages",
-  handoffs: "Delegation and split moments",
   all: "Full chronological thread",
 };
 
@@ -159,7 +158,8 @@ export function ContextDrawer({ milestones = [] }: ContextDrawerProps) {
                 </p>
               </TabsContent>
 
-              <TabsContent value="lenses" className="flex flex-col gap-2">
+              <TabsContent value="lenses" className="flex flex-col gap-4">
+                {state.currentThreadId ? <LineagePanel threadId={state.currentThreadId} /> : null}
                 <p className="text-sm font-semibold text-foreground">
                   Read the thread through the signal you care about.
                 </p>

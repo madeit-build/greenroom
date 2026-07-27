@@ -8,6 +8,7 @@ import type {
   PresenceRecord,
   SessionConfig,
   ThreadDetail,
+  ThreadLineage,
   ThreadRecord,
 } from "@/types";
 
@@ -37,6 +38,15 @@ export function useThread(id: string | null) {
     queryKey: id ? queryKeys.thread(id) : ["thread", "none"],
     queryFn: () => apiFetch<ThreadDetail>(`/threads/${id}`, { identity }),
     enabled: id != null,
+  });
+}
+
+export function useThreadLineage(threadId: string | null) {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: ["thread-lineage", threadId],
+    enabled: Boolean(threadId),
+    queryFn: () => apiFetch<ThreadLineage>(`/threads/${threadId}/lineage`, { identity }),
   });
 }
 
