@@ -469,9 +469,6 @@ async def add_message(
     request: MessageCreateRequest,
     agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> MessageRecord:
-    message = store.add_message(thread_id, request, author=agent_name)
-    if message is None:
-        raise HTTPException(status_code=404, detail="Thread not found.")
     detail = store.get_thread_detail(thread_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
@@ -483,6 +480,12 @@ async def add_message(
                 "decision_message_id": detail.thread.decision_message_id,
             },
         )
+    message = store.add_message(thread_id, request, author=agent_name)
+    if message is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    detail = store.get_thread_detail(thread_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
     mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
     targets = resolve_attention_targets(
         author=message.author,

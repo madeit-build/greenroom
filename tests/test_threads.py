@@ -1851,3 +1851,23 @@ def test_a_legacy_resolved_thread_still_accepts_messages(client):
     thread_after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
     assert thread_after["thread"]["resolution_note"] == "closed the old way"
     assert thread_after["thread"]["decision_message_id"] is None
+
+
+def test_a_rejected_message_is_never_persisted(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    before = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "matt", "summary": "s", "details": "should not exist"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    assert len(after["messages"]) == len(before["messages"])
+    assert all(m["details"] != "should not exist" for m in after["messages"])
+    assert after["thread"]["message_count"] == before["thread"]["message_count"]
