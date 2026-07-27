@@ -1,7 +1,27 @@
 # Design: stating intent from the browser
 
 Date: 2026-07-27
-Status: Approved
+Status: Approved, blocked
+
+**Blocked on a classification spec.** Writing the implementation plan surfaced
+two collisions with the context drawer's lens system in
+`frontend/src/features/context/drawerSelectors.ts`, which classifies messages by
+heuristic:
+
+- `isDecisionMessage` requires a non-empty `summary`. Once the composer stops
+  asking for one, every browser-authored message fails that test and the
+  Decisions count silently drops.
+- `isHandoffMessage` guesses a handoff from substrings (`handoff`, `review`,
+  `take it from here`). A real `intent` value makes that a second, contradictory
+  answer to the same question, visible in the same UI.
+
+Those lenses were ported verbatim from the Vue app and predate any real signal
+about what a message is. Rather than patch them around this change, the
+classification system gets its own design. Decided already and carried into it:
+**an explicit intent wins, with the heuristic kept as a fallback** for messages
+that carry none, so nothing already in a thread stops being counted.
+
+Do not execute this spec until that one exists.
 
 ## Context
 
