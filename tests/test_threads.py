@@ -1791,3 +1791,25 @@ def test_a_decided_thread_cannot_be_decided_again(client):
     # Locked is permanent. Superseding is the only way to change a decision, so a
     # second decision must fail rather than quietly overwrite the first.
     assert response.status_code == 409
+
+
+def test_resolving_a_decided_thread_is_rejected(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/resolve",
+        json={"resolution_note": "trying to write through the lock"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 409
+    after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    thread_after = after["thread"] if "thread" in after else after
+    # The point is not just the status code: the locked thread's metadata must
+    # be untouched, which is what a bare 409 assertion would miss.
+    assert thread_after["resolution_note"] is None
+    assert thread_after["decision_message_id"] == message["id"]

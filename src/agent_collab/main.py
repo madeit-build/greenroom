@@ -516,7 +516,16 @@ async def resolve_thread(
     request: ResolveThreadRequest,
     _: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> ThreadRecord:
-    thread = store.resolve_thread(thread_id, request)
+    try:
+        # A decided thread is locked. Check before writing so a legacy caller
+        # cannot use this deprecated route to mutate resolved_at/resolution_note
+        # on a thread that already has a decision.
+        existing = store.get_thread_detail(thread_id)
+        if existing is not None and existing.thread.decision_message_id:
+            raise ThreadAlreadyDecidedError("Thread is decided and cannot be resolved.")
+        thread = store.resolve_thread(thread_id, request)
+    except ThreadAlreadyDecidedError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     await broadcast_thread_resolved(thread)
