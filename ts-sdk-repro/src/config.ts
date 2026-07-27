@@ -1,3 +1,4 @@
+import { CAPABILITY_ACKNOWLEDGE, CAPABILITY_CLAIM } from "./constants.js";
 import { parseBooleanEnv } from "./env.js";
 
 export const API_BASE_URL = process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127.0.0.1:8060";
@@ -12,13 +13,20 @@ export const HOST_ID = process.env.AGENT_COLLAB_MCP_HOST_ID ?? `ts-sdk-${AGENT_N
 export const HOST_TYPE = process.env.AGENT_COLLAB_MCP_HOST_TYPE ?? "mcp-stdio";
 export const HOST_DISPLAY_NAME = process.env.AGENT_COLLAB_MCP_HOST_DISPLAY_NAME ?? `${AGENT_NAME} MCP`;
 export const HOST_PRIORITY = Number.parseInt(process.env.AGENT_COLLAB_MCP_HOST_PRIORITY ?? "100", 10);
-export const HOST_CAPABILITIES = (process.env.AGENT_COLLAB_MCP_HOST_CAPABILITIES ?? "notify,claim,acknowledge")
-  .split(",")
-  .map((value) => value.trim())
-  .filter(Boolean);
-export const DELIVERY_AUTO_CONSUME_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED", true);
 // Defaults to false because claiming a delivery destroys it for every other
 // host, and only a Claude Code session launched with development channels can
 // receive the wake. A host that has not opted in must leave the queue alone.
 export const CHANNEL_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_CHANNEL_ENABLED", false);
+// Routing selects a host on the capabilities it advertises, and a claimed row
+// is scoped to the host it was written for. A host whose poll loop will never
+// run must therefore not advertise these, or the delivery lands pending against
+// it and nothing ever picks it up. An operator-set list is filtered on the same
+// rule, since honouring it verbatim recreates exactly that.
+const CONSUMING_CAPABILITIES = new Set<string>([CAPABILITY_CLAIM, CAPABILITY_ACKNOWLEDGE]);
+export const HOST_CAPABILITIES = (process.env.AGENT_COLLAB_MCP_HOST_CAPABILITIES ?? "notify,claim,acknowledge")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean)
+  .filter((capability) => CHANNEL_ENABLED || !CONSUMING_CAPABILITIES.has(capability));
+export const DELIVERY_AUTO_CONSUME_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED", true);
 export const DELIVERY_POLL_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS ?? "5", 10);

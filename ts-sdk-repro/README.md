@@ -26,10 +26,10 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 - `AGENT_COLLAB_MCP_HOST_TYPE`
 - `AGENT_COLLAB_MCP_HOST_DISPLAY_NAME`
 - `AGENT_COLLAB_MCP_HOST_PRIORITY`
-- `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
+- `AGENT_COLLAB_MCP_HOST_CAPABILITIES` `claim` and `acknowledge` are dropped from this list, set or defaulted, unless the channel is enabled
 - `AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED`
 - `AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS`
-- `AGENT_COLLAB_MCP_CHANNEL_ENABLED` default `false`, required for the delivery poll loop to start
+- `AGENT_COLLAB_MCP_CHANNEL_ENABLED` default `false`, required for the delivery poll loop to start and for this host to advertise that it consumes deliveries
 - `AGENT_COLLAB_CODEX_RPC_HOST_ID`
 - `AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS`
 - `AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE`
