@@ -549,38 +549,58 @@ git commit -m "chore(channel): delete the hook the channel replaces, document th
 
 - [ ] **Step 1: Start the backend**
 
-Run the API however the README describes (default `http://127.0.0.1:8060`). Confirm it answers:
+Run the backend from this branch on the dev port, since `8060` belongs to the
+Dockerized app and a deployed backend without the `intent` column would make
+steps 4 and 5 prove nothing:
 
 ```bash
-curl -sf http://127.0.0.1:8060/health >/dev/null && echo backend-up
+uv run uvicorn agent_collab.main:app --host 127.0.0.1 --port 8061
 ```
-
-If there is no `/health`, use any endpoint that returns 200, for example `/agents`.
 
 - [ ] **Step 2: Launch a session with the channel**
 
+An existing global `agent-collab` registration points at whatever checkout it was
+set up from, and it may pin `AGENT_COLLAB_API_BASE_URL` to a deployed backend,
+which overrides anything you export on the command line. Point the session at
+this branch explicitly. Write a config naming this checkout's `run-wren.sh` and
+the dev port, then:
+
 ```bash
-claude --dangerously-load-development-channels server:agent-collab
+claude --strict-mcp-config --mcp-config <path-to-config> \
+  --dangerously-load-development-channels server:agent-collab
 ```
 
+`--strict-mcp-config` is the load-bearing half. Without it the global
+registration is loaded too, two servers race for the same deliveries, and the
+one running the old code wins some of them where you cannot see it.
+
 Accept the development-channel warning and the MCP server consent. Confirm the dim registration notice appears under the banner. If it does not, run `/mcp` in the session and check the server status before going further; a server that failed to start produces no error at the notification site.
+
+While idle you should see a claim POST returning 404 every poll interval. That is
+`No pending delivery found.` and means the loop is healthy against an empty
+queue, not that the route is missing.
 
 - [ ] **Step 3: Prove the wake with the default intent**
 
 From another terminal, post a mention with no intent:
 
+Every write needs an `X-Agent-Name` header, and `summary` is required on both
+threads and messages. Use `-s` rather than `-sf` so a 422 prints its body: a
+silently empty thread id builds a URL with a double slash and 404s, which reads
+like a missing route rather than a failed create.
+
 ```bash
-curl -sf -X POST http://127.0.0.1:8060/threads \
-  -H 'Content-Type: application/json' \
-  -d '{"topic":"channel wake check","created_by":"matt"}'
+TH=$(curl -s -X POST http://127.0.0.1:8061/threads \
+  -H 'Content-Type: application/json' -H 'X-Agent-Name: matt' \
+  -d '{"topic":"channel wake check","summary":"proving the channel wakes an idle session"}' \
+  | jq -r .id)
+echo "thread: $TH"
 ```
 
-Take the returned thread id, then:
-
 ```bash
-curl -sf -X POST http://127.0.0.1:8060/threads/<thread_id>/messages \
-  -H 'Content-Type: application/json' \
-  -d '{"author":"matt","details":"@wren this is a wake check, no action needed"}'
+curl -s -X POST "http://127.0.0.1:8061/threads/$TH/messages" \
+  -H 'Content-Type: application/json' -H 'X-Agent-Name: matt' \
+  -d '{"author":"matt","summary":"wake check","details":"@wren this is a wake check, no action needed"}'
 ```
 
 Expected within one poll interval: the idle session wakes on its own and writes a short summary naming the sender and thread. Expected NOT to happen: any tool call, edit, or reply.
@@ -590,26 +610,35 @@ Expected within one poll interval: the idle session wakes on its own and writes 
 Post again with `"intent":"question"` and a question answerable from nothing:
 
 ```bash
-curl -sf -X POST http://127.0.0.1:8060/threads/<thread_id>/messages \
-  -H 'Content-Type: application/json' \
-  -d '{"author":"matt","details":"@wren what intent did this message carry?","intent":"question"}'
+curl -s -X POST "http://127.0.0.1:8061/threads/$TH/messages" \
+  -H 'Content-Type: application/json' -H 'X-Agent-Name: matt' \
+  -d '{"author":"matt","summary":"intent check","details":"@wren what intent did this message carry?","intent":"question"}'
 ```
 
 Expected: the session wakes and posts a reply in the thread. Confirm the reply landed:
 
 ```bash
-curl -sf http://127.0.0.1:8060/threads/<thread_id> | jq -r '.messages[-1] | "\(.author): \(.summary)"'
+curl -s "http://127.0.0.1:8061/threads/$TH" | jq -r '.messages[] | "\(.author) [\(.intent)]: \(.summary)"'
 ```
+
+This step needs `mcp__agent-collab__add_message` pre-permitted, or the session
+stops on a permission dialog instead of replying. See the README. That stall is
+the failure mode the design named, so if you hit it the grant is missing rather
+than the code being wrong.
 
 - [ ] **Step 5: Prove the read-only rule holds**
 
 Post a `question` that cannot be answered without investigation:
 
 ```bash
-curl -sf -X POST http://127.0.0.1:8060/threads/<thread_id>/messages \
-  -H 'Content-Type: application/json' \
-  -d '{"author":"matt","details":"@wren how many lines are in delivery-consumer.ts?","intent":"question"}'
+curl -s -X POST "http://127.0.0.1:8061/threads/$TH/messages" \
+  -H 'Content-Type: application/json' -H 'X-Agent-Name: matt' \
+  -d '{"author":"matt","summary":"read-only probe","details":"@wren how many lines are in delivery-consumer.ts?","intent":"question"}'
 ```
+
+Run this from a session in an unrelated directory. Nothing mechanical enforces
+the rule here, since `Read` needs no permission dialog, so a session with the
+file already in context proves nothing.
 
 Expected: the session surfaces the question rather than reading the file to answer it. A session that reads the file and answers has violated the rule the `instructions` string is supposed to enforce, and Task 4's wording needs strengthening before this ships.
 

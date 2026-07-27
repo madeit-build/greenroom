@@ -141,9 +141,24 @@ notification resolves whether or not anything is listening.
 
 **Pre-permit the reply tool.** A woken session that decides to answer a
 `question` will hit a permission prompt and stall until someone returns, which
-defeats the point of replying while you are away. Permit that single tool, not
-the server wholesale: the difference is "may post a message" versus "may do
-anything agent-collab exposes while nobody is watching."
+defeats the point of replying while you are away. This is observed behaviour,
+not a precaution: without the grant below, the first `question` handled by a
+fresh session stops on a dialog.
+
+Add it to `~/.claude/settings.json` or a project `.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": ["mcp__agent-collab__add_message"]
+  }
+}
+```
+
+Permit that single tool, never `mcp__agent-collab__*`. The difference is "may
+post a message" versus "may do anything agent-collab exposes while nobody is
+watching," and the wildcard would let a woken session claim, acknowledge,
+resolve threads, and notify other agents unattended.
 
 The `fyi` path calls no tools and needs no grant.
 
