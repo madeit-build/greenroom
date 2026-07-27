@@ -29,6 +29,8 @@ from agent_collab.models import (
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
+    ThreadLineage,
+    ThreadLineageEntry,
     ThreadMessagesAfterResponse,
     ThreadReadCursorRecord,
     ThreadRecord,
@@ -58,6 +60,7 @@ class CollaborationStoreProtocol(Protocol):
         limit: int = 100,
     ) -> list[ThreadRecord]: ...
     def get_thread_detail(self, thread_id: str) -> ThreadDetail | None: ...
+    def thread_lineage(self, thread_id: str) -> ThreadLineage | None: ...
     def add_message(
         self,
         thread_id: str,
@@ -598,6 +601,66 @@ class CollaborationStore:
             thread=self._row_to_thread(thread_row),
             messages=[self._row_to_message(row) for row in message_rows],
         )
+
+    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
+        with self._connect() as connection:
+            self._ensure_columns(connection)
+            current = connection.execute(
+                "SELECT id, topic, status, parent_thread_id, source_message_id, decision_message_id"
+                " FROM threads WHERE id = ?",
+                (thread_id,),
+            ).fetchone()
+            if current is None:
+                return None
+
+            ancestors: list[ThreadLineageEntry] = []
+            seen = {thread_id}
+            walker = current
+            while walker["parent_thread_id"]:
+                parent = connection.execute(
+                    "SELECT id, topic, status, parent_thread_id, source_message_id, decision_message_id"
+                    " FROM threads WHERE id = ?",
+                    (walker["parent_thread_id"],),
+                ).fetchone()
+                # A cycle is impossible through the UI, but a traversal that
+                # assumes so hangs the request rather than returning wrong data.
+                if parent is None or parent["id"] in seen:
+                    break
+                seen.add(parent["id"])
+                ancestors.append(
+                    ThreadLineageEntry(
+                        id=parent["id"],
+                        topic=parent["topic"],
+                        status=parent["status"],
+                        decision_message_id=parent["decision_message_id"],
+                        supersedes=bool(
+                            walker["source_message_id"]
+                            and walker["source_message_id"] == parent["decision_message_id"]
+                        ),
+                    )
+                )
+                walker = parent
+            ancestors.reverse()
+
+            child_rows = connection.execute(
+                "SELECT id, topic, status, source_message_id, decision_message_id"
+                " FROM threads WHERE parent_thread_id = ? ORDER BY created_at",
+                (thread_id,),
+            ).fetchall()
+            children = [
+                ThreadLineageEntry(
+                    id=row["id"],
+                    topic=row["topic"],
+                    status=row["status"],
+                    decision_message_id=row["decision_message_id"],
+                    supersedes=bool(
+                        row["source_message_id"]
+                        and row["source_message_id"] == current["decision_message_id"]
+                    ),
+                )
+                for row in child_rows
+            ]
+        return ThreadLineage(ancestors=ancestors, children=children)
 
     def add_message(
         self,

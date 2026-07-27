@@ -166,6 +166,21 @@ class ThreadDetail(BaseModel):
     messages: list[MessageRecord]
 
 
+class ThreadLineageEntry(BaseModel):
+    id: str
+    topic: str
+    status: ThreadStatus
+    decision_message_id: str | None = None
+    # True when this thread was split from its parent's decision message, which
+    # is what makes it a supersession rather than a tangent. Derived on read.
+    supersedes: bool = False
+
+
+class ThreadLineage(BaseModel):
+    ancestors: list[ThreadLineageEntry] = Field(default_factory=list)
+    children: list[ThreadLineageEntry] = Field(default_factory=list)
+
+
 class ThreadReadCursorRecord(BaseModel):
     thread_id: str
     agent_name: MessageAuthor

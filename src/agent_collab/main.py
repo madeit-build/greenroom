@@ -44,6 +44,7 @@ from agent_collab.models import (
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
+    ThreadLineage,
     ThreadMessagesAfterResponse,
     ThreadReadCursorRecord,
     ThreadRecord,
@@ -449,6 +450,17 @@ def get_thread(thread_id: str) -> ThreadDetail:
     if detail is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     return detail
+
+
+@app.get("/threads/{thread_id}/lineage", response_model=ThreadLineage)
+def get_thread_lineage(
+    thread_id: str,
+    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> ThreadLineage:
+    lineage = store.thread_lineage(thread_id)
+    if lineage is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return lineage
 
 
 @app.get("/threads/{thread_id}/messages", response_model=ThreadMessagesAfterResponse)

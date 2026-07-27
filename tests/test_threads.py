@@ -1871,3 +1871,93 @@ def test_a_rejected_message_is_never_persisted(client):
     assert len(after["messages"]) == len(before["messages"])
     assert all(m["details"] != "should not exist" for m in after["messages"])
     assert after["thread"]["message_count"] == before["thread"]["message_count"]
+
+
+def test_a_thread_split_from_a_decision_supersedes_its_parent(client):
+    parent = _thread(client, topic="original call")
+    decision = _message(client, parent["id"], details="we go weekly")
+    client.post(
+        f"/threads/{parent['id']}/decision",
+        json={"message_id": decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    child = client.post(
+        "/threads",
+        json={
+            "topic": "revisiting the rotation",
+            "summary": "weekly is not enough",
+            "parent_thread_id": parent["id"],
+            "source_message_id": decision["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+    lineage = client.get(f"/threads/{parent['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    assert [entry["id"] for entry in lineage["children"]] == [child["id"]]
+    assert lineage["children"][0]["supersedes"] is True
+
+
+def test_a_thread_split_from_an_ordinary_message_is_a_tangent(client):
+    parent = _thread(client, topic="original call")
+    decision = _message(client, parent["id"], details="we go weekly")
+    aside = _message(client, parent["id"], details="unrelated note")
+    client.post(
+        f"/threads/{parent['id']}/decision",
+        json={"message_id": decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    client.post(
+        "/threads",
+        json={
+            "topic": "a tangent",
+            "summary": "not about the decision",
+            "parent_thread_id": parent["id"],
+            "source_message_id": aside["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    )
+
+    lineage = client.get(f"/threads/{parent['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    # A rule that marks every split a supersession is as useless as one that
+    # marks none, so this half matters as much as the one above.
+    assert lineage["children"][0]["supersedes"] is False
+
+
+def test_lineage_returns_the_ancestor_chain_in_root_first_order(client):
+    root = _thread(client, topic="root")
+    root_decision = _message(client, root["id"])
+    client.post(
+        f"/threads/{root['id']}/decision",
+        json={"message_id": root_decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    middle = client.post(
+        "/threads",
+        json={
+            "topic": "middle",
+            "summary": "second",
+            "parent_thread_id": root["id"],
+            "source_message_id": root_decision["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+    middle_decision = _message(client, middle["id"])
+    client.post(
+        f"/threads/{middle['id']}/decision",
+        json={"message_id": middle_decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    leaf = client.post(
+        "/threads",
+        json={
+            "topic": "leaf",
+            "summary": "third",
+            "parent_thread_id": middle["id"],
+            "source_message_id": middle_decision["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+    lineage = client.get(f"/threads/{leaf['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    assert [entry["id"] for entry in lineage["ancestors"]] == [root["id"], middle["id"]]
+    assert lineage["children"] == []
