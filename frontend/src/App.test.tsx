@@ -10,6 +10,13 @@ const markReadSpy = vi.fn();
 let threadsData: unknown[] = [];
 let threadDetail: unknown = undefined;
 
+// Heartbeat spies: `mutate` matches real react-query behaviour by staying a
+// stable reference across renders, while the wrapper object below it is
+// rebuilt on every call, matching react-query v5's useMutation result (a
+// fresh object literal per render even though `mutate` itself is memoized).
+const heartbeatPresenceSpy = vi.fn();
+const heartbeatHostSpy = vi.fn();
+
 // The fully-wired App reaches every query/mutation hook and the live-updates
 // socket. Mock the network-touching modules the way each seam's own test
 // already does, so this shell-level test stays deterministic and silent
@@ -30,8 +37,8 @@ vi.mock("@/lib/api/mutations", () => ({
   useResolveThread: () => ({ mutate: vi.fn(), isPending: false }),
   useMarkRead: () => ({ mutate: markReadSpy }),
   useSaveBridgeConfig: () => ({ mutate: vi.fn(), isPending: false }),
-  useHeartbeatPresence: () => ({ mutate: vi.fn() }),
-  useHeartbeatHost: () => ({ mutate: vi.fn() }),
+  useHeartbeatPresence: () => ({ mutate: heartbeatPresenceSpy }),
+  useHeartbeatHost: () => ({ mutate: heartbeatHostSpy }),
   useClaimDelivery: () => ({ mutateAsync: vi.fn().mockRejectedValue(new Error("No pending delivery found")) }),
   useAckDelivery: () => ({ mutateAsync: vi.fn() }),
   useReleaseDelivery: () => ({ mutateAsync: vi.fn() }),
@@ -66,6 +73,8 @@ describe("App shell", () => {
     threadsData = [];
     threadDetail = undefined;
     markReadSpy.mockClear();
+    heartbeatPresenceSpy.mockClear();
+    heartbeatHostSpy.mockClear();
     window.localStorage.clear();
   });
 
@@ -92,5 +101,34 @@ describe("App shell", () => {
     renderWithProviders(<App />);
 
     await waitFor(() => expect(markReadSpy).toHaveBeenCalledWith("m2"));
+  });
+
+  test("heartbeats fire once on mount, once per interval, and a re-render does not add an extra one", async () => {
+    // Named agent so sendHeartbeats' identity guard passes.
+    window.localStorage.setItem("agent-collab:agentName", "wren");
+    vi.useFakeTimers();
+    try {
+      const { rerender } = renderWithProviders(<App />);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(heartbeatPresenceSpy).toHaveBeenCalledTimes(1);
+      expect(heartbeatHostSpy).toHaveBeenCalledTimes(1);
+
+      // Re-rendering calls the mocked hooks again, which (like real
+      // react-query) hands back a brand-new wrapper object each time even
+      // though `mutate` itself stays the same reference. That must not
+      // fire an out-of-schedule heartbeat or reset the 15s timer.
+      rerender(<App />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(heartbeatPresenceSpy).toHaveBeenCalledTimes(1);
+      expect(heartbeatHostSpy).toHaveBeenCalledTimes(1);
+
+      // The configured interval (App.tsx's PRESENCE_HEARTBEAT_INTERVAL_MS).
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(heartbeatPresenceSpy).toHaveBeenCalledTimes(2);
+      expect(heartbeatHostSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
