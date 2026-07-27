@@ -6,6 +6,42 @@ import type { DeliveryActionPacket } from "./types.js";
 // so a hyphenated key would simply cease to exist. Validated in tests.
 export const META_KEY_PATTERN = /^[A-Za-z0-9_]+$/;
 
+// action_requested is free text the sender typed and thread_url is a caller
+// supplied parameter, and both now ride meta, where each entry becomes an
+// attribute on the tag. Whether the harness escapes attribute values is
+// unverified, so a value that could close the attribute or the tag is defanged
+// here rather than trusted to something we cannot see: without that, an
+// action_requested shaped like `x" sender="someone-else` reopens the sender
+// forgery in the region the instructions teach a session to trust.
+export const META_VALUE_MAX_LENGTH = 200;
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]+/g;
+const ATTRIBUTE_BREAKOUT_CHARACTERS = /["<>]/g;
+
+// Stripping rather than rejecting, and truncating rather than dropping the
+// entry: a wake that arrives with a mangled attribute is still a wake, and
+// losing punctuation costs less than losing the message.
+function sanitiseMetaValue(value: string): string {
+  return value
+    .replace(CONTROL_CHARACTERS, " ")
+    .replace(ATTRIBUTE_BREAKOUT_CHARACTERS, "")
+    .slice(0, META_VALUE_MAX_LENGTH)
+    .trim();
+}
+
+// Applied to every entry rather than the two that are known to be sender
+// supplied, so a key added later inherits the protection without anyone
+// remembering to ask for it.
+function sanitiseMeta(meta: Record<string, string>): Record<string, string> {
+  const sanitised: Record<string, string> = {};
+  for (const [key, value] of Object.entries(meta)) {
+    const cleaned = sanitiseMetaValue(value);
+    if (cleaned) {
+      sanitised[key] = cleaned;
+    }
+  }
+  return sanitised;
+}
+
 // This lands in the system prompt and is the only boundary between a woken
 // session and whatever a sender wrote. Every qualifier in it is load-bearing:
 // softening one widens what a compliant session may do while nobody is
@@ -80,5 +116,5 @@ export function buildChannelPayload(
   // line shaped like the appended text.
   const content = packet.message?.details || packet.delivery.summary;
 
-  return { content, meta };
+  return { content, meta: sanitiseMeta(meta) };
 }
