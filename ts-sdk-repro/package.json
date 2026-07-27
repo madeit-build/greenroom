@@ -7,6 +7,7 @@
     "dev": "tsx src/server.ts",
     "start": "node --enable-source-maps dist/server.js",
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.check.json",
     "test": "vitest run",
     "smoke": "node scripts/smoke_test_stdio.mjs",
     "claude-code:heartbeat": "tsx src/claude-code-heartbeat.ts",

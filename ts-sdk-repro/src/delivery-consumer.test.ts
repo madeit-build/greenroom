@@ -7,8 +7,15 @@ const ORIGINAL_ENV = { ...process.env };
 
 // The consumer reads its config at import time, so each case needs a fresh
 // module graph built against the environment that case is describing.
-async function loadDeliveryConsumer(env: Record<string, string>) {
+async function loadDeliveryConsumer(env: Record<string, string | undefined>) {
   process.env = { ...ORIGINAL_ENV, ...env };
+  // An undefined value means the case is describing an unset variable, which a
+  // developer shell may well have set.
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) {
+      delete process.env[name];
+    }
+  }
   vi.resetModules();
   return import("./delivery-consumer.js");
 }
@@ -118,6 +125,25 @@ describe("startDeliveryPollLoop", () => {
     expect(intervals).not.toHaveBeenCalled();
     expect(apiCalls).not.toHaveBeenCalled();
     expect(errors.mock.calls.flat().join(" ")).toContain("AGENT_COLLAB_MCP_CHANNEL_ENABLED");
+  });
+
+  // The default being off is the half of the gate that protects a host nobody
+  // configured. Both cases above set the variable, so a flipped default would
+  // leave the suite green.
+  it("does not poll when the channel flag is absent, because the default is off", async () => {
+    const apiCalls = vi.fn();
+    vi.stubGlobal("fetch", apiCalls);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { startDeliveryPollLoop, stopDeliveryPollLoop } = await loadDeliveryConsumer({
+      AGENT_COLLAB_MCP_CHANNEL_ENABLED: undefined
+    });
+    const intervals = vi.spyOn(globalThis, "setInterval");
+
+    startDeliveryPollLoop(stubServer().server);
+    stopDeliveryPollLoop();
+
+    expect(intervals).not.toHaveBeenCalled();
+    expect(apiCalls).not.toHaveBeenCalled();
   });
 
   it("polls when the host has opted in to the channel", async () => {
