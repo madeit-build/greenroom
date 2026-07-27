@@ -23,13 +23,17 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    setupFiles: ["./src/test/setup.ts"],
-    // Node's own experimental global `localStorage` (which Mantine's color-scheme
-    // manager reads directly, not via `window.localStorage`) warns on every access
-    // unless backed by a file. Silence it so test output stays pristine.
+    // Node ships its own global localStorage, and vitest's jsdom environment
+    // makes window === globalThis, so Node's shadows jsdom's and every test
+    // sees whatever Node decided. Turning it off hands storage back to jsdom,
+    // which gives each worker its own in-memory Storage. The alternative,
+    // --localstorage-file, is sqlite-backed and every worker would share one
+    // file: concurrent writes race for the lock and the loser fails whichever
+    // test it happened to be running, and state survives between runs.
     poolOptions: {
-      forks: { execArgv: ["--localstorage-file=.vitest-localstorage.db"] },
-      threads: { execArgv: ["--localstorage-file=.vitest-localstorage.db"] },
+      forks: { execArgv: ["--no-experimental-webstorage"] },
+      threads: { execArgv: ["--no-experimental-webstorage"] },
     },
+    setupFiles: ["./src/test/setup.ts"],
   },
 });

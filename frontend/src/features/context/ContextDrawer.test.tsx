@@ -6,9 +6,7 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { useWorkspace } from "@/state/workspace/context";
 import { ContextDrawer } from "./ContextDrawer";
 
-// The test env's localStorage is file-backed (see vite.config.ts) and
-// survives across runs, unlike jsdom's normal in-memory Storage — clear it
-// so persisted identity fields from a previous run don't leak in.
+// Persisted identity fields leak between tests in this file otherwise.
 beforeEach(() => window.localStorage.clear());
 
 // Opens the drawer to a given tab before ContextDrawer mounts, standing in
