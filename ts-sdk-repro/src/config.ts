@@ -17,4 +17,8 @@ export const HOST_CAPABILITIES = (process.env.AGENT_COLLAB_MCP_HOST_CAPABILITIES
   .map((value) => value.trim())
   .filter(Boolean);
 export const DELIVERY_AUTO_CONSUME_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED", true);
+// Defaults to false because claiming a delivery destroys it for every other
+// host, and only a Claude Code session launched with development channels can
+// receive the wake. A host that has not opted in must leave the queue alone.
+export const CHANNEL_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_CHANNEL_ENABLED", false);
 export const DELIVERY_POLL_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS ?? "5", 10);

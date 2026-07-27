@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { AGENT_NAME, DELIVERY_AUTO_CONSUME_ENABLED, DELIVERY_POLL_SECONDS } from "./config.js";
+import { AGENT_NAME, CHANNEL_ENABLED, DELIVERY_AUTO_CONSUME_ENABLED, DELIVERY_POLL_SECONDS } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { buildDeliveryActionPacket, currentHostId } from "./helpers.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket } from "./types.js";
@@ -59,7 +59,7 @@ async function deliverClaimedAction(server: McpServer, packet: DeliveryActionPac
 }
 
 async function consumeCurrentHostDeliveries(server: McpServer): Promise<void> {
-  if (!DELIVERY_AUTO_CONSUME_ENABLED || deliveryPollInFlight) {
+  if (!DELIVERY_AUTO_CONSUME_ENABLED || !CHANNEL_ENABLED || deliveryPollInFlight) {
     return;
   }
 
@@ -86,6 +86,17 @@ async function consumeCurrentHostDeliveries(server: McpServer): Promise<void> {
 
 export function startDeliveryPollLoop(server: McpServer): void {
   if (!DELIVERY_AUTO_CONSUME_ENABLED) {
+    return;
+  }
+
+  // The channel notification resolves whether or not the client registered a
+  // listener, so a host that cannot wake a session would claim, emit into
+  // nothing, and acknowledge the delivery out of existence. Leaving it queued
+  // is what lets a host that can wake a session pick it up.
+  if (!CHANNEL_ENABLED) {
+    console.error(
+      "Delivery poll loop not started: AGENT_COLLAB_MCP_CHANNEL_ENABLED is not true, so this host cannot deliver a channel wake and will not claim deliveries."
+    );
     return;
   }
 

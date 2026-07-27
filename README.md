@@ -101,6 +101,7 @@ Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
 - `AGENT_COLLAB_MCP_HOST_DISPLAY_NAME`
 - `AGENT_COLLAB_MCP_HOST_PRIORITY`
 - `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
+- `AGENT_COLLAB_MCP_CHANNEL_ENABLED`
 
 `AGENT_COLLAB_MCP_HOST_PRIORITY` is interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
 
@@ -129,6 +130,14 @@ claude --dangerously-load-development-channels server:agent-collab
 Claude Code shows a full-screen warning listing the development channels, then a
 consent dialog for the MCP server itself on first run in a project. A dim line
 under the startup banner confirms registration.
+
+**Only a host that can wake a session claims deliveries.**
+`AGENT_COLLAB_MCP_CHANNEL_ENABLED` defaults to `false`, and while it is false the
+delivery poll loop does not start and logs why on stderr. The Claude-side launch
+script `ts-sdk-repro/scripts/run-wren.sh` sets it to `true`. Do not set it for a
+host whose client has no channel listener: claiming a delivery there would emit
+into nothing and then acknowledge the delivery out of the queue, because the
+notification resolves whether or not anything is listening.
 
 **Pre-permit the reply tool.** A woken session that decides to answer a
 `question` will hit a permission prompt and stall until someone returns, which

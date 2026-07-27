@@ -29,6 +29,7 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 - `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
 - `AGENT_COLLAB_MCP_DELIVERY_AUTO_CONSUME_ENABLED`
 - `AGENT_COLLAB_MCP_DELIVERY_POLL_SECONDS`
+- `AGENT_COLLAB_MCP_CHANNEL_ENABLED` default `false`, required for the delivery poll loop to start
 - `AGENT_COLLAB_CODEX_RPC_HOST_ID`
 - `AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS`
 - `AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE`
@@ -63,11 +64,13 @@ Standalone `codex-rpc` host heartbeat environment:
 
 When host heartbeat is enabled, the adapter registers itself as a reachable host for the current agent.
 
-When delivery auto-consume is enabled, the adapter will:
+When delivery auto-consume and `AGENT_COLLAB_MCP_CHANNEL_ENABLED` are both enabled, the adapter will:
 - poll the current host delivery queue
 - claim one pending delivery for its own host id
-- emit an MCP `notifications/message` payload with the hydrated delivery context
+- emit a `notifications/claude/channel` payload with the hydrated delivery context
 - acknowledge the delivery on successful notification send
+
+With `AGENT_COLLAB_MCP_CHANNEL_ENABLED` unset or false the poll loop never starts and says so on stderr, so deliveries stay queued for a host that can actually wake a session.
 
 Empty queues stay quiet; failed delivery attempts remain claimed until the server-side lease expires and requeues them.
 
