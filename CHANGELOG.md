@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.2.2...agent-collab-v0.3.0) (2026-07-27)
+
+
+### Features
+
+* **channel:** wake an idle Claude session when a delivery lands ([#71](https://github.com/Made-I-T/agent-collab/issues/71)) ([9d58885](https://github.com/Made-I-T/agent-collab/commit/9d5888553d47a3613641c45cf6e412122d3182cc))
+
+
+### Bug Fixes
+
+* heartbeat flood and a dead websocket failing unrelated requests ([#74](https://github.com/Made-I-T/agent-collab/issues/74)) ([9dd4a0b](https://github.com/Made-I-T/agent-collab/commit/9dd4a0b6ecc4b9930f2e21641a5bf4e042eb1864))
+* **test:** give each vitest worker its own storage instead of one shared sqlite file ([#75](https://github.com/Made-I-T/agent-collab/issues/75)) ([b114021](https://github.com/Made-I-T/agent-collab/commit/b1140214b95034f7ec93de005dd39abd3f087b04))
+
+
+### Documentation
+
+* **channel:** make the verification runnable and the permission grant actionable ([#73](https://github.com/Made-I-T/agent-collab/issues/73)) ([33682e4](https://github.com/Made-I-T/agent-collab/commit/33682e42160cee3ee1270e45400bd2f4e1231ae0))
+
 ## [0.2.2](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.2.1...agent-collab-v0.2.2) (2026-07-22)
 
 
