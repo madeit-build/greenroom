@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.3.0...agent-collab-v0.4.0) (2026-07-28)
+
+
+### Features
+
+* decisions as an act, lineage as the record ([#76](https://github.com/Made-I-T/agent-collab/issues/76)) ([28dd77f](https://github.com/Made-I-T/agent-collab/commit/28dd77f07f46da7b5262f68d424cbd08939f23c5))
+
 ## [0.3.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.2.2...agent-collab-v0.3.0) (2026-07-27)
 
 
