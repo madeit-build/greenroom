@@ -3,8 +3,6 @@ import type { MessageRecord, ThreadRecord } from "@/types";
 import {
   decisionLensSummary,
   isArtifactMessage,
-  isDecisionMessage,
-  isHandoffMessage,
   isOpenAskMessage,
   lensMessages,
   messageIntentChips,
@@ -49,6 +47,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     source_message_id: null,
     resolved_at: null,
     resolution_note: null,
+    decision_message_id: null,
+    decided_by: null,
     ...overrides,
   };
 }
@@ -78,13 +78,6 @@ describe("messageIntentChips", () => {
 });
 
 describe("message classifiers", () => {
-  test("isDecisionMessage requires a meaningful summary plus length/artifact signal", () => {
-    expect(isDecisionMessage(makeMessage({ summary: "No summary" }))).toBe(false);
-    expect(isDecisionMessage(makeMessage({ summary: "short" }))).toBe(false);
-    expect(isDecisionMessage(makeMessage({ summary: "a".repeat(40) }))).toBe(true);
-    expect(isDecisionMessage(makeMessage({ summary: "ok", artifacts: ["x"] }))).toBe(true);
-  });
-
   test("isOpenAskMessage checks action_requested", () => {
     expect(isOpenAskMessage(makeMessage())).toBe(false);
     expect(isOpenAskMessage(makeMessage({ action_requested: "  " }))).toBe(false);
@@ -95,26 +88,16 @@ describe("message classifiers", () => {
     expect(isArtifactMessage(makeMessage())).toBe(false);
     expect(isArtifactMessage(makeMessage({ artifacts: ["a"] }))).toBe(true);
   });
-
-  test("isHandoffMessage checks handoff language", () => {
-    expect(isHandoffMessage(makeMessage())).toBe(false);
-    expect(isHandoffMessage(makeMessage({ summary: "Created follow-up thread: X" }))).toBe(true);
-    expect(isHandoffMessage(makeMessage({ details: "please take it from here" }))).toBe(true);
-  });
 });
 
 describe("lensMessages", () => {
-  const decision = makeMessage({ id: "d1", summary: "a".repeat(40), created_at: "2026-07-18T09:00:00.000Z" });
+  const other = makeMessage({ id: "d1", summary: "a".repeat(40), created_at: "2026-07-18T09:00:00.000Z" });
   const ask = makeMessage({ id: "a1", action_requested: "check this", created_at: "2026-07-18T09:30:00.000Z" });
   const plain = makeMessage({ id: "p1", summary: "hi", created_at: "2026-07-18T09:45:00.000Z" });
-  const messages = [plain, decision, ask];
+  const messages = [plain, other, ask];
 
   test("'all' returns every message unfiltered", () => {
     expect(lensMessages(messages, "all")).toEqual(messages);
-  });
-
-  test("'decisions' filters to decision-shaped messages", () => {
-    expect(lensMessages(messages, "decisions")).toEqual([decision]);
   });
 
   test("'open-asks' filters to messages with an action requested", () => {
@@ -124,8 +107,8 @@ describe("lensMessages", () => {
 
 describe("decisionLensSummary", () => {
   test("singularizes the count label for exactly one", () => {
-    expect(decisionLensSummary("decisions", 1).countLabel).toBe("1 decision");
-    expect(decisionLensSummary("decisions", 2).countLabel).toBe("2 decisions");
+    expect(decisionLensSummary("open-asks", 1).countLabel).toBe("1 open ask");
+    expect(decisionLensSummary("open-asks", 2).countLabel).toBe("2 open asks");
   });
 
   test("'all' lens summary", () => {

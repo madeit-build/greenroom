@@ -6,17 +6,14 @@ import type { ReactNode } from "react";
 import type { MessageRecord, ThreadRecord } from "@/types";
 import { useWorkspace } from "@/state/workspace/context";
 import { useThread } from "@/lib/api/queries";
-import { useResolveThread } from "@/lib/api/mutations";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { ThreadWorkspace } from "./ThreadWorkspace";
 
 vi.mock("@/lib/api/queries", () => ({ useThread: vi.fn() }));
 vi.mock("@/lib/api/mutations", () => ({
-  useResolveThread: vi.fn(),
   useSendMessage: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+  useDecideThread: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
 }));
-
-const resolveMutate = vi.fn();
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -44,6 +41,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     source_message_id: null,
     resolved_at: null,
     resolution_note: null,
+    decision_message_id: null,
+    decided_by: null,
     ...overrides,
   };
 }
@@ -110,7 +109,6 @@ describe("ThreadWorkspace", () => {
     const thread = makeThread();
     const messages = [makeMessage({ id: "m1" }), makeMessage({ id: "m2", summary: "Second update" })];
     setupThreadMock(thread, messages);
-    vi.mocked(useResolveThread).mockReturnValue({ mutate: resolveMutate, isPending: false } as unknown as ReturnType<typeof useResolveThread>);
 
     renderThreadWorkspace(
       <Bootstrap threadId="t1">
@@ -124,11 +122,9 @@ describe("ThreadWorkspace", () => {
     expect(screen.getByText("Second update")).toBeInTheDocument();
   });
 
-  test("Resolve calls useResolveThread with the details field as the resolution note", async () => {
-    const user = userEvent.setup();
+  test("the browser offers no Resolve affordance, only deciding", () => {
     const thread = makeThread();
     setupThreadMock(thread, []);
-    vi.mocked(useResolveThread).mockReturnValue({ mutate: resolveMutate, isPending: false } as unknown as ReturnType<typeof useResolveThread>);
 
     renderThreadWorkspace(
       <Bootstrap threadId="t1">
@@ -136,15 +132,29 @@ describe("ThreadWorkspace", () => {
       </Bootstrap>,
     );
 
-    await user.click(screen.getByRole("button", { name: "Resolve" }));
-    expect(resolveMutate).toHaveBeenCalledWith({ resolution_note: "Resolved from workspace." });
+    // Resolving without a decision is the legacy shape; the browser must stop
+    // minting new ones even though the endpoint stays for older callers.
+    expect(screen.queryByRole("button", { name: "Resolve" })).not.toBeInTheDocument();
+  });
+
+  test("a decided thread swaps the composer for the locked notice", () => {
+    const thread = makeThread({ decision_message_id: "m1", decided_by: "wren" });
+    setupThreadMock(thread, [makeMessage({ id: "m1" })]);
+
+    renderThreadWorkspace(
+      <Bootstrap threadId="t1">
+        <ThreadWorkspace />
+      </Bootstrap>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Send Update" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("composer-locked")).toBeInTheDocument();
   });
 
   test("Thread Map opens the drawer on the map tab", async () => {
     const user = userEvent.setup();
     const thread = makeThread();
     setupThreadMock(thread, []);
-    vi.mocked(useResolveThread).mockReturnValue({ mutate: resolveMutate, isPending: false } as unknown as ReturnType<typeof useResolveThread>);
 
     renderThreadWorkspace(
       <Bootstrap threadId="t1">

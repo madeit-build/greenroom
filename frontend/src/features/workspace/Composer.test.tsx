@@ -65,4 +65,13 @@ describe("Composer", () => {
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(summary.value).toBe("");
   });
+
+  test("a decided thread offers no send affordance and says why", () => {
+    renderWithProviders(<Composer threadId="t1" knownAgentHandles={[]} threadDecided />);
+
+    expect(screen.queryByRole("button", { name: "Send Update" })).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("details")).not.toBeInTheDocument();
+    expect(screen.getByTestId("composer-locked").textContent).toMatch(/decided/i);
+    expect(screen.getByTestId("composer-locked").textContent).toMatch(/split a new thread/i);
+  });
 });

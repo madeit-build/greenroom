@@ -28,6 +28,7 @@ from agent_collab.models import (
     BridgeEventRecord,
     BridgeRuntimeConfigRecord,
     BridgeStatusRecord,
+    DecideThreadRequest,
     HostContractRecord,
     HostHeartbeatRequest,
     HostRegistrationRecord,
@@ -43,6 +44,7 @@ from agent_collab.models import (
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
+    ThreadLineage,
     ThreadMessagesAfterResponse,
     ThreadReadCursorRecord,
     ThreadRecord,
@@ -50,7 +52,12 @@ from agent_collab.models import (
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import require_agent_identity
-from agent_collab.store import CollaborationStore, CollaborationStoreProtocol, InvalidThreadReferenceError
+from agent_collab.store import (
+    CollaborationStore,
+    CollaborationStoreProtocol,
+    InvalidThreadReferenceError,
+    ThreadAlreadyDecidedError,
+)
 
 app = FastAPI(title=APP_NAME, version="0.1.0")
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -445,6 +452,17 @@ def get_thread(thread_id: str) -> ThreadDetail:
     return detail
 
 
+@app.get("/threads/{thread_id}/lineage", response_model=ThreadLineage)
+def get_thread_lineage(
+    thread_id: str,
+    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> ThreadLineage:
+    lineage = store.thread_lineage(thread_id)
+    if lineage is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return lineage
+
+
 @app.get("/threads/{thread_id}/messages", response_model=ThreadMessagesAfterResponse)
 def get_thread_messages(
     thread_id: str,
@@ -463,11 +481,22 @@ async def add_message(
     request: MessageCreateRequest,
     agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> MessageRecord:
+    thread = store.get_thread(thread_id)
+    if thread is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    if thread.decision_message_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Thread is decided. Split a new thread from the decision to supersede it.",
+                "decision_message_id": thread.decision_message_id,
+            },
+        )
     message = store.add_message(thread_id, request, author=agent_name)
     if message is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    detail = store.get_thread_detail(thread_id)
-    if detail is None:
+    thread = store.get_thread(thread_id)
+    if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
     targets = resolve_attention_targets(
@@ -482,7 +511,7 @@ async def add_message(
             agent_name=target_agent_name,
             request=NotifyAgentRequest(
                 reason=reason,
-                summary=message.summary or f"New message in thread: {detail.thread.topic}",
+                summary=message.summary or f"New message in thread: {thread.topic}",
                 details=message.details,
                 action_requested=message.action_requested,
                 thread_id=thread_id,
@@ -495,19 +524,53 @@ async def add_message(
             claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
         )
         created_deliveries.extend(deliveries)
-    await broadcast_message_created(detail.thread, message)
+    await broadcast_message_created(thread, message)
     if created_deliveries:
         await broadcast_delivery_change()
     return message
 
 
-@app.post("/threads/{thread_id}/resolve", response_model=ThreadRecord)
+# Superseded by /decision, which points at the message that IS the decision
+# rather than asking someone to retype it as a note. Kept working for callers
+# that predate it.
+@app.post("/threads/{thread_id}/resolve", response_model=ThreadRecord, deprecated=True)
 async def resolve_thread(
     thread_id: str,
     request: ResolveThreadRequest,
     _: Annotated[MessageAuthor, Depends(require_agent_identity)],
 ) -> ThreadRecord:
-    thread = store.resolve_thread(thread_id, request)
+    try:
+        # A decided thread is locked. Check before writing so a legacy caller
+        # cannot use this deprecated route to mutate resolved_at/resolution_note
+        # on a thread that already has a decision.
+        existing = store.get_thread_detail(thread_id)
+        if existing is not None and existing.thread.decision_message_id:
+            raise ThreadAlreadyDecidedError("Thread is decided and cannot be resolved.")
+        thread = store.resolve_thread(thread_id, request)
+    except ThreadAlreadyDecidedError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if thread is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    await broadcast_thread_resolved(thread)
+    return thread
+
+
+@app.post("/threads/{thread_id}/decision", response_model=ThreadRecord)
+async def decide_thread(
+    thread_id: str,
+    request: DecideThreadRequest,
+    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+) -> ThreadRecord:
+    try:
+        thread = store.decide_thread(
+            thread_id,
+            message_id=request.message_id,
+            decided_by=current_agent_name,
+        )
+    except ThreadAlreadyDecidedError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except InvalidThreadReferenceError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     await broadcast_thread_resolved(thread)

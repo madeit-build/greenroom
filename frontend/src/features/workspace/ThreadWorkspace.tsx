@@ -3,7 +3,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { relativeTime } from "@/lib/format";
 import { useThread } from "@/lib/api/queries";
-import { useResolveThread } from "@/lib/api/mutations";
 import { useWorkspace } from "@/state/workspace/context";
 import { MessageCard } from "./MessageCard";
 import { Composer } from "./Composer";
@@ -27,7 +26,7 @@ export interface ThreadWorkspaceProps {
 
 export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWorkspaceProps = {}) {
   const { state, dispatch } = useWorkspace();
-  const { currentThreadId, targetMessageId, decisionLens, agentName, messageForm } = state;
+  const { currentThreadId, targetMessageId, decisionLens, agentName } = state;
 
   const threadQuery = useThread(currentThreadId);
   const thread = threadQuery.data?.thread ?? null;
@@ -40,8 +39,6 @@ export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWork
     () => parentQuery.data?.messages.find((message) => message.id === thread?.source_message_id) ?? null,
     [parentQuery.data, thread?.source_message_id],
   );
-
-  const resolveThread = useResolveThread(currentThreadId ?? "");
 
   const knownAgentHandles = useMemo(() => {
     const handles = new Set<string>();
@@ -69,10 +66,6 @@ export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWork
   }
 
   const signal = workflowSignal(thread, agentName);
-
-  function handleResolve(): void {
-    resolveThread.mutate({ resolution_note: messageForm.details.trim() || "Resolved from workspace." });
-  }
 
   function handleOpenDrawerMap(): void {
     dispatch({ type: "OPEN_DRAWER", tab: "map" });
@@ -130,9 +123,6 @@ export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWork
           <Button variant="outline" onClick={handleOpenDrawerMap}>
             Thread Map
           </Button>
-          <Button variant="outline" onClick={handleResolve} disabled={resolveThread.isPending}>
-            Resolve
-          </Button>
         </div>
       </header>
 
@@ -160,7 +150,11 @@ export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWork
           ))}
         </div>
 
-        <Composer threadId={thread.id} knownAgentHandles={knownAgentHandles} />
+        <Composer
+          threadId={thread.id}
+          knownAgentHandles={knownAgentHandles}
+          threadDecided={Boolean(thread.decision_message_id)}
+        />
       </div>
     </div>
   );

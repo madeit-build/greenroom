@@ -11,6 +11,7 @@ import { normalizedArtifacts } from "./selectors";
 export interface ComposerProps {
   threadId: string;
   knownAgentHandles: string[];
+  threadDecided?: boolean;
 }
 
 type MessageField = keyof MessageForm;
@@ -33,7 +34,7 @@ function buildMentionOptions(knownAgentHandles: string[]): MentionOption[] {
   ];
 }
 
-export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
+export function Composer({ threadId, knownAgentHandles, threadDecided = false }: ComposerProps) {
   const { state, dispatch } = useWorkspace();
   const { messageForm } = state;
   const sendMessage = useSendMessage(threadId);
@@ -105,6 +106,19 @@ export function Composer({ threadId, knownAgentHandles }: ComposerProps) {
 
   function handleClear(): void {
     dispatch({ type: "RESET_MESSAGE_FORM" });
+  }
+
+  if (threadDecided) {
+    return (
+      <div className="composer flex flex-col gap-1" data-testid="composer-locked">
+        <p className="text-xs uppercase text-muted-foreground">Structured Update</p>
+        <p className="font-semibold">This thread is decided.</p>
+        <p className="text-sm text-muted-foreground">
+          A decided thread is locked and takes no further messages. Split a new thread from the decision to
+          supersede it.
+        </p>
+      </div>
+    );
   }
 
   return (

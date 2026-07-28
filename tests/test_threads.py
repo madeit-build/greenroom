@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
@@ -9,7 +10,7 @@ import agent_collab.security as security_module
 
 from agent_collab.identity import _normalize_author
 from agent_collab.main import app
-from agent_collab.store import CollaborationStore
+from agent_collab.store import CollaborationStore, ThreadAlreadyDecidedError
 
 
 def build_client(tmp_path: Path) -> TestClient:
@@ -1728,3 +1729,311 @@ def test_notify_plan_echoes_requested_intent(client):
     )
     assert response.status_code == 200
     assert response.json()["intent"] == "handoff"
+
+
+def _thread(client, topic="decide me"):
+    return client.post(
+        "/threads",
+        json={"topic": topic, "summary": "a thread to decide"},
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+
+def _message(client, thread_id, details="the call"):
+    return client.post(
+        f"/threads/{thread_id}/messages",
+        json={"author": "matt", "summary": "s", "details": details},
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+
+def test_deciding_marks_the_message_and_locks_the_thread(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    response = client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "dex"},
+    )
+    assert response.status_code == 200
+    decided = response.json()
+    assert decided["decision_message_id"] == message["id"]
+    assert decided["decided_by"] == "dex"
+    assert decided["status"] == "resolved"
+    assert decided["resolved_at"] is not None
+
+
+def test_deciding_with_a_message_from_another_thread_is_rejected(client):
+    thread = _thread(client)
+    other = _thread(client, topic="somewhere else")
+    stray = _message(client, other["id"])
+    response = client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": stray["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 422
+
+
+def test_a_decided_thread_cannot_be_decided_again(client):
+    thread = _thread(client)
+    first = _message(client, thread["id"])
+    second = _message(client, thread["id"], details="second thoughts")
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": first["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": second["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    # Locked is permanent. Superseding is the only way to change a decision, so a
+    # second decision must fail rather than quietly overwrite the first.
+    assert response.status_code == 409
+
+
+def test_a_decide_that_lands_after_another_decide_does_not_overwrite_it(client):
+    thread = _thread(client)
+    first = _message(client, thread["id"])
+    second = _message(client, thread["id"], details="second thoughts")
+    store = main_module.store
+    original_connect = store._connect
+    raced = []
+
+    @contextmanager
+    def connect_with_a_racing_decider():
+        with original_connect() as connection:
+
+            def trace(statement: str) -> None:
+                # Fires on the last read before the write, which is exactly the
+                # window the pre-read guard cannot cover.
+                if raced or "FROM messages WHERE id" not in statement:
+                    return
+                raced.append(True)
+                connection.set_trace_callback(None)
+                with original_connect() as rival:
+                    rival.execute(
+                        "UPDATE threads SET decision_message_id = ?, decided_by = ? WHERE id = ?",
+                        (second["id"], "dex", thread["id"]),
+                    )
+
+            connection.set_trace_callback(trace)
+            try:
+                yield connection
+            finally:
+                connection.set_trace_callback(None)
+
+    store._connect = connect_with_a_racing_decider
+    try:
+        with pytest.raises(ThreadAlreadyDecidedError):
+            store.decide_thread(thread["id"], message_id=first["id"], decided_by="wren")
+    finally:
+        del store._connect
+
+    assert raced == [True]
+    assert store.get_thread(thread["id"]).decision_message_id == second["id"]
+    assert store.get_thread(thread["id"]).decided_by == "dex"
+
+
+def test_resolving_a_decided_thread_is_rejected(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/resolve",
+        json={"resolution_note": "trying to write through the lock"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 409
+    after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    thread_after = after["thread"] if "thread" in after else after
+    # The point is not just the status code: the locked thread's metadata must
+    # be untouched, which is what a bare 409 assertion would miss.
+    assert thread_after["resolution_note"] is None
+    assert thread_after["decision_message_id"] == message["id"]
+
+
+def test_posting_to_a_decided_thread_is_rejected_and_names_the_decision(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "matt", "summary": "s", "details": "one more thing"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code == 409
+    body = response.json()
+    assert body["detail"]["decision_message_id"] == message["id"]
+    assert "supersede" in body["detail"]["message"].lower()
+
+
+def test_a_legacy_resolved_thread_still_accepts_messages(client):
+    thread = _thread(client)
+    _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/resolve",
+        json={"resolution_note": "closed the old way"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "matt", "summary": "s", "details": "still talking"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    assert response.status_code in (200, 201)
+    thread_after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    assert thread_after["thread"]["resolution_note"] == "closed the old way"
+    assert thread_after["thread"]["decision_message_id"] is None
+
+
+def test_a_rejected_message_is_never_persisted(client):
+    thread = _thread(client)
+    message = _message(client, thread["id"])
+    client.post(
+        f"/threads/{thread['id']}/decision",
+        json={"message_id": message["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    before = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "matt", "summary": "s", "details": "should not exist"},
+        headers={"X-Agent-Name": "matt"},
+    )
+    after = client.get(f"/threads/{thread['id']}", headers={"X-Agent-Name": "matt"}).json()
+    assert len(after["messages"]) == len(before["messages"])
+    assert all(m["details"] != "should not exist" for m in after["messages"])
+    assert after["thread"]["message_count"] == before["thread"]["message_count"]
+
+
+def test_a_thread_split_from_a_decision_supersedes_its_parent(client):
+    parent = _thread(client, topic="original call")
+    decision = _message(client, parent["id"], details="we go weekly")
+    client.post(
+        f"/threads/{parent['id']}/decision",
+        json={"message_id": decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    child = client.post(
+        "/threads",
+        json={
+            "topic": "revisiting the rotation",
+            "summary": "weekly is not enough",
+            "parent_thread_id": parent["id"],
+            "source_message_id": decision["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+    lineage = client.get(f"/threads/{parent['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    assert [entry["id"] for entry in lineage["children"]] == [child["id"]]
+    assert lineage["children"][0]["supersedes"] is True
+
+
+def test_a_thread_split_from_an_ordinary_message_is_a_tangent(client):
+    parent = _thread(client, topic="original call")
+    decision = _message(client, parent["id"], details="we go weekly")
+    aside = _message(client, parent["id"], details="unrelated note")
+    client.post(
+        f"/threads/{parent['id']}/decision",
+        json={"message_id": decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    client.post(
+        "/threads",
+        json={
+            "topic": "a tangent",
+            "summary": "not about the decision",
+            "parent_thread_id": parent["id"],
+            "source_message_id": aside["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    )
+
+    lineage = client.get(f"/threads/{parent['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    # A rule that marks every split a supersession is as useless as one that
+    # marks none, so this half matters as much as the one above.
+    assert lineage["children"][0]["supersedes"] is False
+
+
+def test_lineage_returns_the_ancestor_chain_in_root_first_order(client):
+    root = _thread(client, topic="root")
+    root_decision = _message(client, root["id"])
+    client.post(
+        f"/threads/{root['id']}/decision",
+        json={"message_id": root_decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    middle = client.post(
+        "/threads",
+        json={
+            "topic": "middle",
+            "summary": "second",
+            "parent_thread_id": root["id"],
+            "source_message_id": root_decision["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+    middle_decision = _message(client, middle["id"])
+    client.post(
+        f"/threads/{middle['id']}/decision",
+        json={"message_id": middle_decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    leaf = client.post(
+        "/threads",
+        json={
+            "topic": "leaf",
+            "summary": "third",
+            "parent_thread_id": middle["id"],
+            "source_message_id": middle_decision["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+    lineage = client.get(f"/threads/{leaf['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    assert [entry["id"] for entry in lineage["ancestors"]] == [root["id"], middle["id"]]
+    # Every hop in this chain is a genuine supersession, so both ancestor
+    # entries must say so too, not just the child-side entries checked above.
+    assert [entry["supersedes"] for entry in lineage["ancestors"]] == [True, True]
+    assert lineage["children"] == []
+
+
+def test_an_ancestor_link_from_an_ordinary_message_is_a_tangent_not_a_supersession(client):
+    parent = _thread(client, topic="original call")
+    decision = _message(client, parent["id"], details="we go weekly")
+    aside = _message(client, parent["id"], details="unrelated note")
+    client.post(
+        f"/threads/{parent['id']}/decision",
+        json={"message_id": decision["id"]},
+        headers={"X-Agent-Name": "matt"},
+    )
+    child = client.post(
+        "/threads",
+        json={
+            "topic": "a tangent",
+            "summary": "not about the decision",
+            "parent_thread_id": parent["id"],
+            "source_message_id": aside["id"],
+        },
+        headers={"X-Agent-Name": "matt"},
+    ).json()
+
+    # Same fixture as the tangent test above, viewed from the other side of the
+    # link: the child's own lineage must call its one ancestor entry a tangent
+    # too, proving the ancestor-side formula in the negative, not just the
+    # child-side one.
+    lineage = client.get(f"/threads/{child['id']}/lineage", headers={"X-Agent-Name": "matt"}).json()
+    assert [entry["id"] for entry in lineage["ancestors"]] == [parent["id"]]
+    assert lineage["ancestors"][0]["supersedes"] is False

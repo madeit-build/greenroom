@@ -2,7 +2,7 @@ export type WorkflowTone = "mine" | "theirs" | "muted";
 export type DrawerTab = "map" | "session" | "lenses" | "artifacts" | "bridge" | "insights";
 export type ViewMode = "needs-input" | "recent" | "pending" | "resolved" | "archive";
 export type ThemePreference = "system" | "light" | "dark";
-export type DecisionLens = "all" | "decisions" | "open-asks" | "artifacts" | "handoffs";
+export type DecisionLens = "all" | "open-asks" | "artifacts";
 
 export interface SessionConfig {
   default_agent_name: string;
@@ -31,6 +31,8 @@ export interface ThreadRecord {
   source_message_id: string | null;
   resolved_at: string | null;
   resolution_note: string | null;
+  decision_message_id: string | null;
+  decided_by: string | null;
 }
 
 export interface MessageRecord {
@@ -103,6 +105,9 @@ export interface FollowUpContext {
   parentTopic: string;
   sourceMessageId: string;
   sourceMessageLabel: string;
+  // A decided parent rejects new messages, so the split cannot leave a
+  // breadcrumb there. The lineage graph already records the split.
+  parentDecided: boolean;
 }
 
 export interface TimelineMilestone {
@@ -117,6 +122,19 @@ export interface DrawerArtifact {
   value: string;
   author: string;
   createdAt: string;
+}
+
+export interface ThreadLineageEntry {
+  id: string;
+  topic: string;
+  status: string;
+  decision_message_id: string | null;
+  supersedes: boolean;
+}
+
+export interface ThreadLineage {
+  ancestors: ThreadLineageEntry[];
+  children: ThreadLineageEntry[];
 }
 
 export interface ThreadContextLink {

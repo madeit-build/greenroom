@@ -28,6 +28,8 @@ from agent_collab.models import (
     ResolveThreadRequest,
     ThreadCreateRequest,
     ThreadDetail,
+    ThreadLineage,
+    ThreadLineageEntry,
     ThreadMessagesAfterResponse,
     ThreadReadCursorRecord,
     ThreadRecord,
@@ -35,7 +37,7 @@ from agent_collab.models import (
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
-from agent_collab.store import InvalidThreadReferenceError
+from agent_collab.store import InvalidThreadReferenceError, ThreadAlreadyDecidedError
 
 
 class PostgresCollaborationStore:
@@ -254,6 +256,18 @@ class PostgresCollaborationStore:
                     ADD COLUMN IF NOT EXISTS last_message_author TEXT
                     """
                 )
+                cursor.execute(
+                    """
+                    ALTER TABLE threads
+                    ADD COLUMN IF NOT EXISTS decision_message_id TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE threads
+                    ADD COLUMN IF NOT EXISTS decided_by TEXT
+                    """
+                )
             connection.commit()
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
@@ -385,6 +399,37 @@ class PostgresCollaborationStore:
                 rows = cursor.fetchall()
         return [self._row_to_thread(row) for row in rows]
 
+    def get_thread(self, thread_id: str) -> ThreadRecord | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        threads.*,
+                        (
+                            SELECT COALESCE(messages.summary, '') || CHR(10) || COALESCE(messages.details, '') || CHR(10) || COALESCE(messages.action_requested, '')
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                            ORDER BY messages.created_at DESC
+                            LIMIT 1
+                        ) AS latest_message_text,
+                        EXISTS(
+                            SELECT 1
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                              AND messages.action_requested IS NOT NULL
+                              AND BTRIM(messages.action_requested) != ''
+                        ) AS has_action_requested
+                    FROM threads
+                    WHERE id = %s
+                    """,
+                    (thread_id,),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            return None
+        return self._row_to_thread(row)
+
     def get_thread_detail(self, thread_id: str) -> ThreadDetail | None:
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -423,6 +468,69 @@ class PostgresCollaborationStore:
             thread=self._row_to_thread(thread_row),
             messages=[self._row_to_message(row) for row in message_rows],
         )
+
+    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, topic, status, parent_thread_id, source_message_id, decision_message_id"
+                    " FROM threads WHERE id = %s",
+                    (thread_id,),
+                )
+                current = cursor.fetchone()
+                if current is None:
+                    return None
+
+                ancestors: list[ThreadLineageEntry] = []
+                seen = {thread_id}
+                walker = current
+                while walker["parent_thread_id"]:
+                    cursor.execute(
+                        "SELECT id, topic, status, parent_thread_id, source_message_id, decision_message_id"
+                        " FROM threads WHERE id = %s",
+                        (walker["parent_thread_id"],),
+                    )
+                    parent = cursor.fetchone()
+                    # A cycle is impossible through the UI, but a traversal that
+                    # assumes so hangs the request rather than returning wrong data.
+                    if parent is None or parent["id"] in seen:
+                        break
+                    seen.add(parent["id"])
+                    ancestors.append(
+                        ThreadLineageEntry(
+                            id=parent["id"],
+                            topic=parent["topic"],
+                            status=parent["status"],
+                            decision_message_id=parent["decision_message_id"],
+                            supersedes=bool(
+                                walker["source_message_id"]
+                                and walker["source_message_id"] == parent["decision_message_id"]
+                            ),
+                        )
+                    )
+                    walker = parent
+                ancestors.reverse()
+
+                cursor.execute(
+                    "SELECT id, topic, status, source_message_id, decision_message_id"
+                    " FROM threads WHERE parent_thread_id = %s ORDER BY created_at",
+                    (thread_id,),
+                )
+                child_rows = cursor.fetchall()
+                children = [
+                    ThreadLineageEntry(
+                        id=row["id"],
+                        topic=row["topic"],
+                        status=row["status"],
+                        decision_message_id=row["decision_message_id"],
+                        supersedes=bool(
+                            row["source_message_id"]
+                            and row["source_message_id"] == current["decision_message_id"]
+                        ),
+                    )
+                    for row in child_rows
+                ]
+        return ThreadLineage(ancestors=ancestors, children=children)
 
     def add_message(
         self,
@@ -499,6 +607,78 @@ class PostgresCollaborationStore:
                 if updated_row is None:
                     connection.rollback()
                     return None
+                cursor.execute(
+                    """
+                    UPDATE agent_attention
+                    SET cleared_at = %s
+                    WHERE thread_id = %s
+                      AND cleared_at IS NULL
+                    """,
+                    (now, thread_id),
+                )
+                cursor.execute(
+                    """
+                    SELECT
+                        threads.*,
+                        EXISTS(
+                            SELECT 1
+                            FROM messages
+                            WHERE messages.thread_id = threads.id
+                              AND messages.action_requested IS NOT NULL
+                              AND BTRIM(messages.action_requested) != ''
+                        ) AS has_action_requested
+                    FROM threads
+                    WHERE id = %s
+                    """,
+                    (thread_id,),
+                )
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_thread(row)
+
+    def decide_thread(
+        self,
+        thread_id: str,
+        *,
+        message_id: str,
+        decided_by: MessageAuthor,
+    ) -> ThreadRecord | None:
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT decision_message_id FROM threads WHERE id = %s",
+                    (thread_id,),
+                )
+                thread_row = cursor.fetchone()
+                if thread_row is None:
+                    connection.rollback()
+                    return None
+                if thread_row["decision_message_id"]:
+                    connection.rollback()
+                    raise ThreadAlreadyDecidedError("Thread is already decided.")
+                cursor.execute(
+                    "SELECT id FROM messages WHERE id = %s AND thread_id = %s",
+                    (message_id, thread_id),
+                )
+                if cursor.fetchone() is None:
+                    connection.rollback()
+                    raise InvalidThreadReferenceError("message_id does not belong to this thread.")
+                # The read above catches the common case, but only a conditional
+                # write makes "locked is permanent" hold against a concurrent decide.
+                cursor.execute(
+                    """
+                    UPDATE threads
+                    SET status = 'resolved', updated_at = %s, resolved_at = %s,
+                        decision_message_id = %s, decided_by = %s
+                    WHERE id = %s AND decision_message_id IS NULL
+                    RETURNING *
+                    """,
+                    (now, now, message_id, decided_by, thread_id),
+                )
+                if cursor.fetchone() is None:
+                    connection.rollback()
+                    raise ThreadAlreadyDecidedError("Thread is already decided.")
                 cursor.execute(
                     """
                     UPDATE agent_attention
@@ -1086,6 +1266,8 @@ class PostgresCollaborationStore:
             source_message_id=row.get("source_message_id"),
             resolved_at=row["resolved_at"],
             resolution_note=row["resolution_note"],
+            decision_message_id=row.get("decision_message_id"),
+            decided_by=row.get("decided_by"),
         )
 
     @staticmethod

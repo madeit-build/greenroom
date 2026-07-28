@@ -70,3 +70,12 @@ test("thread.resolved invalidates threads and current thread", () => {
   expect(invalidate).toHaveBeenCalledWith(["threads"]);
   expect(invalidate).toHaveBeenCalledWith(["thread", "T1"]);
 });
+
+test.each(["thread.resolved", "thread.changed"])("%s invalidates the current thread's lineage", (type) => {
+  const invalidate = vi.fn();
+  handleLiveMessage(
+    { type },
+    { invalidate, currentThreadId: "T1", agentName: "wren", bumpUnread: vi.fn(), setTarget: vi.fn(), onDeliveryChanged: vi.fn() },
+  );
+  expect(invalidate).toHaveBeenCalledWith(["thread-lineage", "T1"]);
+});

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi, beforeEach } from "vitest";
-import { apiFetch } from "./client";
+import { ApiError, apiFetch } from "./client";
 
 describe("apiFetch", () => {
   beforeEach(() => vi.restoreAllMocks());
@@ -28,5 +28,27 @@ describe("apiFetch", () => {
       new Response(JSON.stringify({ detail: "" }), { status: 500 }),
     ));
     await expect(apiFetch("/threads")).rejects.toThrow("Request failed: 500");
+  });
+
+  test("uses a structured detail's message and keeps the rest of the payload reachable", async () => {
+    const detail = { message: "Thread is decided.", decision_message_id: "m_7" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail }), { status: 409 }),
+    ));
+
+    const error = await apiFetch("/threads/t1/messages").catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    // Stringifying the object gives the user "[object Object]" and drops the id.
+    expect((error as ApiError).message).toBe("Thread is decided.");
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).detail).toEqual(detail);
+  });
+
+  test("falls back to a status message when a structured detail has no message", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: { decision_message_id: "m_7" } }), { status: 409 }),
+    ));
+    await expect(apiFetch("/threads")).rejects.toThrow("Request failed: 409");
   });
 });
