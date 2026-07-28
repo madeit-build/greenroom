@@ -156,7 +156,7 @@ npm run codex-rpc:runtime
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/mattdeclercq/code/codex/agent-collab/ts-sdk-repro/scripts/run-codex.sh"
+command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run-codex.sh"
 args = []
 ```
 
@@ -167,7 +167,7 @@ Matching Wren/Claude shape:
   "mcpServers": {
     "agent-collab": {
       "type": "stdio",
-      "command": "/Users/mattdeclercq/code/codex/agent-collab/ts-sdk-repro/scripts/run-wren.sh",
+      "command": "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run-wren.sh",
       "args": [],
       "env": {}
     }
@@ -272,7 +272,7 @@ Snapshot example:
   "session_id": "session-wren-1",
   "started_at": 1775593641000,
   "session_state": "active",
-  "cwd": "/Users/mattdeclercq/code/codex",
+  "cwd": "/Users/matt/code/codex",
   "transcript_path": "/tmp/wren-transcript.jsonl",
   "approval_state": "idle"
 }
@@ -349,7 +349,7 @@ the `Claude Code shape` and `Claude Code runtime` paths above:
   "session_id": "session-wren-1",
   "started_at": 1775593641000,
   "session_state": "active",
-  "cwd": "/Users/mattdeclercq/code/codex",
+  "cwd": "/Users/matt/code/codex",
   "pid": 4242,
   "transcript_path": "/Users/matt/.claude/projects/-Users-matt-code-codex/session-wren-1.jsonl"
 }

@@ -326,7 +326,7 @@ Example Codex MCP config:
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/mattdeclercq/code/codex/agent-collab/ts-sdk-repro/scripts/run-codex.sh"
+command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run-codex.sh"
 args = []
 ```
 

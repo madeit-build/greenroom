@@ -121,9 +121,9 @@ Example metadata blob:
   "client": "codex-tui",
   "pid": 65814,
   "tty": "/dev/ttys000",
-  "cwd": "/Users/mattdeclercq/code/codex",
+  "cwd": ".",
   "thread_id": "019d43db-66af-7f82-aab3-a209770e3bbb",
-  "rollout_path": "/Users/mattdeclercq/.codex/sessions/2026/03/31/rollout-2026-03-31T07-25-45-019d43db-66af-7f82-aab3-a209770e3bbb.jsonl",
+  "rollout_path": "~/.codex/sessions/2026/03/31/rollout-2026-03-31T07-25-45-019d43db-66af-7f82-aab3-a209770e3bbb.jsonl",
   "model": "gpt-5.4",
   "reasoning_effort": "medium",
   "capabilities": [
@@ -649,7 +649,7 @@ The Wren-side contract should start more conservatively than `codex-rpc`.
     "session_topology": "sealed-local-cli",
     "session_id": "session-wren-1",
     "approval_state": "idle",
-    "cwd": "/Users/mattdeclercq/code/codex"
+    "cwd": "."
   }
 }
 ```
