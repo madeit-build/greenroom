@@ -307,6 +307,16 @@ class CollaborationStore:
                     renamed_at TEXT,
                     last_seen_slot TEXT
                 );
+
+                -- This depends on nothing the migration does (only the table
+                -- above), and it must exist before `_ensure_columns` runs:
+                -- without it, two processes racing to migrate the same
+                -- legacy database could both insert the same display_name,
+                -- leaving duplicate rows that permanently break every
+                -- future INSERT INTO identities with an unrecoverable
+                -- IntegrityError.
+                CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
+                ON identities(display_name);
                 """
             )
 
@@ -337,9 +347,6 @@ class CollaborationStore:
 
                 CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
                 ON agent_attention(agent_handle, created_at DESC);
-
-                CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
-                ON identities(display_name);
                 """
             )
 
@@ -522,6 +529,10 @@ class CollaborationStore:
             return
 
         # Collect every name the old schema knows, before anything is renamed.
+        # `created_by` and `decided_by` are display snapshots too, like
+        # `last_message_author`: an agent that only ever opened or decided a
+        # thread still needs an identity minted for it, even though neither
+        # column has a handle column of its own to rewrite into.
         names: set[str] = set()
         for table in self._ROUTING_TABLES:
             if "agent_name" in columns(table):
@@ -538,6 +549,16 @@ class CollaborationStore:
         names.update(
             row[0].strip().lower()
             for row in connection.execute("SELECT DISTINCT last_message_author FROM threads")
+            if row[0]
+        )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT created_by FROM threads")
+            if row[0]
+        )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT decided_by FROM threads")
             if row[0]
         )
         names.discard("")
@@ -565,33 +586,65 @@ class CollaborationStore:
         # Display snapshots gain a handle beside them. `author` and
         # `author_avatar` are never touched: they record what was rendered at
         # the time of writing, and a rename must not revise them.
+        #
+        # Rewrites below match on the RAW value, not on `LOWER(TRIM(...))` in
+        # SQL: SQLite's `LOWER()` is ASCII-only (`LOWER('Émile')` stays
+        # `'Émile'`) while Python's `.lower()` is not, Postgres's `LOWER()`
+        # IS locale-aware (so the two stores would silently disagree with
+        # each other on identical data), and SQL `TRIM` strips only U+0020
+        # while Python's `.strip()` also strips `\t\n\r\f\v`. Normalizing
+        # once in Python and matching the raw value avoids all of that —
+        # do not "simplify" this back to a SQL-side `LOWER(TRIM(...))`
+        # comparison.
         if "author_handle" not in message_columns:
             connection.execute("ALTER TABLE messages ADD COLUMN author_handle TEXT")
         if "last_message_author_handle" not in thread_columns:
             connection.execute(
                 "ALTER TABLE threads ADD COLUMN last_message_author_handle TEXT"
             )
-        for name, handle in handle_by_name.items():
+        raw_authors = [
+            row[0]
+            for row in connection.execute("SELECT DISTINCT author FROM messages")
+            if row[0]
+        ]
+        for raw in raw_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
             connection.execute(
-                "UPDATE messages SET author_handle = ? WHERE LOWER(TRIM(author)) = ?",
-                (handle, name),
+                "UPDATE messages SET author_handle = ? WHERE author = ?",
+                (handle, raw),
             )
+        raw_last_message_authors = [
+            row[0]
+            for row in connection.execute("SELECT DISTINCT last_message_author FROM threads")
+            if row[0]
+        ]
+        for raw in raw_last_message_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
             connection.execute(
-                """
-                UPDATE threads SET last_message_author_handle = ?
-                WHERE LOWER(TRIM(last_message_author)) = ?
-                """,
-                (handle, name),
+                "UPDATE threads SET last_message_author_handle = ? WHERE last_message_author = ?",
+                (handle, raw),
             )
 
         # Routing tables are rewritten in place, then the column is renamed.
         for table in self._ROUTING_TABLES:
             if "agent_name" not in columns(table):
                 continue
-            for name, handle in handle_by_name.items():
+            raw_values = [
+                row[0]
+                for row in connection.execute(f"SELECT DISTINCT agent_name FROM {table}")
+                if row[0]
+            ]
+            for raw in raw_values:
+                handle = handle_by_name.get(raw.strip().lower())
+                if handle is None:
+                    continue
                 connection.execute(
-                    f"UPDATE {table} SET agent_name = ? WHERE LOWER(TRIM(agent_name)) = ?",
-                    (handle, name),
+                    f"UPDATE {table} SET agent_name = ? WHERE agent_name = ?",
+                    (handle, raw),
                 )
             connection.execute(
                 f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle"

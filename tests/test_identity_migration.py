@@ -154,13 +154,132 @@ def test_the_display_snapshot_is_left_exactly_as_written(tmp_path: Path) -> None
     assert avatar == "🪡"
 
 
+def snapshot_migrated_state(db_path: Path) -> dict[str, object]:
+    """Every row the migration could plausibly touch a second time, ordered
+    deterministically so two snapshots can be compared for byte-for-byte
+    equality."""
+    connection = sqlite3.connect(db_path)
+    try:
+        return {
+            "presence": connection.execute(
+                "SELECT * FROM presence ORDER BY agent_handle, client_type"
+            ).fetchall(),
+            "agent_hosts": connection.execute(
+                "SELECT * FROM agent_hosts ORDER BY agent_handle, host_id"
+            ).fetchall(),
+            "thread_read_cursors": connection.execute(
+                "SELECT * FROM thread_read_cursors ORDER BY thread_id, agent_handle"
+            ).fetchall(),
+            "agent_deliveries": connection.execute(
+                "SELECT * FROM agent_deliveries ORDER BY id"
+            ).fetchall(),
+            "agent_attention": connection.execute(
+                "SELECT * FROM agent_attention ORDER BY id"
+            ).fetchall(),
+            "messages": connection.execute("SELECT * FROM messages ORDER BY id").fetchall(),
+            "identity_count": connection.execute("SELECT COUNT(*) FROM identities").fetchone()[0],
+        }
+    finally:
+        connection.close()
+
+
 def test_migration_is_idempotent(tmp_path: Path) -> None:
     db_path = tmp_path / "agent-collab.sqlite3"
     seed_pre_migration_database(db_path)
 
     CollaborationStore(db_path)
-    first = {i.handle for i in CollaborationStore(db_path).list_identities()}
+    first = snapshot_migrated_state(db_path)
+
     CollaborationStore(db_path)
-    second = {i.handle for i in CollaborationStore(db_path).list_identities()}
+    second = snapshot_migrated_state(db_path)
 
     assert first == second
+
+
+def seed_pre_migration_database_with_agent_name(db_path: Path, raw_name: str) -> None:
+    """A minimal pre-migration database with a single presence row under a
+    caller-supplied raw `agent_name`, to exercise the raw-value matching the
+    migration relies on: names that SQL's `LOWER(TRIM(...))` and Python's
+    `.strip().lower()` disagree about.
+    """
+    connection = sqlite3.connect(db_path)
+    connection.executescript(
+        """
+        CREATE TABLE threads (
+            id TEXT PRIMARY KEY, topic TEXT NOT NULL, summary TEXT NOT NULL,
+            created_by TEXT NOT NULL, repo TEXT, branch TEXT,
+            tags_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            latest_message_at TEXT, last_message_author TEXT,
+            message_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE messages (
+            id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, author TEXT NOT NULL,
+            author_avatar TEXT, summary TEXT NOT NULL, details TEXT,
+            artifacts_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+        );
+        CREATE TABLE presence (
+            agent_name TEXT NOT NULL, client_type TEXT NOT NULL, avatar TEXT,
+            current_repo TEXT, current_branch TEXT, last_seen_at TEXT NOT NULL,
+            PRIMARY KEY(agent_name, client_type)
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO presence VALUES (?, 'mcp', NULL, NULL, NULL, '2026-01-01')",
+        (raw_name,),
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_migration_maps_a_non_ascii_uppercase_name_end_to_end(tmp_path: Path) -> None:
+    db_path = tmp_path / "agent-collab.sqlite3"
+    seed_pre_migration_database_with_agent_name(db_path, "Émile")
+
+    store = CollaborationStore(db_path)
+
+    identity = store.get_identity_by_display_name("émile")
+    assert identity is not None
+
+    connection = sqlite3.connect(db_path)
+    try:
+        assert connection.execute("SELECT agent_handle FROM presence").fetchone()[0] == identity.handle
+    finally:
+        connection.close()
+
+
+def test_migration_maps_a_name_with_trailing_whitespace(tmp_path: Path) -> None:
+    db_path = tmp_path / "agent-collab.sqlite3"
+    seed_pre_migration_database_with_agent_name(db_path, "wren\n")
+
+    store = CollaborationStore(db_path)
+
+    identity = store.get_identity_by_display_name("wren")
+    assert identity is not None
+
+    connection = sqlite3.connect(db_path)
+    try:
+        assert connection.execute("SELECT agent_handle FROM presence").fetchone()[0] == identity.handle
+    finally:
+        connection.close()
+
+
+def test_migration_mints_an_identity_for_a_thread_creator_with_no_other_trace(tmp_path: Path) -> None:
+    db_path = tmp_path / "agent-collab.sqlite3"
+    seed_pre_migration_database(db_path)
+
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        """
+        INSERT INTO threads VALUES
+            ('t2','Other topic','Other summary','opener',NULL,NULL,'[]','open',
+             '2026-01-01','2026-01-01',NULL,NULL,0)
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    store = CollaborationStore(db_path)
+
+    assert store.get_identity_by_display_name("opener") is not None

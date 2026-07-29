@@ -201,6 +201,18 @@ class PostgresCollaborationStore:
                     )
                     """
                 )
+                # This depends on nothing the migration does (only the table
+                # above), and it must exist before `_migrate_to_identity_handles`
+                # runs: without it, two processes racing to migrate the same
+                # legacy database could both insert the same display_name,
+                # leaving duplicate rows that permanently break every future
+                # INSERT INTO identities with an unrecoverable IntegrityError.
+                cursor.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
+                    ON identities(display_name)
+                    """
+                )
                 cursor.execute(
                     """
                     ALTER TABLE agent_deliveries
@@ -306,12 +318,6 @@ class PostgresCollaborationStore:
                     ON agent_attention(agent_handle, created_at DESC)
                     """
                 )
-                cursor.execute(
-                    """
-                    CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
-                    ON identities(display_name)
-                    """
-                )
             connection.commit()
 
     def _migrate_to_identity_handles(self, cursor: psycopg.Cursor[Any]) -> None:
@@ -333,6 +339,10 @@ class PostgresCollaborationStore:
             return
 
         # Collect every name the old schema knows, before anything is renamed.
+        # `created_by` and `decided_by` are display snapshots too, like
+        # `last_message_author`: an agent that only ever opened or decided a
+        # thread still needs an identity minted for it, even though neither
+        # column has a handle column of its own to rewrite into.
         names: set[str] = set()
         for table in self._ROUTING_TABLES:
             if "agent_name" in columns(table):
@@ -348,6 +358,10 @@ class PostgresCollaborationStore:
             for row in cursor.fetchall()
             if row["last_message_author"]
         )
+        cursor.execute("SELECT DISTINCT created_by FROM threads")
+        names.update(row["created_by"].strip().lower() for row in cursor.fetchall() if row["created_by"])
+        cursor.execute("SELECT DISTINCT decided_by FROM threads")
+        names.update(row["decided_by"].strip().lower() for row in cursor.fetchall() if row["decided_by"])
         names.discard("")
 
         handle_by_name: dict[str, str] = {}
@@ -372,31 +386,56 @@ class PostgresCollaborationStore:
         # Display snapshots gain a handle beside them. `author` and
         # `author_avatar` are never touched: they record what was rendered at
         # the time of writing, and a rename must not revise them.
+        #
+        # Rewrites below match on the RAW value, not on `LOWER(TRIM(...))` in
+        # SQL: SQLite's `LOWER()` is ASCII-only (`LOWER('Émile')` stays
+        # `'Émile'`) while Python's `.lower()` is not, Postgres's `LOWER()`
+        # IS locale-aware (so the two stores would silently disagree with
+        # each other on identical data), and SQL `TRIM` strips only U+0020
+        # while Python's `.strip()` also strips `\t\n\r\f\v`. Normalizing
+        # once in Python and matching the raw value avoids all of that —
+        # do not "simplify" this back to a SQL-side `LOWER(TRIM(...))`
+        # comparison.
         if "author_handle" not in message_columns:
             cursor.execute("ALTER TABLE messages ADD COLUMN author_handle TEXT")
         if "last_message_author_handle" not in thread_columns:
             cursor.execute("ALTER TABLE threads ADD COLUMN last_message_author_handle TEXT")
-        for name, handle in handle_by_name.items():
+        cursor.execute("SELECT DISTINCT author FROM messages")
+        raw_authors = [row["author"] for row in cursor.fetchall() if row["author"]]
+        for raw in raw_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
             cursor.execute(
-                "UPDATE messages SET author_handle = %s WHERE LOWER(TRIM(author)) = %s",
-                (handle, name),
+                "UPDATE messages SET author_handle = %s WHERE author = %s",
+                (handle, raw),
             )
+        cursor.execute("SELECT DISTINCT last_message_author FROM threads")
+        raw_last_message_authors = [
+            row["last_message_author"] for row in cursor.fetchall() if row["last_message_author"]
+        ]
+        for raw in raw_last_message_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
             cursor.execute(
-                """
-                UPDATE threads SET last_message_author_handle = %s
-                WHERE LOWER(TRIM(last_message_author)) = %s
-                """,
-                (handle, name),
+                "UPDATE threads SET last_message_author_handle = %s WHERE last_message_author = %s",
+                (handle, raw),
             )
 
         # Routing tables are rewritten in place, then the column is renamed.
         for table in self._ROUTING_TABLES:
             if "agent_name" not in columns(table):
                 continue
-            for name, handle in handle_by_name.items():
+            cursor.execute(f"SELECT DISTINCT agent_name FROM {table}")
+            raw_values = [row["agent_name"] for row in cursor.fetchall() if row["agent_name"]]
+            for raw in raw_values:
+                handle = handle_by_name.get(raw.strip().lower())
+                if handle is None:
+                    continue
                 cursor.execute(
-                    f"UPDATE {table} SET agent_name = %s WHERE LOWER(TRIM(agent_name)) = %s",
-                    (handle, name),
+                    f"UPDATE {table} SET agent_name = %s WHERE agent_name = %s",
+                    (handle, raw),
                 )
             cursor.execute(f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle")
 
