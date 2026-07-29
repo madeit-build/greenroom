@@ -18,6 +18,7 @@ from agent_collab.models import (
     HostHeartbeatRequest,
     HostRegistrationRecord,
     HydratedTurnResponse,
+    IdentityRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -36,8 +37,9 @@ from agent_collab.models import (
     default_avatar_for_agent,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
+from agent_collab.identity import new_handle, normalize_avatar, normalize_display_name
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
-from agent_collab.store import InvalidThreadReferenceError, ThreadAlreadyDecidedError
+from agent_collab.store import DisplayNameTakenError, InvalidThreadReferenceError, ThreadAlreadyDecidedError
 
 
 class PostgresCollaborationStore:
@@ -266,6 +268,25 @@ class PostgresCollaborationStore:
                     """
                     ALTER TABLE threads
                     ADD COLUMN IF NOT EXISTS decided_by TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS identities (
+                        handle TEXT PRIMARY KEY,
+                        display_name TEXT NOT NULL,
+                        avatar TEXT,
+                        provisional BOOLEAN NOT NULL DEFAULT FALSE,
+                        created_at TEXT NOT NULL,
+                        renamed_at TEXT,
+                        last_seen_slot TEXT
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
+                    ON identities(display_name)
                     """
                 )
             connection.commit()
@@ -1431,3 +1452,115 @@ class PostgresCollaborationStore:
             last_seen_at=last_seen_at,
             status=status,
         )
+
+    @staticmethod
+    def _row_to_identity(row: dict[str, Any]) -> IdentityRecord:
+        return IdentityRecord(
+            handle=row["handle"],
+            display_name=row["display_name"],
+            avatar=row["avatar"],
+            provisional=bool(row["provisional"]),
+            created_at=row["created_at"],
+            renamed_at=row["renamed_at"],
+            last_seen_slot=row["last_seen_slot"],
+        )
+
+    def mint_identity(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> IdentityRecord:
+        handle = new_handle()
+        # A provisional identity still needs a name, because it is live and
+        # addressable from the moment it is minted. Deriving it from the handle
+        # guarantees uniqueness without a retry loop; plan 2 replaces this with
+        # a pleasant proposed name.
+        name = normalize_display_name(display_name) if display_name else f"agent-{handle[4:12]}"
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM identities WHERE display_name = %s", (name,))
+                existing = cursor.fetchone()
+                if existing is not None:
+                    raise DisplayNameTakenError(self._row_to_identity(existing))
+                try:
+                    cursor.execute(
+                        """
+                        INSERT INTO identities
+                            (handle, display_name, avatar, provisional, created_at)
+                        VALUES (%s, %s, %s, %s, %s)
+                        """,
+                        (handle, name, normalize_avatar(avatar), provisional, now),
+                    )
+                except psycopg.errors.UniqueViolation as error:
+                    connection.rollback()
+                    cursor.execute("SELECT * FROM identities WHERE display_name = %s", (name,))
+                    holder = cursor.fetchone()
+                    if holder is None:
+                        raise
+                    raise DisplayNameTakenError(self._row_to_identity(holder)) from error
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (handle,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_identity(row)
+
+    def get_identity(self, handle: str) -> IdentityRecord | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (handle,))
+                row = cursor.fetchone()
+        return self._row_to_identity(row) if row is not None else None
+
+    def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT * FROM identities WHERE display_name = %s",
+                    (display_name.strip().lower(),),
+                )
+                row = cursor.fetchone()
+        return self._row_to_identity(row) if row is not None else None
+
+    def list_identities(self) -> list[IdentityRecord]:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM identities ORDER BY created_at ASC")
+                rows = cursor.fetchall()
+        return [self._row_to_identity(row) for row in rows]
+
+    def claim_display_name(
+        self,
+        handle: str,
+        *,
+        display_name: str,
+        avatar: str | None,
+    ) -> IdentityRecord:
+        name = normalize_display_name(display_name)
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM identities WHERE display_name = %s", (name,))
+                holder = cursor.fetchone()
+                if holder is not None and holder["handle"] != handle:
+                    raise DisplayNameTakenError(self._row_to_identity(holder))
+                cursor.execute("SELECT 1 FROM identities WHERE handle = %s", (handle,))
+                target = cursor.fetchone()
+                if target is None:
+                    raise LookupError(f"Unknown identity {handle}.")
+                cursor.execute(
+                    """
+                    UPDATE identities
+                    SET display_name = %s,
+                        avatar = COALESCE(%s, avatar),
+                        provisional = FALSE,
+                        renamed_at = %s
+                    WHERE handle = %s
+                    """,
+                    (name, normalize_avatar(avatar), now, handle),
+                )
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (handle,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_identity(row)
