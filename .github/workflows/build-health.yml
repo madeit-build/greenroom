@@ -20,6 +20,12 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
+      # `uv sync --frozen` below installs the lock as-is and never compares it to
+      # pyproject.toml, so a version bump that misses uv.lock stays invisible.
+      # That is exactly how the lock drifted across four releases (0.2.1-0.4.0).
+      # This step is the alarm: it fails when the two disagree.
+      - name: Check uv.lock is in sync with pyproject.toml
+        run: uv lock --check
       - name: Sync dependencies
         run: uv sync --frozen
       - name: Run tests
