@@ -1339,7 +1339,8 @@ class CollaborationStore:
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
 
     def known_display_name_handles(self) -> dict[str, str]:
-        return {identity.display_name: identity.handle for identity in self.list_identities()}
+        with self._connect() as connection:
+            return self._known_display_name_handles(connection)
 
     def enqueue_agent_notification(
         self,
@@ -1633,6 +1634,12 @@ class CollaborationStore:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
 
+    def _known_display_name_handles(self, connection: sqlite3.Connection) -> dict[str, str]:
+        return {
+            row["display_name"]: row["handle"]
+            for row in connection.execute("SELECT display_name, handle FROM identities").fetchall()
+        }
+
     @staticmethod
     def _row_to_host(row: sqlite3.Row, *, cutoff: float) -> HostRegistrationRecord:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
@@ -1698,7 +1705,7 @@ class CollaborationStore:
             author_handle=message.author,
             mentions=mentions,
             has_broadcast=has_broadcast,
-            handle_by_display_name=self.known_display_name_handles(),
+            handle_by_display_name=self._known_display_name_handles(connection),
         )
         for agent_name, reason in targets.items():
             connection.execute(
