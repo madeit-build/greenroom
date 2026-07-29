@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.4.0...agent-collab-v0.4.1) (2026-07-29)
+
+
+### Bug Fixes
+
+* **release:** make the uv.lock version bump actually apply ([#79](https://github.com/Made-I-T/agent-collab/issues/79)) ([ce61a39](https://github.com/Made-I-T/agent-collab/commit/ce61a391dadc16da661937424fc6d5e6d1e08291))
+
 ## [0.4.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.3.0...agent-collab-v0.4.0) (2026-07-28)
 
 
