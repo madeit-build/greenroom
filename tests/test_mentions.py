@@ -39,7 +39,7 @@ def test_broadcast_reaches_every_identity_except_the_author() -> None:
     assert targets == {ROSTER["wren"]: ATTENTION_REASON_BROADCAST_MENTION}
 
 
-def test_an_author_never_notifies_itself() -> None:
+def test_broadcast_reaches_the_other_identity_and_never_the_author() -> None:
     # Deviation from the brief: with the shared two-entry ROSTER, broadcast still
     # reaches dex (the non-author identity) even though wren's self-mention is
     # excluded. The brief's literal assertion (`== {}`) contradicts its own
@@ -52,6 +52,20 @@ def test_an_author_never_notifies_itself() -> None:
         handle_by_display_name=ROSTER,
     )
     assert targets == {ROSTER["dex"]: ATTENTION_REASON_BROADCAST_MENTION}
+
+
+def test_an_author_never_notifies_itself() -> None:
+    # Roster of one, so the only handle the resolver could possibly return is
+    # the author's own. Isolating it this way means a regression in
+    # self-exclusion fails THIS test and nothing else.
+    solo = {"wren": ROSTER["wren"]}
+    targets = resolve_attention_targets(
+        author_handle=ROSTER["wren"],
+        mentions=["wren"],
+        has_broadcast=True,
+        handle_by_display_name=solo,
+    )
+    assert targets == {}
 
 
 def test_a_targeted_mention_outranks_a_broadcast() -> None:
