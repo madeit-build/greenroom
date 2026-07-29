@@ -189,6 +189,12 @@ class CollaborationStore:
 
     def _initialize(self) -> None:
         with self._connect() as connection:
+            # Tables are created first, using the final (post-migration)
+            # column names throughout. `_ensure_columns` then runs before any
+            # index is created: on a fresh database every routing table
+            # already has `agent_handle` and the migration is a no-op; on a
+            # database carrying the old `agent_name` shape, this is the step
+            # that renames the column before an index tries to reference it.
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS threads (
@@ -204,6 +210,7 @@ class CollaborationStore:
                     updated_at TEXT NOT NULL,
                     latest_message_at TEXT,
                     last_message_author TEXT,
+                    last_message_author_handle TEXT,
                     message_count INTEGER NOT NULL DEFAULT 0,
                     parent_thread_id TEXT,
                     source_message_id TEXT,
@@ -217,6 +224,7 @@ class CollaborationStore:
                     thread_id TEXT NOT NULL,
                     author TEXT NOT NULL,
                     author_avatar TEXT,
+                    author_handle TEXT,
                     summary TEXT NOT NULL,
                     details TEXT NOT NULL,
                     action_requested TEXT,
@@ -226,42 +234,27 @@ class CollaborationStore:
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 );
 
-                CREATE INDEX IF NOT EXISTS messages_thread_created_idx
-                ON messages(thread_id, created_at);
-
-                CREATE INDEX IF NOT EXISTS threads_status_updated_idx
-                ON threads(status, updated_at DESC);
-
-                CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
-                ON threads(repo, branch, updated_at DESC);
-
                 CREATE TABLE IF NOT EXISTS thread_read_cursors (
                     thread_id TEXT NOT NULL,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     last_read_message_id TEXT,
                     last_read_at TEXT NOT NULL,
-                    PRIMARY KEY(thread_id, agent_name),
+                    PRIMARY KEY(thread_id, agent_handle),
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 );
 
-                CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
-                ON thread_read_cursors(agent_name, last_read_at DESC);
-
                 CREATE TABLE IF NOT EXISTS presence (
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     client_type TEXT NOT NULL,
                     current_repo TEXT,
                     current_branch TEXT,
                     avatar TEXT,
                     last_seen_at TEXT NOT NULL,
-                    PRIMARY KEY(agent_name, client_type)
+                    PRIMARY KEY(agent_handle, client_type)
                 );
 
-                CREATE INDEX IF NOT EXISTS presence_last_seen_idx
-                ON presence(last_seen_at DESC);
-
                 CREATE TABLE IF NOT EXISTS agent_hosts (
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     display_name TEXT,
@@ -269,15 +262,12 @@ class CollaborationStore:
                     metadata_json TEXT NOT NULL,
                     priority INTEGER NOT NULL DEFAULT 100,
                     last_seen_at TEXT NOT NULL,
-                    PRIMARY KEY(agent_name, host_id)
+                    PRIMARY KEY(agent_handle, host_id)
                 );
-
-                CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
-                ON agent_hosts(agent_name, last_seen_at DESC);
 
                 CREATE TABLE IF NOT EXISTS agent_deliveries (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -295,12 +285,9 @@ class CollaborationStore:
                     acknowledged_at TEXT
                 );
 
-                CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
-                ON agent_deliveries(agent_name, status, created_at DESC);
-
                 CREATE TABLE IF NOT EXISTS agent_attention (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     thread_id TEXT NOT NULL,
                     message_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -311,9 +298,6 @@ class CollaborationStore:
                     FOREIGN KEY(message_id) REFERENCES messages(id)
                 );
 
-                CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
-                ON agent_attention(agent_name, created_at DESC);
-
                 CREATE TABLE IF NOT EXISTS identities (
                     handle TEXT PRIMARY KEY,
                     display_name TEXT NOT NULL,
@@ -323,6 +307,37 @@ class CollaborationStore:
                     renamed_at TEXT,
                     last_seen_slot TEXT
                 );
+                """
+            )
+
+            self._ensure_columns(connection)
+
+            connection.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS messages_thread_created_idx
+                ON messages(thread_id, created_at);
+
+                CREATE INDEX IF NOT EXISTS threads_status_updated_idx
+                ON threads(status, updated_at DESC);
+
+                CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
+                ON threads(repo, branch, updated_at DESC);
+
+                CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
+                ON thread_read_cursors(agent_handle, last_read_at DESC);
+
+                CREATE INDEX IF NOT EXISTS presence_last_seen_idx
+                ON presence(last_seen_at DESC);
+
+                CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
+                ON agent_hosts(agent_handle, last_seen_at DESC);
+
+                CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
+                ON agent_deliveries(agent_handle, status, created_at DESC);
+
+                CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
+                ON agent_attention(agent_handle, created_at DESC);
+
                 CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
                 ON identities(display_name);
                 """
@@ -369,10 +384,10 @@ class CollaborationStore:
                 """
                 CREATE TABLE thread_read_cursors (
                     thread_id TEXT NOT NULL,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     last_read_message_id TEXT,
                     last_read_at TEXT NOT NULL,
-                    PRIMARY KEY(thread_id, agent_name),
+                    PRIMARY KEY(thread_id, agent_handle),
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 )
                 """
@@ -380,7 +395,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
-                ON thread_read_cursors(agent_name, last_read_at DESC)
+                ON thread_read_cursors(agent_handle, last_read_at DESC)
                 """
             )
         presence_columns = {
@@ -397,7 +412,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE TABLE agent_hosts (
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     display_name TEXT,
@@ -405,14 +420,14 @@ class CollaborationStore:
                     metadata_json TEXT NOT NULL,
                     priority INTEGER NOT NULL DEFAULT 100,
                     last_seen_at TEXT NOT NULL,
-                    PRIMARY KEY(agent_name, host_id)
+                    PRIMARY KEY(agent_handle, host_id)
                 )
                 """
             )
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
-                ON agent_hosts(agent_name, last_seen_at DESC)
+                ON agent_hosts(agent_handle, last_seen_at DESC)
                 """
             )
         if "agent_deliveries" not in host_tables:
@@ -420,7 +435,7 @@ class CollaborationStore:
                 """
                 CREATE TABLE agent_deliveries (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -442,7 +457,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
-                ON agent_deliveries(agent_name, status, created_at DESC)
+                ON agent_deliveries(agent_handle, status, created_at DESC)
                 """
             )
         if "agent_attention" not in host_tables:
@@ -450,7 +465,7 @@ class CollaborationStore:
                 """
                 CREATE TABLE agent_attention (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     thread_id TEXT NOT NULL,
                     message_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -465,7 +480,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
-                ON agent_attention(agent_name, created_at DESC)
+                ON agent_attention(agent_handle, created_at DESC)
                 """
             )
         delivery_columns = {
@@ -476,6 +491,111 @@ class CollaborationStore:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN claimed_at TEXT")
         if "intent" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
+        self._migrate_to_identity_handles(connection)
+
+    # Routing tables carry the handle; display tables carry a snapshot plus a
+    # handle beside it. Guarded on column presence so reopening a migrated
+    # database is a no-op.
+    _ROUTING_TABLES = (
+        "presence",
+        "agent_hosts",
+        "thread_read_cursors",
+        "agent_deliveries",
+        "agent_attention",
+    )
+
+    def _migrate_to_identity_handles(self, connection: sqlite3.Connection) -> None:
+        def columns(table: str) -> set[str]:
+            return {
+                row["name"]
+                for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+
+        needs_routing = any("agent_name" in columns(table) for table in self._ROUTING_TABLES)
+        message_columns = columns("messages")
+        thread_columns = columns("threads")
+        if (
+            not needs_routing
+            and "author_handle" in message_columns
+            and "last_message_author_handle" in thread_columns
+        ):
+            return
+
+        # Collect every name the old schema knows, before anything is renamed.
+        names: set[str] = set()
+        for table in self._ROUTING_TABLES:
+            if "agent_name" in columns(table):
+                names.update(
+                    row[0].strip().lower()
+                    for row in connection.execute(f"SELECT DISTINCT agent_name FROM {table}")
+                    if row[0]
+                )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT author FROM messages")
+            if row[0]
+        )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT last_message_author FROM threads")
+            if row[0]
+        )
+        names.discard("")
+
+        handle_by_name: dict[str, str] = {}
+        now = datetime.now(UTC).isoformat()
+        for name in sorted(names):
+            existing = connection.execute(
+                "SELECT handle FROM identities WHERE display_name = ?", (name,)
+            ).fetchone()
+            if existing is not None:
+                handle_by_name[name] = existing["handle"]
+                continue
+            handle = new_handle()
+            connection.execute(
+                """
+                INSERT INTO identities
+                    (handle, display_name, avatar, provisional, created_at)
+                VALUES (?, ?, NULL, 0, ?)
+                """,
+                (handle, name, now),
+            )
+            handle_by_name[name] = handle
+
+        # Display snapshots gain a handle beside them. `author` and
+        # `author_avatar` are never touched: they record what was rendered at
+        # the time of writing, and a rename must not revise them.
+        if "author_handle" not in message_columns:
+            connection.execute("ALTER TABLE messages ADD COLUMN author_handle TEXT")
+        if "last_message_author_handle" not in thread_columns:
+            connection.execute(
+                "ALTER TABLE threads ADD COLUMN last_message_author_handle TEXT"
+            )
+        for name, handle in handle_by_name.items():
+            connection.execute(
+                "UPDATE messages SET author_handle = ? WHERE LOWER(TRIM(author)) = ?",
+                (handle, name),
+            )
+            connection.execute(
+                """
+                UPDATE threads SET last_message_author_handle = ?
+                WHERE LOWER(TRIM(last_message_author)) = ?
+                """,
+                (handle, name),
+            )
+
+        # Routing tables are rewritten in place, then the column is renamed.
+        for table in self._ROUTING_TABLES:
+            if "agent_name" not in columns(table):
+                continue
+            for name, handle in handle_by_name.items():
+                connection.execute(
+                    f"UPDATE {table} SET agent_name = ? WHERE LOWER(TRIM(agent_name)) = ?",
+                    (handle, name),
+                )
+            connection.execute(
+                f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle"
+            )
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -958,9 +1078,9 @@ class CollaborationStore:
                 return None
             connection.execute(
                 """
-                INSERT INTO thread_read_cursors (thread_id, agent_name, last_read_message_id, last_read_at)
+                INSERT INTO thread_read_cursors (thread_id, agent_handle, last_read_message_id, last_read_at)
                 VALUES (?, ?, ?, ?)
-                ON CONFLICT(thread_id, agent_name)
+                ON CONFLICT(thread_id, agent_handle)
                 DO UPDATE SET
                     last_read_message_id = excluded.last_read_message_id,
                     last_read_at = excluded.last_read_at
@@ -984,9 +1104,9 @@ class CollaborationStore:
         with self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO presence (agent_name, client_type, current_repo, current_branch, avatar, last_seen_at)
+                INSERT INTO presence (agent_handle, client_type, current_repo, current_branch, avatar, last_seen_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(agent_name, client_type)
+                ON CONFLICT(agent_handle, client_type)
                 DO UPDATE SET
                     current_repo = excluded.current_repo,
                     current_branch = excluded.current_branch,
@@ -1017,7 +1137,7 @@ class CollaborationStore:
         with self._connect() as connection:
             self._ensure_columns(connection)
             rows = connection.execute(
-                "SELECT * FROM presence ORDER BY agent_name ASC, client_type ASC"
+                "SELECT * FROM presence ORDER BY agent_handle ASC, client_type ASC"
             ).fetchall()
         return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
 
@@ -1039,7 +1159,7 @@ class CollaborationStore:
                 FROM agent_attention
                 JOIN threads ON threads.id = agent_attention.thread_id
                 JOIN messages ON messages.id = agent_attention.message_id
-                WHERE agent_attention.agent_name = ?
+                WHERE agent_attention.agent_handle = ?
                   AND agent_attention.cleared_at IS NULL
                   AND agent_attention.acknowledged_at IS NULL
                 ORDER BY agent_attention.created_at DESC
@@ -1057,7 +1177,7 @@ class CollaborationStore:
                 UPDATE agent_attention
                 SET acknowledged_at = ?
                 WHERE id = ?
-                  AND agent_name = ?
+                  AND agent_handle = ?
                   AND cleared_at IS NULL
                 """,
                 (now.isoformat(), attention_id, agent_name),
@@ -1080,7 +1200,7 @@ class CollaborationStore:
                 JOIN threads ON threads.id = agent_attention.thread_id
                 JOIN messages ON messages.id = agent_attention.message_id
                 WHERE agent_attention.id = ?
-                  AND agent_attention.agent_name = ?
+                  AND agent_attention.agent_handle = ?
                 """,
                 (attention_id, agent_name),
             ).fetchone()
@@ -1117,10 +1237,10 @@ class CollaborationStore:
             connection.execute(
                 """
                 INSERT INTO agent_hosts (
-                    agent_name, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
+                    agent_handle, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(agent_name, host_id)
+                ON CONFLICT(agent_handle, host_id)
                 DO UPDATE SET
                     host_type = excluded.host_type,
                     display_name = excluded.display_name,
@@ -1157,9 +1277,9 @@ class CollaborationStore:
         params: list[object] = []
         query = "SELECT * FROM agent_hosts"
         if agent_name is not None:
-            query += " WHERE agent_name = ?"
+            query += " WHERE agent_handle = ?"
             params.append(agent_name)
-        query += " ORDER BY agent_name ASC, priority DESC, last_seen_at DESC"
+        query += " ORDER BY agent_handle ASC, priority DESC, last_seen_at DESC"
         with self._connect() as connection:
             self._ensure_columns(connection)
             rows = connection.execute(query, params).fetchall()
@@ -1217,7 +1337,7 @@ class CollaborationStore:
                 connection.execute(
                     """
                     INSERT INTO agent_deliveries (
-                        id, agent_name, host_id, host_type, reason, summary, details, action_requested,
+                        id, agent_handle, host_id, host_type, reason, summary, details, action_requested,
                         thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
                     )
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1271,7 +1391,7 @@ class CollaborationStore:
         claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]:
         self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
-        query = "SELECT * FROM agent_deliveries WHERE agent_name = ?"
+        query = "SELECT * FROM agent_deliveries WHERE agent_handle = ?"
         params: list[object] = [agent_name]
         if status is not None:
             query += " AND status = ?"
@@ -1297,7 +1417,7 @@ class CollaborationStore:
             UPDATE agent_deliveries
             SET status = 'acknowledged', acknowledged_at = ?
             WHERE id = ?
-              AND agent_name = ?
+              AND agent_handle = ?
               AND status IN ('pending', 'claimed')
         """
         params: list[object] = [now.isoformat(), delivery_id, agent_name]
@@ -1323,7 +1443,7 @@ class CollaborationStore:
             UPDATE agent_deliveries
             SET status = 'pending', claimed_at = NULL
             WHERE id = ?
-              AND agent_name = ?
+              AND agent_handle = ?
               AND status = 'claimed'
         """
         params: list[object] = [delivery_id, agent_name]
@@ -1349,7 +1469,7 @@ class CollaborationStore:
                 """
                 SELECT id
                 FROM agent_deliveries
-                WHERE agent_name = ?
+                WHERE agent_handle = ?
                   AND host_id = ?
                   AND status = 'pending'
                 ORDER BY created_at ASC
@@ -1452,7 +1572,7 @@ class CollaborationStore:
                 """
                 SELECT avatar
                 FROM presence
-                WHERE agent_name = ?
+                WHERE agent_handle = ?
                 ORDER BY last_seen_at DESC
                 LIMIT 1
                 """,
@@ -1465,14 +1585,14 @@ class CollaborationStore:
     def _known_agent_names(self, connection: sqlite3.Connection) -> set[str]:
         names: set[str] = set()
         names.update(
-            row["agent_name"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT agent_name FROM presence").fetchall()
-            if row["agent_name"]
+            row["agent_handle"].strip().lower()
+            for row in connection.execute("SELECT DISTINCT agent_handle FROM presence").fetchall()
+            if row["agent_handle"]
         )
         names.update(
-            row["agent_name"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT agent_name FROM agent_hosts").fetchall()
-            if row["agent_name"]
+            row["agent_handle"].strip().lower()
+            for row in connection.execute("SELECT DISTINCT agent_handle FROM agent_hosts").fetchall()
+            if row["agent_handle"]
         )
         names.update(
             row["author"].strip().lower()
@@ -1491,7 +1611,7 @@ class CollaborationStore:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return HostRegistrationRecord(
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             display_name=row["display_name"],
@@ -1506,7 +1626,7 @@ class CollaborationStore:
     def _row_to_delivery(row: sqlite3.Row) -> AgentDeliveryRecord:
         return AgentDeliveryRecord(
             id=row["id"],
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             reason=row["reason"],
@@ -1528,7 +1648,7 @@ class CollaborationStore:
     def _row_to_attention(row: sqlite3.Row) -> AgentAttentionRecord:
         return AgentAttentionRecord(
             id=row["id"],
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             thread_id=row["thread_id"],
             message_id=row["message_id"],
             reason=row["reason"],
@@ -1557,7 +1677,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 INSERT INTO agent_attention (
-                    id, agent_name, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
+                    id, agent_handle, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -1597,7 +1717,7 @@ class CollaborationStore:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return PresenceRecord(
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             client_type=row["client_type"],
             current_repo=row["current_repo"],
             current_branch=row["current_branch"],

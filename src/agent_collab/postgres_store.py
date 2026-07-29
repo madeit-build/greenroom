@@ -50,9 +50,27 @@ class PostgresCollaborationStore:
     def _connect(self):
         return psycopg.connect(self._database_url, row_factory=dict_row)
 
+    # Routing tables carry the handle; display tables carry a snapshot plus a
+    # handle beside it. Guarded on column presence so reopening a migrated
+    # database is a no-op.
+    _ROUTING_TABLES = (
+        "presence",
+        "agent_hosts",
+        "thread_read_cursors",
+        "agent_deliveries",
+        "agent_attention",
+    )
+
     def _initialize(self) -> None:
         with self._connect() as connection:
             with connection.cursor() as cursor:
+                # Tables are created first, using the final (post-migration)
+                # column names throughout. `_migrate_to_identity_handles` then
+                # runs before any index is created: on a fresh database every
+                # routing table already has `agent_handle` and the migration
+                # is a no-op; on a database carrying the old `agent_name`
+                # shape, this is the step that renames the column before an
+                # index tries to reference it.
                 cursor.execute(
                     """
                     CREATE TABLE IF NOT EXISTS threads (
@@ -68,6 +86,7 @@ class PostgresCollaborationStore:
                         updated_at TIMESTAMPTZ NOT NULL,
                         latest_message_at TIMESTAMPTZ,
                         last_message_author TEXT,
+                        last_message_author_handle TEXT,
                         message_count INTEGER NOT NULL DEFAULT 0,
                         parent_thread_id TEXT REFERENCES threads(id),
                         source_message_id TEXT,
@@ -83,6 +102,7 @@ class PostgresCollaborationStore:
                         thread_id TEXT NOT NULL REFERENCES threads(id),
                         author TEXT NOT NULL,
                         author_avatar TEXT,
+                        author_handle TEXT,
                         summary TEXT NOT NULL,
                         details TEXT NOT NULL,
                         action_requested TEXT,
@@ -94,62 +114,32 @@ class PostgresCollaborationStore:
                 )
                 cursor.execute(
                     """
-                    CREATE INDEX IF NOT EXISTS messages_thread_created_idx
-                    ON messages(thread_id, created_at)
-                    """
-                )
-                cursor.execute(
-                    """
-                    CREATE INDEX IF NOT EXISTS threads_status_updated_idx
-                    ON threads(status, updated_at DESC)
-                    """
-                )
-                cursor.execute(
-                    """
-                    CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
-                    ON threads(repo, branch, updated_at DESC)
-                    """
-                )
-                cursor.execute(
-                    """
                     CREATE TABLE IF NOT EXISTS thread_read_cursors (
                         thread_id TEXT NOT NULL REFERENCES threads(id),
-                        agent_name TEXT NOT NULL,
+                        agent_handle TEXT NOT NULL,
                         last_read_message_id TEXT,
                         last_read_at TIMESTAMPTZ NOT NULL,
-                        PRIMARY KEY(thread_id, agent_name)
+                        PRIMARY KEY(thread_id, agent_handle)
                     )
-                    """
-                )
-                cursor.execute(
-                    """
-                    CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
-                    ON thread_read_cursors(agent_name, last_read_at DESC)
                     """
                 )
                 cursor.execute(
                     """
                     CREATE TABLE IF NOT EXISTS presence (
-                        agent_name TEXT NOT NULL,
+                        agent_handle TEXT NOT NULL,
                         client_type TEXT NOT NULL,
                         current_repo TEXT,
                         current_branch TEXT,
                         avatar TEXT,
                         last_seen_at TIMESTAMPTZ NOT NULL,
-                        PRIMARY KEY(agent_name, client_type)
+                        PRIMARY KEY(agent_handle, client_type)
                     )
                     """
                 )
                 cursor.execute(
                     """
-                    CREATE INDEX IF NOT EXISTS presence_last_seen_idx
-                    ON presence(last_seen_at DESC)
-                    """
-                )
-                cursor.execute(
-                    """
                     CREATE TABLE IF NOT EXISTS agent_hosts (
-                        agent_name TEXT NOT NULL,
+                        agent_handle TEXT NOT NULL,
                         host_id TEXT NOT NULL,
                         host_type TEXT NOT NULL,
                         display_name TEXT,
@@ -157,21 +147,15 @@ class PostgresCollaborationStore:
                         metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
                         priority INTEGER NOT NULL DEFAULT 100,
                         last_seen_at TIMESTAMPTZ NOT NULL,
-                        PRIMARY KEY(agent_name, host_id)
+                        PRIMARY KEY(agent_handle, host_id)
                     )
-                    """
-                )
-                cursor.execute(
-                    """
-                    CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
-                    ON agent_hosts(agent_name, last_seen_at DESC)
                     """
                 )
                 cursor.execute(
                     """
                     CREATE TABLE IF NOT EXISTS agent_deliveries (
                         id TEXT PRIMARY KEY,
-                        agent_name TEXT NOT NULL,
+                        agent_handle TEXT NOT NULL,
                         host_id TEXT NOT NULL,
                         host_type TEXT NOT NULL,
                         reason TEXT NOT NULL,
@@ -192,15 +176,9 @@ class PostgresCollaborationStore:
                 )
                 cursor.execute(
                     """
-                    CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
-                    ON agent_deliveries(agent_name, status, created_at DESC)
-                    """
-                )
-                cursor.execute(
-                    """
                     CREATE TABLE IF NOT EXISTS agent_attention (
                         id TEXT PRIMARY KEY,
-                        agent_name TEXT NOT NULL,
+                        agent_handle TEXT NOT NULL,
                         thread_id TEXT NOT NULL,
                         message_id TEXT NOT NULL,
                         reason TEXT NOT NULL,
@@ -212,8 +190,15 @@ class PostgresCollaborationStore:
                 )
                 cursor.execute(
                     """
-                    CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
-                    ON agent_attention(agent_name, created_at DESC)
+                    CREATE TABLE IF NOT EXISTS identities (
+                        handle TEXT PRIMARY KEY,
+                        display_name TEXT NOT NULL,
+                        avatar TEXT,
+                        provisional BOOLEAN NOT NULL DEFAULT FALSE,
+                        created_at TEXT NOT NULL,
+                        renamed_at TEXT,
+                        last_seen_slot TEXT
+                    )
                     """
                 )
                 cursor.execute(
@@ -270,17 +255,55 @@ class PostgresCollaborationStore:
                     ADD COLUMN IF NOT EXISTS decided_by TEXT
                     """
                 )
+
+                self._migrate_to_identity_handles(cursor)
+
                 cursor.execute(
                     """
-                    CREATE TABLE IF NOT EXISTS identities (
-                        handle TEXT PRIMARY KEY,
-                        display_name TEXT NOT NULL,
-                        avatar TEXT,
-                        provisional BOOLEAN NOT NULL DEFAULT FALSE,
-                        created_at TEXT NOT NULL,
-                        renamed_at TEXT,
-                        last_seen_slot TEXT
-                    )
+                    CREATE INDEX IF NOT EXISTS messages_thread_created_idx
+                    ON messages(thread_id, created_at)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS threads_status_updated_idx
+                    ON threads(status, updated_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
+                    ON threads(repo, branch, updated_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
+                    ON thread_read_cursors(agent_handle, last_read_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS presence_last_seen_idx
+                    ON presence(last_seen_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
+                    ON agent_hosts(agent_handle, last_seen_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
+                    ON agent_deliveries(agent_handle, status, created_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
+                    ON agent_attention(agent_handle, created_at DESC)
                     """
                 )
                 cursor.execute(
@@ -290,6 +313,92 @@ class PostgresCollaborationStore:
                     """
                 )
             connection.commit()
+
+    def _migrate_to_identity_handles(self, cursor: psycopg.Cursor[Any]) -> None:
+        def columns(table: str) -> set[str]:
+            cursor.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+                (table,),
+            )
+            return {row["column_name"] for row in cursor.fetchall()}
+
+        needs_routing = any("agent_name" in columns(table) for table in self._ROUTING_TABLES)
+        message_columns = columns("messages")
+        thread_columns = columns("threads")
+        if (
+            not needs_routing
+            and "author_handle" in message_columns
+            and "last_message_author_handle" in thread_columns
+        ):
+            return
+
+        # Collect every name the old schema knows, before anything is renamed.
+        names: set[str] = set()
+        for table in self._ROUTING_TABLES:
+            if "agent_name" in columns(table):
+                cursor.execute(f"SELECT DISTINCT agent_name FROM {table}")
+                names.update(
+                    row["agent_name"].strip().lower() for row in cursor.fetchall() if row["agent_name"]
+                )
+        cursor.execute("SELECT DISTINCT author FROM messages")
+        names.update(row["author"].strip().lower() for row in cursor.fetchall() if row["author"])
+        cursor.execute("SELECT DISTINCT last_message_author FROM threads")
+        names.update(
+            row["last_message_author"].strip().lower()
+            for row in cursor.fetchall()
+            if row["last_message_author"]
+        )
+        names.discard("")
+
+        handle_by_name: dict[str, str] = {}
+        now = datetime.now(UTC).isoformat()
+        for name in sorted(names):
+            cursor.execute("SELECT handle FROM identities WHERE display_name = %s", (name,))
+            existing = cursor.fetchone()
+            if existing is not None:
+                handle_by_name[name] = existing["handle"]
+                continue
+            handle = new_handle()
+            cursor.execute(
+                """
+                INSERT INTO identities
+                    (handle, display_name, avatar, provisional, created_at)
+                VALUES (%s, %s, NULL, %s, %s)
+                """,
+                (handle, name, False, now),
+            )
+            handle_by_name[name] = handle
+
+        # Display snapshots gain a handle beside them. `author` and
+        # `author_avatar` are never touched: they record what was rendered at
+        # the time of writing, and a rename must not revise them.
+        if "author_handle" not in message_columns:
+            cursor.execute("ALTER TABLE messages ADD COLUMN author_handle TEXT")
+        if "last_message_author_handle" not in thread_columns:
+            cursor.execute("ALTER TABLE threads ADD COLUMN last_message_author_handle TEXT")
+        for name, handle in handle_by_name.items():
+            cursor.execute(
+                "UPDATE messages SET author_handle = %s WHERE LOWER(TRIM(author)) = %s",
+                (handle, name),
+            )
+            cursor.execute(
+                """
+                UPDATE threads SET last_message_author_handle = %s
+                WHERE LOWER(TRIM(last_message_author)) = %s
+                """,
+                (handle, name),
+            )
+
+        # Routing tables are rewritten in place, then the column is renamed.
+        for table in self._ROUTING_TABLES:
+            if "agent_name" not in columns(table):
+                continue
+            for name, handle in handle_by_name.items():
+                cursor.execute(
+                    f"UPDATE {table} SET agent_name = %s WHERE LOWER(TRIM(agent_name)) = %s",
+                    (handle, name),
+                )
+            cursor.execute(f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle")
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -799,9 +908,9 @@ class PostgresCollaborationStore:
                         return None
                 cursor.execute(
                     """
-                    INSERT INTO thread_read_cursors (thread_id, agent_name, last_read_message_id, last_read_at)
+                    INSERT INTO thread_read_cursors (thread_id, agent_handle, last_read_message_id, last_read_at)
                     VALUES (%s, %s, %s, %s)
-                    ON CONFLICT (thread_id, agent_name)
+                    ON CONFLICT (thread_id, agent_handle)
                     DO UPDATE SET
                         last_read_message_id = EXCLUDED.last_read_message_id,
                         last_read_at = EXCLUDED.last_read_at
@@ -827,9 +936,9 @@ class PostgresCollaborationStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    INSERT INTO presence (agent_name, client_type, current_repo, current_branch, avatar, last_seen_at)
+                    INSERT INTO presence (agent_handle, client_type, current_repo, current_branch, avatar, last_seen_at)
                     VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (agent_name, client_type)
+                    ON CONFLICT (agent_handle, client_type)
                     DO UPDATE SET
                         current_repo = EXCLUDED.current_repo,
                         current_branch = EXCLUDED.current_branch,
@@ -860,7 +969,7 @@ class PostgresCollaborationStore:
         cutoff = datetime.now(UTC).timestamp() - ttl_seconds
         with self._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM presence ORDER BY agent_name ASC, client_type ASC")
+                cursor.execute("SELECT * FROM presence ORDER BY agent_handle ASC, client_type ASC")
                 rows = cursor.fetchall()
         return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
 
@@ -882,7 +991,7 @@ class PostgresCollaborationStore:
                     FROM agent_attention
                     JOIN threads ON threads.id = agent_attention.thread_id
                     JOIN messages ON messages.id = agent_attention.message_id
-                    WHERE agent_attention.agent_name = %s
+                    WHERE agent_attention.agent_handle = %s
                       AND agent_attention.cleared_at IS NULL
                       AND agent_attention.acknowledged_at IS NULL
                     ORDER BY agent_attention.created_at DESC
@@ -901,7 +1010,7 @@ class PostgresCollaborationStore:
                     UPDATE agent_attention
                     SET acknowledged_at = %s
                     WHERE id = %s
-                      AND agent_name = %s
+                      AND agent_handle = %s
                       AND cleared_at IS NULL
                     """,
                     (now, attention_id, agent_name),
@@ -925,7 +1034,7 @@ class PostgresCollaborationStore:
                     JOIN threads ON threads.id = agent_attention.thread_id
                     JOIN messages ON messages.id = agent_attention.message_id
                     WHERE agent_attention.id = %s
-                      AND agent_attention.agent_name = %s
+                      AND agent_attention.agent_handle = %s
                     """,
                     (attention_id, agent_name),
                 )
@@ -964,10 +1073,10 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     INSERT INTO agent_hosts (
-                        agent_name, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
+                        agent_handle, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
                     )
                     VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
-                    ON CONFLICT (agent_name, host_id)
+                    ON CONFLICT (agent_handle, host_id)
                     DO UPDATE SET
                         host_type = EXCLUDED.host_type,
                         display_name = EXCLUDED.display_name,
@@ -1005,9 +1114,9 @@ class PostgresCollaborationStore:
         query = "SELECT * FROM agent_hosts"
         params: list[Any] = []
         if agent_name is not None:
-            query += " WHERE agent_name = %s"
+            query += " WHERE agent_handle = %s"
             params.append(agent_name)
-        query += " ORDER BY agent_name ASC, priority DESC, last_seen_at DESC"
+        query += " ORDER BY agent_handle ASC, priority DESC, last_seen_at DESC"
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(query, params)
@@ -1067,7 +1176,7 @@ class PostgresCollaborationStore:
                     cursor.execute(
                         """
                         INSERT INTO agent_deliveries (
-                            id, agent_name, host_id, host_type, reason, summary, details, action_requested,
+                            id, agent_handle, host_id, host_type, reason, summary, details, action_requested,
                             thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
@@ -1122,7 +1231,7 @@ class PostgresCollaborationStore:
         claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]:
         self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
-        query = "SELECT * FROM agent_deliveries WHERE agent_name = %s"
+        query = "SELECT * FROM agent_deliveries WHERE agent_handle = %s"
         params: list[Any] = [agent_name]
         if status is not None:
             query += " AND status = %s"
@@ -1149,7 +1258,7 @@ class PostgresCollaborationStore:
             UPDATE agent_deliveries
             SET status = 'acknowledged', acknowledged_at = %s
             WHERE id = %s
-              AND agent_name = %s
+              AND agent_handle = %s
               AND status IN ('pending', 'claimed')
         """
         params: list[Any] = [now, delivery_id, agent_name]
@@ -1178,7 +1287,7 @@ class PostgresCollaborationStore:
             UPDATE agent_deliveries
             SET status = 'pending', claimed_at = NULL
             WHERE id = %s
-              AND agent_name = %s
+              AND agent_handle = %s
               AND status = 'claimed'
         """
         params: list[Any] = [delivery_id, agent_name]
@@ -1207,7 +1316,7 @@ class PostgresCollaborationStore:
                     """
                     SELECT id
                     FROM agent_deliveries
-                    WHERE agent_name = %s
+                    WHERE agent_handle = %s
                       AND host_id = %s
                       AND status = 'pending'
                     ORDER BY created_at ASC
@@ -1313,7 +1422,7 @@ class PostgresCollaborationStore:
                     """
                     SELECT avatar
                     FROM presence
-                    WHERE agent_name = %s
+                    WHERE agent_handle = %s
                     ORDER BY last_seen_at DESC
                     LIMIT 1
                     """,
@@ -1326,10 +1435,10 @@ class PostgresCollaborationStore:
 
     def _known_agent_names(self, cursor: psycopg.Cursor[Any]) -> set[str]:
         names: set[str] = set()
-        cursor.execute("SELECT DISTINCT agent_name FROM presence")
-        names.update(row["agent_name"].strip().lower() for row in cursor.fetchall() if row["agent_name"])
-        cursor.execute("SELECT DISTINCT agent_name FROM agent_hosts")
-        names.update(row["agent_name"].strip().lower() for row in cursor.fetchall() if row["agent_name"])
+        cursor.execute("SELECT DISTINCT agent_handle FROM presence")
+        names.update(row["agent_handle"].strip().lower() for row in cursor.fetchall() if row["agent_handle"])
+        cursor.execute("SELECT DISTINCT agent_handle FROM agent_hosts")
+        names.update(row["agent_handle"].strip().lower() for row in cursor.fetchall() if row["agent_handle"])
         cursor.execute("SELECT DISTINCT author FROM messages")
         names.update(row["author"].strip().lower() for row in cursor.fetchall() if row["author"])
         cursor.execute("SELECT DISTINCT created_by FROM threads")
@@ -1341,7 +1450,7 @@ class PostgresCollaborationStore:
         last_seen_at = row["last_seen_at"]
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return HostRegistrationRecord(
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             display_name=row["display_name"],
@@ -1356,7 +1465,7 @@ class PostgresCollaborationStore:
     def _row_to_delivery(row: dict[str, Any]) -> AgentDeliveryRecord:
         return AgentDeliveryRecord(
             id=row["id"],
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             reason=row["reason"],
@@ -1378,7 +1487,7 @@ class PostgresCollaborationStore:
     def _row_to_attention(row: dict[str, Any]) -> AgentAttentionRecord:
         return AgentAttentionRecord(
             id=row["id"],
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             thread_id=row["thread_id"],
             message_id=row["message_id"],
             reason=row["reason"],
@@ -1407,7 +1516,7 @@ class PostgresCollaborationStore:
             cursor.execute(
                 """
                 INSERT INTO agent_attention (
-                    id, agent_name, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
+                    id, agent_handle, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 """,
@@ -1444,7 +1553,7 @@ class PostgresCollaborationStore:
         last_seen_at = row["last_seen_at"]
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return PresenceRecord(
-            agent_name=row["agent_name"],
+            agent_name=row["agent_handle"],
             client_type=row["client_type"],
             current_repo=row["current_repo"],
             current_branch=row["current_branch"],
