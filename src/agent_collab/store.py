@@ -118,7 +118,7 @@ class CollaborationStoreProtocol(Protocol):
         request: HostHeartbeatRequest,
     ) -> HostRegistrationRecord: ...
     def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]: ...
-    def known_agent_names(self) -> set[str]: ...
+    def known_display_name_handles(self) -> dict[str, str]: ...
     def mint_identity(
         self,
         *,
@@ -1338,10 +1338,8 @@ class CollaborationStore:
             rows = connection.execute(query, params).fetchall()
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
 
-    def known_agent_names(self) -> set[str]:
-        with self._connect() as connection:
-            self._ensure_columns(connection)
-            return self._known_agent_names(connection)
+    def known_display_name_handles(self) -> dict[str, str]:
+        return {identity.display_name: identity.handle for identity in self.list_identities()}
 
     def enqueue_agent_notification(
         self,
@@ -1635,30 +1633,6 @@ class CollaborationStore:
             return row["avatar"]
         return default_avatar_for_agent(agent_name)
 
-    def _known_agent_names(self, connection: sqlite3.Connection) -> set[str]:
-        names: set[str] = set()
-        names.update(
-            row["agent_handle"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT agent_handle FROM presence").fetchall()
-            if row["agent_handle"]
-        )
-        names.update(
-            row["agent_handle"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT agent_handle FROM agent_hosts").fetchall()
-            if row["agent_handle"]
-        )
-        names.update(
-            row["author"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT author FROM messages").fetchall()
-            if row["author"]
-        )
-        names.update(
-            row["created_by"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT created_by FROM threads").fetchall()
-            if row["created_by"]
-        )
-        return names
-
     @staticmethod
     def _row_to_host(row: sqlite3.Row, *, cutoff: float) -> HostRegistrationRecord:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
@@ -1721,10 +1695,10 @@ class CollaborationStore:
     def _create_attention_records(self, connection: sqlite3.Connection, *, message: MessageRecord) -> None:
         mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
         targets = resolve_attention_targets(
-            author=message.author,
+            author_handle=message.author,
             mentions=mentions,
             has_broadcast=has_broadcast,
-            candidate_agents=self._known_agent_names(connection),
+            handle_by_display_name=self.known_display_name_handles(),
         )
         for agent_name, reason in targets.items():
             connection.execute(

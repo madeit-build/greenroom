@@ -500,10 +500,10 @@ async def add_message(
         raise HTTPException(status_code=404, detail="Thread not found.")
     mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
     targets = resolve_attention_targets(
-        author=message.author,
+        author_handle=message.author,
         mentions=mentions,
         has_broadcast=has_broadcast,
-        candidate_agents=store.known_agent_names(),
+        handle_by_display_name=store.known_display_name_handles(),
     )
     created_deliveries: list[AgentDeliveryRecord] = []
     for target_agent_name, reason in targets.items():
