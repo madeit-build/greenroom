@@ -18,6 +18,7 @@ from agent_collab.models import (
     HostHeartbeatRequest,
     HostRegistrationRecord,
     HydratedTurnResponse,
+    IdentityRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -37,6 +38,7 @@ from agent_collab.models import (
     default_avatar_for_agent,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
+from agent_collab.identity import new_handle, normalize_avatar, normalize_display_name
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 
 
@@ -46,6 +48,14 @@ class InvalidThreadReferenceError(ValueError):
 
 class ThreadAlreadyDecidedError(Exception):
     """A decided thread cannot be decided again; supersede it instead."""
+
+
+class DisplayNameTakenError(Exception):
+    """A display name is held by another identity."""
+
+    def __init__(self, holder: "IdentityRecord") -> None:
+        super().__init__(f"{holder.display_name!r} is held by {holder.handle}.")
+        self.holder = holder
 
 
 class CollaborationStoreProtocol(Protocol):
@@ -286,6 +296,18 @@ class CollaborationStore:
 
                 CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
                 ON agent_attention(agent_name, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS identities (
+                    handle TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    avatar TEXT,
+                    provisional INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    renamed_at TEXT,
+                    last_seen_slot TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
+                ON identities(display_name);
                 """
             )
 
@@ -1566,3 +1588,100 @@ class CollaborationStore:
             last_seen_at=last_seen_at,
             status=status,
         )
+
+    def _row_to_identity(self, row: sqlite3.Row) -> IdentityRecord:
+        return IdentityRecord(
+            handle=row["handle"],
+            display_name=row["display_name"],
+            avatar=row["avatar"],
+            provisional=bool(row["provisional"]),
+            created_at=row["created_at"],
+            renamed_at=row["renamed_at"],
+            last_seen_slot=row["last_seen_slot"],
+        )
+
+    def mint_identity(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> IdentityRecord:
+        handle = new_handle()
+        # A provisional identity still needs a name, because it is live and
+        # addressable from the moment it is minted. Deriving it from the handle
+        # guarantees uniqueness without a retry loop; plan 2 replaces this with
+        # a pleasant proposed name.
+        name = normalize_display_name(display_name) if display_name else f"agent-{handle[4:12]}"
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT * FROM identities WHERE display_name = ?", (name,)
+            ).fetchone()
+            if existing is not None:
+                raise DisplayNameTakenError(self._row_to_identity(existing))
+            connection.execute(
+                """
+                INSERT INTO identities
+                    (handle, display_name, avatar, provisional, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now),
+            )
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return self._row_to_identity(row)
+
+    def get_identity(self, handle: str) -> IdentityRecord | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return self._row_to_identity(row) if row is not None else None
+
+    def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM identities WHERE display_name = ?",
+                (display_name.strip().lower(),),
+            ).fetchone()
+        return self._row_to_identity(row) if row is not None else None
+
+    def list_identities(self) -> list[IdentityRecord]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM identities ORDER BY created_at ASC"
+            ).fetchall()
+        return [self._row_to_identity(row) for row in rows]
+
+    def claim_display_name(
+        self,
+        handle: str,
+        *,
+        display_name: str,
+        avatar: str | None,
+    ) -> IdentityRecord:
+        name = normalize_display_name(display_name)
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            holder = connection.execute(
+                "SELECT * FROM identities WHERE display_name = ?", (name,)
+            ).fetchone()
+            if holder is not None and holder["handle"] != handle:
+                raise DisplayNameTakenError(self._row_to_identity(holder))
+            connection.execute(
+                """
+                UPDATE identities
+                SET display_name = ?,
+                    avatar = COALESCE(?, avatar),
+                    provisional = 0,
+                    renamed_at = ?
+                WHERE handle = ?
+                """,
+                (name, normalize_avatar(avatar), now, handle),
+            )
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return self._row_to_identity(row)

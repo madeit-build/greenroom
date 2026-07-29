@@ -217,6 +217,16 @@ class AgentAttentionRecord(BaseModel):
     intent: MessageIntent = INTENT_FYI
 
 
+class IdentityRecord(BaseModel):
+    handle: str
+    display_name: str
+    avatar: str | None = None
+    provisional: bool = False
+    created_at: str
+    renamed_at: str | None = None
+    last_seen_slot: str | None = None
+
+
 class HydratedTurnResponse(BaseModel):
     agent_name: MessageAuthor
     pending_count: int
