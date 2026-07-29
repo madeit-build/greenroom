@@ -1620,14 +1620,22 @@ class CollaborationStore:
             ).fetchone()
             if existing is not None:
                 raise DisplayNameTakenError(self._row_to_identity(existing))
-            connection.execute(
-                """
-                INSERT INTO identities
-                    (handle, display_name, avatar, provisional, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now),
-            )
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO identities
+                        (handle, display_name, avatar, provisional, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now),
+                )
+            except sqlite3.IntegrityError as error:
+                holder = connection.execute(
+                    "SELECT * FROM identities WHERE display_name = ?", (name,)
+                ).fetchone()
+                if holder is None:
+                    raise
+                raise DisplayNameTakenError(self._row_to_identity(holder)) from error
             row = connection.execute(
                 "SELECT * FROM identities WHERE handle = ?", (handle,)
             ).fetchone()
@@ -1670,6 +1678,11 @@ class CollaborationStore:
             ).fetchone()
             if holder is not None and holder["handle"] != handle:
                 raise DisplayNameTakenError(self._row_to_identity(holder))
+            target = connection.execute(
+                "SELECT 1 FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+            if target is None:
+                raise LookupError(f"Unknown identity {handle}.")
             connection.execute(
                 """
                 UPDATE identities

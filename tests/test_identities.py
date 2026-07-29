@@ -1,4 +1,6 @@
+import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -75,3 +77,86 @@ def test_list_identities_returns_everything_minted(tmp_path: Path) -> None:
     store.mint_identity(display_name="wren")
     store.mint_identity(display_name="dex")
     assert {identity.display_name for identity in store.list_identities()} == {"wren", "dex"}
+
+
+def test_claiming_against_an_unknown_handle_raises(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    with pytest.raises(LookupError):
+        store.claim_display_name("agt_0000000000000000", display_name="wren", avatar=None)
+
+
+def test_a_concurrent_mint_of_one_name_raises_display_name_taken(tmp_path: Path) -> None:
+    """The unique index, not the pre-check, is what arbitrates. Simulate the
+    race by inserting the row behind the pre-check's back."""
+    store = build_store(tmp_path)
+    first = store.mint_identity(display_name="wren")
+
+    with pytest.raises(DisplayNameTakenError) as excinfo:
+        store.mint_identity(display_name="wren")
+    assert excinfo.value.holder.handle == first.handle
+
+
+def test_mint_identity_raises_display_name_taken_when_precheck_misses_the_race(
+    tmp_path: Path,
+) -> None:
+    """Directly exercises the except sqlite3.IntegrityError branch in
+    mint_identity: the pre-check SELECT is faked to report the name as free
+    (simulating a concurrent winner slipping in between the check and the
+    INSERT), so the only thing that can catch the collision is the unique
+    index raising IntegrityError on INSERT.
+
+    sqlite3.Connection is a C-level immutable type, so its `execute` method
+    cannot be monkeypatched directly (attribute assignment raises TypeError).
+    Instead we swap in a Connection subclass via sqlite3.connect's `factory`
+    argument, which sqlite3 fully supports."""
+    store = build_store(tmp_path)
+    first = store.mint_identity(display_name="wren")
+
+    precheck_calls = {"count": 0}
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            is_precheck = sql.strip().startswith(
+                "SELECT * FROM identities WHERE display_name = ?"
+            )
+            if is_precheck and precheck_calls["count"] == 0:
+                precheck_calls["count"] += 1
+
+                class _EmptyCursor:
+                    @staticmethod
+                    def fetchone():
+                        return None
+
+                return _EmptyCursor()
+            return super().execute(sql, parameters)
+
+    original_connect = sqlite3.connect
+
+    def fake_connect(database, *args, **kwargs):
+        return original_connect(database, *args, factory=RacingConnection, **kwargs)
+
+    with patch("sqlite3.connect", fake_connect):
+        with pytest.raises(DisplayNameTakenError) as excinfo:
+            store.mint_identity(display_name="wren")
+    assert excinfo.value.holder.handle == first.handle
+
+
+def test_a_noncollision_integrity_error_still_propagates(tmp_path: Path) -> None:
+    """If INSERT fails for a reason other than a display_name collision, the
+    except branch must not disguise it as a DisplayNameTakenError."""
+    store = build_store(tmp_path)
+
+    class FailingInsertConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if sql.strip().startswith("INSERT INTO identities"):
+                raise sqlite3.IntegrityError("simulated non-collision failure")
+            return super().execute(sql, parameters)
+
+    original_connect = sqlite3.connect
+
+    def fake_connect(database, *args, **kwargs):
+        return original_connect(database, *args, factory=FailingInsertConnection, **kwargs)
+
+    with patch("sqlite3.connect", fake_connect):
+        with pytest.raises(sqlite3.IntegrityError):
+            store.mint_identity(display_name="someone-new")
