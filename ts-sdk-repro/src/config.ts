@@ -1,7 +1,11 @@
 import { CAPABILITY_ACKNOWLEDGE, CAPABILITY_CLAIM } from "./constants.js";
 import { parseBooleanEnv } from "./env.js";
+import { currentIdentity } from "./identity.js";
 
 export const API_BASE_URL = process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127.0.0.1:8060";
+// This seeds the display name resolveIdentity() looks up or mints at startup.
+// It is not itself an identity any more, which is why it survives here only
+// long enough to be handed to resolveIdentity() once, in server.ts.
 export const AGENT_NAME = process.env.AGENT_COLLAB_MCP_AGENT_NAME ?? "dex";
 export const AGENT_TOKEN = process.env.AGENT_COLLAB_AUTH_TOKEN ?? "";
 export const AGENT_AVATAR = process.env.AGENT_COLLAB_MCP_AVATAR ?? "DX";
@@ -9,9 +13,17 @@ export const CURRENT_REPO = process.env.AGENT_COLLAB_MCP_CURRENT_REPO ?? null;
 export const CURRENT_BRANCH = process.env.AGENT_COLLAB_MCP_CURRENT_BRANCH ?? null;
 export const HEARTBEAT_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_HEARTBEAT_SECONDS ?? "30", 10);
 export const HOST_HEARTBEAT_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED", true);
-export const HOST_ID = process.env.AGENT_COLLAB_MCP_HOST_ID ?? `ts-sdk-${AGENT_NAME}-${process.pid}`;
+// A handle is only knowable after resolveIdentity() completes, so this can no
+// longer be a module-level const computed at import time.
+export function hostId(): string {
+  return process.env.AGENT_COLLAB_MCP_HOST_ID ?? `ts-sdk-${currentIdentity().handle}-${process.pid}`;
+}
 export const HOST_TYPE = process.env.AGENT_COLLAB_MCP_HOST_TYPE ?? "mcp-stdio";
-export const HOST_DISPLAY_NAME = process.env.AGENT_COLLAB_MCP_HOST_DISPLAY_NAME ?? `${AGENT_NAME} MCP`;
+// Same problem as hostId(): the resolved display name (which may differ in
+// case from the AGENT_NAME seed) is not known until resolveIdentity() runs.
+export function hostDisplayName(): string {
+  return process.env.AGENT_COLLAB_MCP_HOST_DISPLAY_NAME ?? `${currentIdentity().displayName} MCP`;
+}
 export const HOST_PRIORITY = Number.parseInt(process.env.AGENT_COLLAB_MCP_HOST_PRIORITY ?? "100", 10);
 // Defaults to false because claiming a delivery destroys it for every other
 // host, and only a Claude Code session launched with development channels can

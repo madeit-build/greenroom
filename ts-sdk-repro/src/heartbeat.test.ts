@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const ORIGINAL_ENV = { ...process.env };
 
 // Config is read at import time, so each case needs a fresh module graph built
-// against the environment that case is describing.
+// against the environment that case is describing. The heartbeat loop now
+// stamps every request with a resolved handle, so that fresh graph's identity
+// module must be resolved before the loop starts, using the same roster shape
+// the /identities stub below returns for the default AGENT_NAME ("dex").
 async function loadHeartbeat(env: Record<string, string | undefined>) {
   process.env = { ...ORIGINAL_ENV, ...env };
   for (const [name, value] of Object.entries(env)) {
@@ -12,13 +15,21 @@ async function loadHeartbeat(env: Record<string, string | undefined>) {
     }
   }
   vi.resetModules();
+  const { resolveIdentity } = await import("./identity.js");
+  await resolveIdentity("dex", null);
   return import("./heartbeat.js");
 }
 
 function stubFetch() {
-  const calls = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
-    new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
-  );
+  const calls = vi.fn(async (url: string | URL, _init?: RequestInit) => {
+    if (String(url).endsWith("/identities")) {
+      return new Response(
+        JSON.stringify([{ handle: "agt_0000000000000000", display_name: "dex", avatar: null }]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  });
   vi.stubGlobal("fetch", calls);
   return calls;
 }

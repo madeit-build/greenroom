@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { AGENT_NAME, CHANNEL_ENABLED, DELIVERY_AUTO_CONSUME_ENABLED, DELIVERY_POLL_SECONDS } from "./config.js";
+import { CHANNEL_ENABLED, DELIVERY_AUTO_CONSUME_ENABLED, DELIVERY_POLL_SECONDS } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { buildDeliveryActionPacket, currentHostId } from "./helpers.js";
+import { currentIdentity } from "./identity.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket } from "./types.js";
 import { buildChannelPayload } from "./channel.js";
 
@@ -11,7 +12,7 @@ let deliveryPollInFlight = false;
 async function claimCurrentHostAction(agentName: string): Promise<DeliveryActionPacket | null> {
   try {
     const delivery = await apiFetch<AgentDeliveryRecord>(
-      `/agents/${encodeURIComponent(agentName)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
+      `/identities/${encodeURIComponent(agentName)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
       {
         method: "POST",
         headers: authHeaders()
@@ -28,7 +29,7 @@ async function claimCurrentHostAction(agentName: string): Promise<DeliveryAction
 
 async function acknowledgeCurrentHostDelivery(deliveryId: string, agentName: string): Promise<void> {
   await apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentHostId())}`,
+    `/identities/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentHostId())}`,
     {
       method: "POST",
       headers: authHeaders()
@@ -38,7 +39,7 @@ async function acknowledgeCurrentHostDelivery(deliveryId: string, agentName: str
 
 async function releaseCurrentHostDelivery(deliveryId: string, agentName: string): Promise<void> {
   await apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentHostId())}`,
+    `/identities/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentHostId())}`,
     {
       method: "POST",
       headers: authHeaders()
@@ -65,16 +66,16 @@ async function consumeCurrentHostDeliveries(server: McpServer): Promise<void> {
 
   deliveryPollInFlight = true;
   try {
-    const packet = await claimCurrentHostAction(AGENT_NAME);
+    const packet = await claimCurrentHostAction(currentIdentity().handle);
     if (!packet) {
       return;
     }
 
     try {
       await deliverClaimedAction(server, packet);
-      await acknowledgeCurrentHostDelivery(packet.delivery.id, AGENT_NAME);
+      await acknowledgeCurrentHostDelivery(packet.delivery.id, currentIdentity().handle);
     } catch (error) {
-      await releaseCurrentHostDelivery(packet.delivery.id, AGENT_NAME);
+      await releaseCurrentHostDelivery(packet.delivery.id, currentIdentity().handle);
       throw error;
     }
   } catch (error) {

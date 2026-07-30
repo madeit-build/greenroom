@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity } from "./identity.js";
 import type { AgentAttentionRecord, HydratedTurnResponse } from "./types.js";
 
 export function registerInboxTools(server: McpServer): void {
@@ -13,12 +13,12 @@ export function registerInboxTools(server: McpServer): void {
       inputSchema: {}
     },
     async () => {
-      const inbox = await apiFetch<AgentAttentionRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/inbox`, {
+      const inbox = await apiFetch<AgentAttentionRecord[]>(`/identities/${encodeURIComponent(currentIdentity().handle)}/inbox`, {
         headers: authHeaders()
       });
       return {
         content: [{ type: "text", text: JSON.stringify(inbox) }],
-        structuredContent: { agent_name: AGENT_NAME, inbox }
+        structuredContent: { agent_name: currentIdentity().handle, inbox }
       };
     }
   );
@@ -34,7 +34,7 @@ export function registerInboxTools(server: McpServer): void {
     },
     async ({ attentionId }) => {
       const item = await apiFetch<AgentAttentionRecord>(
-        `/agents/${encodeURIComponent(AGENT_NAME)}/inbox/${encodeURIComponent(attentionId)}/ack`,
+        `/identities/${encodeURIComponent(currentIdentity().handle)}/inbox/${encodeURIComponent(attentionId)}/ack`,
         {
           method: "POST",
           headers: authHeaders()
@@ -60,7 +60,7 @@ export function registerInboxTools(server: McpServer): void {
       const params = new URLSearchParams();
       params.set("limit", String(limit ?? 5));
       const packet = await apiFetch<HydratedTurnResponse>(
-        `/agents/${encodeURIComponent(AGENT_NAME)}/hydrate-turn?${params.toString()}`,
+        `/identities/${encodeURIComponent(currentIdentity().handle)}/hydrate-turn?${params.toString()}`,
         {
           headers: authHeaders()
         }

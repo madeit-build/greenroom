@@ -1,18 +1,18 @@
 import {
   AGENT_AVATAR,
-  AGENT_NAME,
   API_BASE_URL,
   CURRENT_BRANCH,
   CURRENT_REPO,
   HEARTBEAT_SECONDS,
   HOST_CAPABILITIES,
-  HOST_DISPLAY_NAME,
+  hostDisplayName,
   HOST_HEARTBEAT_ENABLED,
-  HOST_ID,
+  hostId,
   HOST_PRIORITY,
   HOST_TYPE
 } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity } from "./identity.js";
 import { PRESENCE_CLIENT_TYPE_MCP, TRANSPORT_STDIO } from "./constants.js";
 import type { HostRegistrationRecord, PresenceRecord } from "./types.js";
 
@@ -35,13 +35,13 @@ async function sendHostHeartbeat(): Promise<void> {
   if (!HOST_HEARTBEAT_ENABLED) {
     return;
   }
-  await apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+  await apiFetch<HostRegistrationRecord>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts/heartbeat`, {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify({
-      host_id: HOST_ID,
+      host_id: hostId(),
       host_type: HOST_TYPE,
-      display_name: HOST_DISPLAY_NAME,
+      display_name: hostDisplayName(),
       capabilities: HOST_CAPABILITIES,
       metadata: {
         adapter: "ts-sdk-repro",

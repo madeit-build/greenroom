@@ -1,9 +1,10 @@
-import { AGENT_NAME, AGENT_TOKEN, API_BASE_URL } from "./config.js";
+import { AGENT_TOKEN, API_BASE_URL } from "./config.js";
+import { currentIdentity } from "./identity.js";
 
 export function authHeaders(): HeadersInit {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "X-Agent-Name": AGENT_NAME
+    "X-Identity-Handle": currentIdentity().handle
   };
   if (AGENT_TOKEN) {
     headers["X-Agent-Token"] = AGENT_TOKEN;
