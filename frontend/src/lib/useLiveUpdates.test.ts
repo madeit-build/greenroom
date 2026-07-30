@@ -52,6 +52,18 @@ test.each(["presence.updated", "presence.changed"])("%s invalidates presence", (
   expect(invalidate).toHaveBeenCalledWith(["presence"]);
 });
 
+test.each(["presence.updated", "presence.changed"])(
+  "%s also invalidates the identity roster, since a presence change can mean a new identity",
+  (type) => {
+    const invalidate = vi.fn();
+    handleLiveMessage(
+      { type },
+      { invalidate, currentThreadId: "T1", agentName: "wren", bumpUnread: vi.fn(), setTarget: vi.fn(), onDeliveryChanged: vi.fn() },
+    );
+    expect(invalidate).toHaveBeenCalledWith(["identities", "roster"]);
+  },
+);
+
 test("delivery.changed runs the delivery consumer", () => {
   const onDeliveryChanged = vi.fn();
   handleLiveMessage(

@@ -35,6 +35,16 @@ const THEME_LABEL: Record<ThemePreference, string> = {
   light: "Light",
 };
 
+// Shown in place of a presence entry's name/avatar while its identity roster
+// row hasn't arrived yet (there is a real window before that fetch lands,
+// even though presence changes now invalidate the roster — see
+// lib/useLiveUpdates.ts and useHeartbeatPresence). Deliberately not derived
+// from member.agent_handle in any way: no substring of an opaque handle is
+// ever acceptable here, and this must read as "not resolved yet," not as a
+// real (if terse) name.
+const PENDING_IDENTITY_AVATAR = "?";
+const PENDING_IDENTITY_LABEL = "resolving name…";
+
 function browserHostStorageKey(): string {
   return "agent-collab:browserHostId";
 }
@@ -347,17 +357,20 @@ export default function App() {
         <div className="flex items-center gap-3">
           <div className="flex -space-x-1.5">
             {topPresence.map((member) => {
-              // member.agent_handle is opaque (agt_...); resolve it through
-              // the identity roster for what's actually shown to a human.
-              // Falling back to the handle only covers the gap between a
-              // presence heartbeat landing and its identity roster row
-              // appearing — it should never be user-visible in steady state.
-              const displayName = displayNameByHandle.get(member.agent_handle) ?? member.agent_handle;
+              // member.agent_handle is opaque (agt_...) and must never reach
+              // the UI as text; resolve it through the identity roster for
+              // what's actually shown to a human. The roster row can
+              // legitimately not exist yet (a brand-new identity's first
+              // heartbeat, before the roster invalidation this fires
+              // — lib/useLiveUpdates.ts, useHeartbeatPresence — has been
+              // fetched), so the fallback is an explicitly-provisional
+              // placeholder, never a fragment of the handle itself.
+              const displayName = displayNameByHandle.get(member.agent_handle) ?? null;
               return (
                 <Avatar
                   key={member.agent_handle}
-                  label={member.avatar || defaultAvatarForAgent(displayName)}
-                  title={`${displayName} • ${member.status}`}
+                  label={member.avatar || (displayName ? defaultAvatarForAgent(displayName) : PENDING_IDENTITY_AVATAR)}
+                  title={`${displayName ?? PENDING_IDENTITY_LABEL} • ${member.status}`}
                   className="ring-2 ring-background"
                 />
               );

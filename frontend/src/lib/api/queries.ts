@@ -68,6 +68,13 @@ export function useIdentityRoster() {
   return useQuery({
     queryKey: queryKeys.identityRoster(),
     queryFn: () => apiFetch<IdentityRecord[]>("/identities", { identity }),
+    // Presence changes invalidate this roster roughly once per 15s heartbeat
+    // cycle (useLiveUpdates.ts, useHeartbeatPresence's onSuccess) — that
+    // invalidation forces a refetch regardless of staleTime, so this doesn't
+    // gate that. What it does gate: a second component mounting this same
+    // query moments after the first shouldn't trigger its own redundant
+    // fetch-on-mount while the roster is still fresh.
+    staleTime: 10_000,
   });
 }
 

@@ -117,6 +117,11 @@ export function useHeartbeatPresence() {
       apiFetch<PresenceRecord>("/presence/heartbeat", { method: "POST", body: JSON.stringify(body), identity }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.presence() });
+      // A locally-minted identity's own first heartbeat is exactly the
+      // moment its roster row can appear; without this, this same tab could
+      // wait for the next websocket presence broadcast (or never see one,
+      // if this is the only browser open) to resolve its own display name.
+      qc.invalidateQueries({ queryKey: queryKeys.identityRoster() });
     },
   });
 }
