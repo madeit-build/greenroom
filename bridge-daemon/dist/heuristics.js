@@ -99,7 +99,7 @@ function deriveForResolution(event, currentAgent) {
         shouldPoke: false,
     };
 }
-export function deriveSignal(event, currentAgent, agentNames) {
+export function deriveSignal(event, currentAgent, agentNames, resolveDisplayName) {
     if (event.type === "message.created") {
         return deriveForMessage(event, currentAgent, agentNames);
     }
@@ -107,12 +107,17 @@ export function deriveSignal(event, currentAgent, agentNames) {
         return deriveForResolution(event, currentAgent);
     }
     if (event.type === "presence.updated") {
+        // event.presence.agent_handle is an opaque agt_... handle now (see
+        // types.ts), so it is resolved to a display name before it ever reaches
+        // a title/body a human reads. The event key stays handle-based - it is
+        // a dedup key, not something rendered.
+        const displayName = resolveDisplayName(event.presence.agent_handle);
         return {
-            eventKey: `presence:${event.presence.agent_name}:${event.presence.last_seen_at}`,
+            eventKey: `presence:${event.presence.agent_handle}:${event.presence.last_seen_at}`,
             threadKey: null,
             signal: "ignore",
             reason: "presence-update",
-            title: `Presence update for ${event.presence.agent_name}`,
+            title: `Presence update for ${displayName}`,
             body: `${event.presence.client_type} ${event.presence.status}`,
             shouldNotify: false,
             shouldPoke: false,

@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import { loadConfig } from "./config.js";
 import { appendEventLog } from "./event-log.js";
 import { deriveSignal } from "./heuristics.js";
+import { UNRESOLVED_DISPLAY_NAME, refreshRoster, resolveDisplayName, resolveIdentity } from "./identity.js";
 import { notify } from "./notifier.js";
 import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
@@ -113,7 +114,18 @@ async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
     return;
   }
 
-  const derived = deriveSignal(payload, config.agentName, config.directMentionNames);
+  if (payload.type === "presence.updated" && resolveDisplayName(payload.presence.agent_handle) === UNRESOLVED_DISPLAY_NAME) {
+    // Best-effort: a new identity may have minted after startup. Refresh once
+    // so this (or at least the next) presence title resolves to a name
+    // instead of falling back to the placeholder.
+    try {
+      await refreshRoster(config.apiBaseUrl);
+    } catch (error) {
+      console.error("[bridge] failed to refresh identity roster", error);
+    }
+  }
+
+  const derived = deriveSignal(payload, config.agentName, config.directMentionNames, resolveDisplayName);
   if (processedEventKeys.has(derived.eventKey)) {
     return;
   }
@@ -229,4 +241,17 @@ function connect(): void {
   });
 }
 
-connect();
+async function main(): Promise<void> {
+  const config = loadConfig();
+  // Resolved once, here, and held for the process lifetime via
+  // identity.ts's currentIdentity() - never re-resolved mid-run, exactly as
+  // ts-sdk-repro's server.ts does before touching anything else.
+  const identity = await resolveIdentity(config.apiBaseUrl, config.agentName, null, config.authToken);
+  console.log(`[bridge] identity resolved: ${identity.displayName} (handle ${identity.handle})`);
+  connect();
+}
+
+main().catch((error) => {
+  console.error("[bridge] failed to resolve identity at startup", error);
+  process.exit(1);
+});
