@@ -227,6 +227,17 @@ class IdentityRecord(BaseModel):
     last_seen_slot: str | None = None
 
 
+class MintIdentityRequest(BaseModel):
+    display_name: str | None = None
+    avatar: str | None = None
+    provisional: bool = False
+
+
+class ClaimIdentityRequest(BaseModel):
+    display_name: str
+    avatar: str | None = None
+
+
 class HydratedTurnResponse(BaseModel):
     agent_name: MessageAuthor
     pending_count: int

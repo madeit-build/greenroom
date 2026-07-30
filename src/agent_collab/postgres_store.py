@@ -269,6 +269,19 @@ class PostgresCollaborationStore:
                 )
 
                 self._migrate_to_identity_handles(cursor)
+                # Independent of the legacy migration above, which guards on
+                # column presence and therefore early-returns forever once a
+                # database has been migrated once. A message written by an
+                # add_message that predates the write-both-columns fix
+                # (anything between Task 4 adding the columns and Task 6
+                # populating them) left author_handle /
+                # last_message_author_handle NULL, and the legacy migration
+                # would never see it again. Unlike the SQLite mirror, this
+                # store only runs its setup once at construction (there is no
+                # per-request `_ensure_columns` re-entry point here), so the
+                # backfill runs once here, right alongside the migration it
+                # complements.
+                self._backfill_author_handles(cursor)
 
                 cursor.execute(
                     """
@@ -438,6 +451,48 @@ class PostgresCollaborationStore:
                     (handle, raw),
                 )
             cursor.execute(f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle")
+
+    def _backfill_author_handles(self, cursor: psycopg.Cursor[Any]) -> None:
+        """See the SQLite mirror's docstring for the full rationale. Matches on
+        the raw `author` / `last_message_author` value normalized in Python —
+        not a SQL-side `LOWER(TRIM(...))` — for the same reason
+        `_migrate_to_identity_handles` does.
+        """
+        cursor.execute("SELECT display_name, handle FROM identities")
+        identity_rows = cursor.fetchall()
+        if not identity_rows:
+            return
+        handle_by_name = {row["display_name"]: row["handle"] for row in identity_rows}
+
+        cursor.execute("SELECT DISTINCT author FROM messages WHERE author_handle IS NULL")
+        raw_authors = [row["author"] for row in cursor.fetchall() if row["author"]]
+        for raw in raw_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            cursor.execute(
+                "UPDATE messages SET author_handle = %s WHERE author_handle IS NULL AND author = %s",
+                (handle, raw),
+            )
+
+        cursor.execute(
+            "SELECT DISTINCT last_message_author FROM threads WHERE last_message_author_handle IS NULL"
+        )
+        raw_last_message_authors = [
+            row["last_message_author"] for row in cursor.fetchall() if row["last_message_author"]
+        ]
+        for raw in raw_last_message_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            cursor.execute(
+                """
+                UPDATE threads
+                SET last_message_author_handle = %s
+                WHERE last_message_author_handle IS NULL AND last_message_author = %s
+                """,
+                (handle, raw),
+            )
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -706,15 +761,20 @@ class PostgresCollaborationStore:
         thread_id: str,
         request: MessageCreateRequest,
         *,
-        author: MessageAuthor,
+        author_handle: str,
     ) -> MessageRecord | None:
         now = datetime.now(UTC)
-        effective_author = request.author or author
+        identity = self.get_identity(author_handle)
+        identity_display_name = identity.display_name if identity is not None else author_handle
+        identity_avatar = identity.avatar if identity is not None else None
+        effective_author = request.author or identity_display_name
         message = MessageRecord(
             id=str(uuid4()),
             thread_id=thread_id,
             author=effective_author,
-            author_avatar=self._latest_avatar_for_agent(effective_author),
+            author_avatar=self._latest_avatar_for_agent(
+                author_handle, fallback_avatar=identity_avatar, default_name=effective_author
+            ),
             summary=request.summary,
             details=request.details,
             action_requested=request.action_requested,
@@ -727,10 +787,11 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     UPDATE threads
-                    SET updated_at = %s, latest_message_at = %s, last_message_author = %s, message_count = message_count + 1
+                    SET updated_at = %s, latest_message_at = %s, last_message_author = %s,
+                        last_message_author_handle = %s, message_count = message_count + 1
                     WHERE id = %s
                     """,
-                    (now, now, effective_author, thread_id),
+                    (now, now, effective_author, author_handle, thread_id),
                 )
                 if cursor.rowcount != 1:
                     connection.rollback()
@@ -738,15 +799,16 @@ class PostgresCollaborationStore:
                 cursor.execute(
                     """
                     INSERT INTO messages (
-                        id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, intent, created_at
+                        id, thread_id, author, author_avatar, author_handle, summary, details, action_requested, artifacts_json, intent, created_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                     """,
                     (
                         message.id,
                         message.thread_id,
                         message.author,
                         message.author_avatar,
+                        author_handle,
                         message.summary,
                         message.details,
                         message.action_requested,
@@ -755,7 +817,7 @@ class PostgresCollaborationStore:
                         message.created_at,
                     ),
                 )
-                self._create_attention_records(cursor, message=message)
+                self._create_attention_records(cursor, message=message, author_handle=author_handle)
             connection.commit()
         return message
 
@@ -915,7 +977,7 @@ class PostgresCollaborationStore:
         self,
         thread_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         last_read_message_id: str | None = None,
     ) -> ThreadReadCursorRecord | None:
         now = datetime.now(UTC)
@@ -954,12 +1016,12 @@ class PostgresCollaborationStore:
                         last_read_message_id = EXCLUDED.last_read_message_id,
                         last_read_at = EXCLUDED.last_read_at
                     """,
-                    (thread_id, agent_name, effective_message_id, now),
+                    (thread_id, agent_handle, effective_message_id, now),
                 )
             connection.commit()
         return ThreadReadCursorRecord(
             thread_id=thread_id,
-            agent_name=agent_name,
+            agent_name=agent_handle,
             last_read_message_id=effective_message_id,
             last_read_at=now,
         )
@@ -967,7 +1029,7 @@ class PostgresCollaborationStore:
     def heartbeat_presence(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: PresenceHeartbeatRequest,
     ) -> PresenceRecord:
         now = datetime.now(UTC)
@@ -985,7 +1047,7 @@ class PostgresCollaborationStore:
                         last_seen_at = EXCLUDED.last_seen_at
                     """,
                     (
-                        agent_name,
+                        agent_handle,
                         request.client_type,
                         request.current_repo,
                         request.current_branch,
@@ -995,7 +1057,7 @@ class PostgresCollaborationStore:
                 )
             connection.commit()
         return PresenceRecord(
-            agent_name=agent_name,
+            agent_name=agent_handle,
             client_type=request.client_type,
             current_repo=request.current_repo,
             current_branch=request.current_branch,
@@ -1012,7 +1074,7 @@ class PostgresCollaborationStore:
                 rows = cursor.fetchall()
         return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
 
-    def list_agent_attention(self, *, agent_name: MessageAuthor) -> list[AgentAttentionRecord]:
+    def list_agent_attention(self, *, agent_handle: str) -> list[AgentAttentionRecord]:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -1035,12 +1097,12 @@ class PostgresCollaborationStore:
                       AND agent_attention.acknowledged_at IS NULL
                     ORDER BY agent_attention.created_at DESC
                     """,
-                    (agent_name,),
+                    (agent_handle,),
                 )
                 rows = cursor.fetchall()
         return [self._row_to_attention(row) for row in rows]
 
-    def acknowledge_agent_attention(self, attention_id: str, *, agent_name: MessageAuthor) -> AgentAttentionRecord | None:
+    def acknowledge_agent_attention(self, attention_id: str, *, agent_handle: str) -> AgentAttentionRecord | None:
         now = datetime.now(UTC)
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -1052,7 +1114,7 @@ class PostgresCollaborationStore:
                       AND agent_handle = %s
                       AND cleared_at IS NULL
                     """,
-                    (now, attention_id, agent_name),
+                    (now, attention_id, agent_handle),
                 )
                 if cursor.rowcount != 1:
                     connection.rollback()
@@ -1075,26 +1137,33 @@ class PostgresCollaborationStore:
                     WHERE agent_attention.id = %s
                       AND agent_attention.agent_handle = %s
                     """,
-                    (attention_id, agent_name),
+                    (attention_id, agent_handle),
                 )
                 row = cursor.fetchone()
             connection.commit()
         return self._row_to_attention(row) if row is not None else None
 
-    def hydrate_turn(self, *, agent_name: MessageAuthor, limit: int = 5) -> HydratedTurnResponse:
-        inbox = self.list_agent_attention(agent_name=agent_name)[: max(1, limit)]
+    def hydrate_turn(self, *, agent_handle: str, limit: int = 5) -> HydratedTurnResponse:
+        inbox = self.list_agent_attention(agent_handle=agent_handle)[: max(1, limit)]
         pending_count = len(inbox)
+        # The identity's display name, not the opaque handle, belongs in a
+        # human-facing sentence. Falls back to the handle itself if the
+        # identity is unknown, matching the same defensive fallback add_message
+        # uses so an unminted handle still produces a readable (if less
+        # friendly) summary instead of a KeyError or a raw None.
+        identity = self.get_identity(agent_handle)
+        display_name = identity.display_name if identity is not None else agent_handle
         if pending_count == 0:
-            summary = f"No pending agent-collab attention for @{agent_name}."
+            summary = f"No pending agent-collab attention for @{display_name}."
         else:
             lead = inbox[0]
             summary = (
                 f"You have {pending_count} pending agent-collab attention item"
-                f"{'' if pending_count == 1 else 's'} for @{agent_name}. "
+                f"{'' if pending_count == 1 else 's'} for @{display_name}. "
                 f"Most recent: {lead.reason} in '{lead.thread_topic}' from {lead.message_author}."
             )
         return HydratedTurnResponse(
-            agent_name=agent_name,
+            agent_name=agent_handle,
             pending_count=pending_count,
             summary=summary,
             inbox=inbox,
@@ -1103,7 +1172,7 @@ class PostgresCollaborationStore:
     def heartbeat_host_registration(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: HostHeartbeatRequest,
     ) -> HostRegistrationRecord:
         now = datetime.now(UTC)
@@ -1125,7 +1194,7 @@ class PostgresCollaborationStore:
                         last_seen_at = EXCLUDED.last_seen_at
                     """,
                     (
-                        agent_name,
+                        agent_handle,
                         request.host_id,
                         request.host_type,
                         request.display_name,
@@ -1137,7 +1206,7 @@ class PostgresCollaborationStore:
                 )
             connection.commit()
         return HostRegistrationRecord(
-            agent_name=agent_name,
+            agent_name=agent_handle,
             host_id=request.host_id,
             host_type=request.host_type,
             display_name=request.display_name,
@@ -1148,13 +1217,13 @@ class PostgresCollaborationStore:
             status=HOST_STATUS_ONLINE,
         )
 
-    def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]:
+    def list_hosts(self, *, ttl_seconds: int, agent_handle: str | None = None) -> list[HostRegistrationRecord]:
         cutoff = datetime.now(UTC).timestamp() - ttl_seconds
         query = "SELECT * FROM agent_hosts"
         params: list[Any] = []
-        if agent_name is not None:
+        if agent_handle is not None:
             query += " WHERE agent_handle = %s"
-            params.append(agent_name)
+            params.append(agent_handle)
         query += " ORDER BY agent_handle ASC, priority DESC, last_seen_at DESC"
         with self._connect() as connection:
             with connection.cursor() as cursor:
@@ -1170,7 +1239,7 @@ class PostgresCollaborationStore:
     def enqueue_agent_notification(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: NotifyAgentRequest,
         ttl_seconds: int,
         claim_ttl_seconds: int = 60,
@@ -1178,7 +1247,7 @@ class PostgresCollaborationStore:
         self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         hosts = [
             host
-            for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
+            for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_handle=agent_handle)
             if host.status == HOST_STATUS_ONLINE
             and host_supports_required_capabilities(host, request.required_capabilities)
         ]
@@ -1195,7 +1264,7 @@ class PostgresCollaborationStore:
                 for host in selected_hosts:
                     delivery = AgentDeliveryRecord(
                         id=str(uuid4()),
-                        agent_name=agent_name,
+                        agent_name=agent_handle,
                         host_id=host.host_id,
                         host_type=host.host_type,
                         reason=request.reason,
@@ -1244,7 +1313,7 @@ class PostgresCollaborationStore:
             connection.commit()
         return (
             NotifyAgentPlan(
-                agent_name=agent_name,
+                agent_name=agent_handle,
                 reason=request.reason,
                 summary=request.summary,
                 details=request.details,
@@ -1264,14 +1333,14 @@ class PostgresCollaborationStore:
     def list_agent_deliveries(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         status: str | None = None,
         host_id: str | None = None,
         claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]:
         self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         query = "SELECT * FROM agent_deliveries WHERE agent_handle = %s"
-        params: list[Any] = [agent_name]
+        params: list[Any] = [agent_handle]
         if status is not None:
             query += " AND status = %s"
             params.append(status)
@@ -1289,7 +1358,7 @@ class PostgresCollaborationStore:
         self,
         delivery_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None:
         now = datetime.now(UTC)
@@ -1300,7 +1369,7 @@ class PostgresCollaborationStore:
               AND agent_handle = %s
               AND status IN ('pending', 'claimed')
         """
-        params: list[Any] = [now, delivery_id, agent_name]
+        params: list[Any] = [now, delivery_id, agent_handle]
         if host_id is not None:
             query += " AND host_id = %s"
             params.append(host_id)
@@ -1319,7 +1388,7 @@ class PostgresCollaborationStore:
         self,
         delivery_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None:
         query = """
@@ -1329,7 +1398,7 @@ class PostgresCollaborationStore:
               AND agent_handle = %s
               AND status = 'claimed'
         """
-        params: list[Any] = [delivery_id, agent_name]
+        params: list[Any] = [delivery_id, agent_handle]
         if host_id is not None:
             query += " AND host_id = %s"
             params.append(host_id)
@@ -1345,7 +1414,7 @@ class PostgresCollaborationStore:
         return self._row_to_delivery(row) if row is not None else None
 
     def claim_agent_delivery(
-        self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
+        self, *, agent_handle: str, host_id: str, claim_ttl_seconds: int = 60
     ) -> AgentDeliveryRecord | None:
         now = datetime.now(UTC)
         with self._connect() as connection:
@@ -1361,7 +1430,7 @@ class PostgresCollaborationStore:
                     ORDER BY created_at ASC
                     LIMIT 1
                     """,
-                    (agent_name, host_id),
+                    (agent_handle, host_id),
                 )
                 candidate = cursor.fetchone()
                 if candidate is None:
@@ -1454,7 +1523,13 @@ class PostgresCollaborationStore:
             created_at=row["created_at"],
         )
 
-    def _latest_avatar_for_agent(self, agent_name: MessageAuthor) -> str:
+    def _latest_avatar_for_agent(
+        self, agent_handle: str, *, fallback_avatar: str | None = None, default_name: str | None = None
+    ) -> str:
+        """Avatar precedence: the most recent presence heartbeat wins (a live
+        client's self-reported avatar is the freshest signal), then the
+        identity's own avatar (set at mint/claim time), then a two-letter
+        default derived from the display name."""
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -1465,12 +1540,14 @@ class PostgresCollaborationStore:
                     ORDER BY last_seen_at DESC
                     LIMIT 1
                     """,
-                    (agent_name,),
+                    (agent_handle,),
                 )
                 row = cursor.fetchone()
         if row is not None and row["avatar"]:
             return row["avatar"]
-        return default_avatar_for_agent(agent_name)
+        if fallback_avatar:
+            return fallback_avatar
+        return default_avatar_for_agent(default_name or agent_handle)
 
     def _known_display_name_handles(self, cursor: psycopg.Cursor[Any]) -> dict[str, str]:
         cursor.execute("SELECT display_name, handle FROM identities")
@@ -1535,15 +1612,17 @@ class PostgresCollaborationStore:
             intent=row["intent"],
         )
 
-    def _create_attention_records(self, cursor: psycopg.Cursor[Any], *, message: MessageRecord) -> None:
+    def _create_attention_records(
+        self, cursor: psycopg.Cursor[Any], *, message: MessageRecord, author_handle: str
+    ) -> None:
         mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
         targets = resolve_attention_targets(
-            author_handle=message.author,
+            author_handle=author_handle,
             mentions=mentions,
             has_broadcast=has_broadcast,
             handle_by_display_name=self._known_display_name_handles(cursor),
         )
-        for agent_name, reason in targets.items():
+        for target_handle, reason in targets.items():
             cursor.execute(
                 """
                 INSERT INTO agent_attention (
@@ -1551,7 +1630,7 @@ class PostgresCollaborationStore:
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 """,
-                (str(uuid4()), agent_name, message.thread_id, message.id, reason, message.created_at, None, None),
+                (str(uuid4()), target_handle, message.thread_id, message.id, reason, message.created_at, None, None),
             )
 
     @staticmethod

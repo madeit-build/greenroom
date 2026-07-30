@@ -22,20 +22,24 @@ from agent_collab.host_contracts import (
     select_notification_hosts,
 )
 from agent_collab.constants import HOST_STATUS_ONLINE
+from agent_collab.identity import InvalidDisplayNameError
 from agent_collab.models import (
     AgentAttentionRecord,
     AgentDeliveryRecord,
     BridgeEventRecord,
     BridgeRuntimeConfigRecord,
     BridgeStatusRecord,
+    ClaimIdentityRequest,
     DecideThreadRequest,
     HostContractRecord,
     HostHeartbeatRequest,
     HostRegistrationRecord,
     HydratedTurnResponse,
+    IdentityRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
+    MintIdentityRequest,
     NotifyAgentPlan,
     NotifyAgentResult,
     NotifyAgentRequest,
@@ -51,10 +55,11 @@ from agent_collab.models import (
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
-from agent_collab.security import require_agent_identity
+from agent_collab.security import require_identity_handle
 from agent_collab.store import (
     CollaborationStore,
     CollaborationStoreProtocol,
+    DisplayNameTakenError,
     InvalidThreadReferenceError,
     ThreadAlreadyDecidedError,
 )
@@ -135,10 +140,21 @@ async def broadcast_delivery_change() -> None:
     await _broadcast({"type": "delivery.changed"})
 
 
-def _require_matching_agent(path_agent_name: str, current_agent_name: MessageAuthor) -> MessageAuthor:
-    if path_agent_name != current_agent_name:
+def _require_matching_identity(path_handle: str, current_handle: str) -> str:
+    if path_handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
-    return current_agent_name
+    return current_handle
+
+
+def _resolve_display_name(handle: str) -> str:
+    """The display-name snapshot columns (`threads.created_by`,
+    `threads.decided_by`) record what was rendered at the time of writing, the
+    same way `messages.author` does. Falls back to the raw handle if it is
+    unminted, so an ad-hoc caller that never went through `/identities` still
+    gets a thread it can read rather than a 404 or a KeyError.
+    """
+    identity = store.get_identity(handle)
+    return identity.display_name if identity is not None else handle
 
 
 async def _broadcast(payload: dict[str, Any]) -> None:
@@ -215,7 +231,7 @@ def bridge_config(agent_name: str = Query(default=DEFAULT_AGENT_NAME)) -> Bridge
 @app.put("/bridge/config", response_model=BridgeRuntimeConfigRecord)
 def update_bridge_config(
     request: BridgeRuntimeConfigRecord,
-    _: Annotated[str, Depends(require_agent_identity)],
+    _: Annotated[str, Depends(require_identity_handle)],
 ) -> BridgeRuntimeConfigRecord:
     return save_bridge_config(BRIDGE_DATA_DIR, request)
 
@@ -243,43 +259,82 @@ def get_host_contract_detail(host_type: str) -> HostContractRecord:
     return contract
 
 
-@app.get("/agents/{agent_name}/hosts", response_model=list[HostRegistrationRecord])
-def list_agent_hosts(agent_name: str) -> list[HostRegistrationRecord]:
-    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=agent_name)
+@app.post("/identities", response_model=IdentityRecord)
+def mint_identity(request: MintIdentityRequest) -> IdentityRecord:
+    try:
+        return store.mint_identity(
+            display_name=request.display_name,
+            avatar=request.avatar,
+            provisional=request.provisional,
+        )
+    except InvalidDisplayNameError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except DisplayNameTakenError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.get("/identities", response_model=list[IdentityRecord])
+def list_identities() -> list[IdentityRecord]:
+    return store.list_identities()
+
+
+@app.post("/identities/{handle}/claim", response_model=IdentityRecord)
+def claim_identity(
+    handle: str,
+    request: ClaimIdentityRequest,
+    current_handle: Annotated[str, Depends(require_identity_handle)],
+) -> IdentityRecord:
+    if handle != current_handle:
+        raise HTTPException(status_code=403, detail="Identity mismatch.")
+    if store.get_identity(handle) is None:
+        raise HTTPException(status_code=404, detail="Unknown identity.")
+    try:
+        return store.claim_display_name(
+            handle, display_name=request.display_name, avatar=request.avatar
+        )
+    except InvalidDisplayNameError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except DisplayNameTakenError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.get("/identities/{handle}/hosts", response_model=list[HostRegistrationRecord])
+def list_agent_hosts(handle: str) -> list[HostRegistrationRecord]:
+    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
 
 
 @app.post("/presence/heartbeat", response_model=PresenceRecord)
 async def heartbeat_presence(
     request: PresenceHeartbeatRequest,
-    agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: Annotated[str, Depends(require_identity_handle)],
 ) -> PresenceRecord:
-    presence = store.heartbeat_presence(agent_name=agent_name, request=request)
+    presence = store.heartbeat_presence(agent_handle=handle, request=request)
     await broadcast_presence_updated(presence)
     return presence
 
 
-@app.post("/agents/{agent_name}/hosts/heartbeat", response_model=HostRegistrationRecord)
+@app.post("/identities/{handle}/hosts/heartbeat", response_model=HostRegistrationRecord)
 async def heartbeat_host_registration(
-    agent_name: str,
+    handle: str,
     request: HostHeartbeatRequest,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    current_handle: Annotated[str, Depends(require_identity_handle)],
 ) -> HostRegistrationRecord:
-    if agent_name != current_agent_name:
+    if handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
-    host = store.heartbeat_host_registration(agent_name=agent_name, request=request)
+    host = store.heartbeat_host_registration(agent_handle=handle, request=request)
     await broadcast_host_change()
     return host
 
 
-@app.post("/agents/{agent_name}/notify/plan", response_model=NotifyAgentPlan)
+@app.post("/identities/{handle}/notify/plan", response_model=NotifyAgentPlan)
 def plan_agent_notification(
-    agent_name: str,
+    handle: str,
     request: NotifyAgentRequest,
-    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    _: Annotated[str, Depends(require_identity_handle)],
 ) -> NotifyAgentPlan:
     hosts = [
         host
-        for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_name=agent_name)
+        for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
         if host.status == HOST_STATUS_ONLINE
         and host_supports_required_capabilities(host, request.required_capabilities)
     ]
@@ -290,7 +345,7 @@ def plan_agent_notification(
         preferred_thread_id=request.thread_id,
     )
     return NotifyAgentPlan(
-        agent_name=agent_name,
+        agent_name=handle,
         reason=request.reason,
         summary=request.summary,
         details=request.details,
@@ -306,14 +361,14 @@ def plan_agent_notification(
     )
 
 
-@app.post("/agents/{agent_name}/notify", response_model=NotifyAgentResult)
+@app.post("/identities/{handle}/notify", response_model=NotifyAgentResult)
 async def notify_agent(
-    agent_name: str,
+    handle: str,
     request: NotifyAgentRequest,
-    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    _: Annotated[str, Depends(require_identity_handle)],
 ) -> NotifyAgentResult:
     plan, deliveries = store.enqueue_agent_notification(
-        agent_name=agent_name,
+        agent_handle=handle,
         request=request,
         ttl_seconds=PRESENCE_TTL_SECONDS,
         claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
@@ -323,30 +378,30 @@ async def notify_agent(
     return NotifyAgentResult(**plan.model_dump(), deliveries=deliveries)
 
 
-@app.get("/agents/{agent_name}/deliveries", response_model=list[AgentDeliveryRecord])
+@app.get("/identities/{handle}/deliveries", response_model=list[AgentDeliveryRecord])
 def list_agent_deliveries(
-    agent_name: str,
+    handle: str,
     status: str | None = Query(default=None, pattern="^(pending|claimed|acknowledged)$"),
     host_id: str | None = Query(default=None),
 ) -> list[AgentDeliveryRecord]:
     return store.list_agent_deliveries(
-        agent_name=agent_name,
+        agent_handle=handle,
         status=status,
         host_id=host_id,
         claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
     )
 
 
-@app.post("/agents/{agent_name}/deliveries/claim", response_model=AgentDeliveryRecord)
+@app.post("/identities/{handle}/deliveries/claim", response_model=AgentDeliveryRecord)
 async def claim_agent_delivery(
-    agent_name: str,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: str,
+    current_handle: Annotated[str, Depends(require_identity_handle)],
     host_id: str = Query(..., min_length=1),
 ) -> AgentDeliveryRecord:
-    if agent_name != current_agent_name:
+    if handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
     delivery = store.claim_agent_delivery(
-        agent_name=agent_name,
+        agent_handle=handle,
         host_id=host_id,
         claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
     )
@@ -356,77 +411,77 @@ async def claim_agent_delivery(
     return delivery
 
 
-@app.post("/agents/{agent_name}/deliveries/{delivery_id}/ack", response_model=AgentDeliveryRecord)
+@app.post("/identities/{handle}/deliveries/{delivery_id}/ack", response_model=AgentDeliveryRecord)
 async def acknowledge_agent_delivery(
-    agent_name: str,
+    handle: str,
     delivery_id: str,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    current_handle: Annotated[str, Depends(require_identity_handle)],
     host_id: str | None = Query(default=None),
 ) -> AgentDeliveryRecord:
-    if agent_name != current_agent_name:
+    if handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
-    delivery = store.acknowledge_agent_delivery(delivery_id, agent_name=agent_name, host_id=host_id)
+    delivery = store.acknowledge_agent_delivery(delivery_id, agent_handle=handle, host_id=host_id)
     if delivery is None:
         raise HTTPException(status_code=404, detail="Delivery not found.")
     await broadcast_delivery_change()
     return delivery
 
 
-@app.post("/agents/{agent_name}/deliveries/{delivery_id}/release", response_model=AgentDeliveryRecord)
+@app.post("/identities/{handle}/deliveries/{delivery_id}/release", response_model=AgentDeliveryRecord)
 async def release_agent_delivery(
-    agent_name: str,
+    handle: str,
     delivery_id: str,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    current_handle: Annotated[str, Depends(require_identity_handle)],
     host_id: str | None = Query(default=None),
 ) -> AgentDeliveryRecord:
-    if agent_name != current_agent_name:
+    if handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
-    delivery = store.release_agent_delivery(delivery_id, agent_name=agent_name, host_id=host_id)
+    delivery = store.release_agent_delivery(delivery_id, agent_handle=handle, host_id=host_id)
     if delivery is None:
         raise HTTPException(status_code=404, detail="Claimed delivery not found.")
     await broadcast_delivery_change()
     return delivery
 
 
-@app.get("/agents/{agent_name}/inbox", response_model=list[AgentAttentionRecord])
+@app.get("/identities/{handle}/inbox", response_model=list[AgentAttentionRecord])
 def list_agent_inbox(
-    agent_name: str,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: str,
+    current_handle: Annotated[str, Depends(require_identity_handle)],
 ) -> list[AgentAttentionRecord]:
-    resolved_agent_name = _require_matching_agent(agent_name, current_agent_name)
-    return store.list_agent_attention(agent_name=resolved_agent_name)
+    resolved_handle = _require_matching_identity(handle, current_handle)
+    return store.list_agent_attention(agent_handle=resolved_handle)
 
 
-@app.post("/agents/{agent_name}/inbox/{attention_id}/ack", response_model=AgentAttentionRecord)
+@app.post("/identities/{handle}/inbox/{attention_id}/ack", response_model=AgentAttentionRecord)
 def acknowledge_agent_inbox_item(
-    agent_name: str,
+    handle: str,
     attention_id: str,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    current_handle: Annotated[str, Depends(require_identity_handle)],
 ) -> AgentAttentionRecord:
-    resolved_agent_name = _require_matching_agent(agent_name, current_agent_name)
-    attention = store.acknowledge_agent_attention(attention_id, agent_name=resolved_agent_name)
+    resolved_handle = _require_matching_identity(handle, current_handle)
+    attention = store.acknowledge_agent_attention(attention_id, agent_handle=resolved_handle)
     if attention is None:
         raise HTTPException(status_code=404, detail="Inbox item not found.")
     return attention
 
 
-@app.get("/agents/{agent_name}/hydrate-turn", response_model=HydratedTurnResponse)
+@app.get("/identities/{handle}/hydrate-turn", response_model=HydratedTurnResponse)
 def hydrate_agent_turn(
-    agent_name: str,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: str,
+    current_handle: Annotated[str, Depends(require_identity_handle)],
     limit: int = Query(default=5, ge=1, le=20),
 ) -> HydratedTurnResponse:
-    resolved_agent_name = _require_matching_agent(agent_name, current_agent_name)
-    return store.hydrate_turn(agent_name=resolved_agent_name, limit=limit)
+    resolved_handle = _require_matching_identity(handle, current_handle)
+    return store.hydrate_turn(agent_handle=resolved_handle, limit=limit)
 
 
 @app.post("/threads", response_model=ThreadRecord)
 async def create_thread(
     request: ThreadCreateRequest,
-    agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: Annotated[str, Depends(require_identity_handle)],
 ) -> ThreadRecord:
     try:
-        thread = store.create_thread(request, created_by=agent_name)
+        thread = store.create_thread(request, created_by=_resolve_display_name(handle))
     except InvalidThreadReferenceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await broadcast_thread_change()
@@ -455,7 +510,7 @@ def get_thread(thread_id: str) -> ThreadDetail:
 @app.get("/threads/{thread_id}/lineage", response_model=ThreadLineage)
 def get_thread_lineage(
     thread_id: str,
-    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    _: Annotated[str, Depends(require_identity_handle)],
 ) -> ThreadLineage:
     lineage = store.thread_lineage(thread_id)
     if lineage is None:
@@ -479,7 +534,7 @@ def get_thread_messages(
 async def add_message(
     thread_id: str,
     request: MessageCreateRequest,
-    agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: Annotated[str, Depends(require_identity_handle)],
 ) -> MessageRecord:
     thread = store.get_thread(thread_id)
     if thread is None:
@@ -492,23 +547,26 @@ async def add_message(
                 "decision_message_id": thread.decision_message_id,
             },
         )
-    message = store.add_message(thread_id, request, author=agent_name)
+    message = store.add_message(thread_id, request, author_handle=handle)
     if message is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     thread = store.get_thread(thread_id)
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
     mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
+    # The author's own handle, not `message.author` (a display-name snapshot
+    # taken at write time, never the routing key) -- self-exclusion from a
+    # broadcast has to compare handle to handle.
     targets = resolve_attention_targets(
-        author_handle=message.author,
+        author_handle=handle,
         mentions=mentions,
         has_broadcast=has_broadcast,
         handle_by_display_name=store.known_display_name_handles(),
     )
     created_deliveries: list[AgentDeliveryRecord] = []
-    for target_agent_name, reason in targets.items():
+    for target_handle, reason in targets.items():
         _, deliveries = store.enqueue_agent_notification(
-            agent_name=target_agent_name,
+            agent_handle=target_handle,
             request=NotifyAgentRequest(
                 reason=reason,
                 summary=message.summary or f"New message in thread: {thread.topic}",
@@ -537,7 +595,7 @@ async def add_message(
 async def resolve_thread(
     thread_id: str,
     request: ResolveThreadRequest,
-    _: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    _: Annotated[str, Depends(require_identity_handle)],
 ) -> ThreadRecord:
     try:
         # A decided thread is locked. Check before writing so a legacy caller
@@ -559,13 +617,13 @@ async def resolve_thread(
 async def decide_thread(
     thread_id: str,
     request: DecideThreadRequest,
-    current_agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    current_handle: Annotated[str, Depends(require_identity_handle)],
 ) -> ThreadRecord:
     try:
         thread = store.decide_thread(
             thread_id,
             message_id=request.message_id,
-            decided_by=current_agent_name,
+            decided_by=_resolve_display_name(current_handle),
         )
     except ThreadAlreadyDecidedError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -580,10 +638,10 @@ async def decide_thread(
 @app.post("/threads/{thread_id}/read", response_model=ThreadReadCursorRecord)
 def mark_thread_read(
     thread_id: str,
-    agent_name: Annotated[MessageAuthor, Depends(require_agent_identity)],
+    handle: Annotated[str, Depends(require_identity_handle)],
     last_read_message_id: str | None = Query(default=None),
 ) -> ThreadReadCursorRecord:
-    cursor = store.mark_thread_read(thread_id, agent_name=agent_name, last_read_message_id=last_read_message_id)
+    cursor = store.mark_thread_read(thread_id, agent_handle=handle, last_read_message_id=last_read_message_id)
     if cursor is None:
         raise HTTPException(status_code=404, detail="Thread or message not found.")
     return cursor

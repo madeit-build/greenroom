@@ -7,8 +7,8 @@ from agent_collab.main import app
 
 def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
     client = TestClient(app)
-    dex_headers = {"X-Agent-Name": "dex"}
-    wren_headers = {"X-Agent-Name": "wren"}
+    dex_headers = {"X-Identity-Handle": "dex"}
+    wren_headers = {"X-Identity-Handle": "wren"}
 
     thread_response = client.post(
         "/threads",
@@ -22,7 +22,7 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
     thread_id = thread_response.json()["id"]
 
     host_response = client.post(
-        "/agents/dex/hosts/heartbeat",
+        "/identities/dex/hosts/heartbeat",
         json={
             "host_id": "browser-local",
             "host_type": "browser",
@@ -42,7 +42,7 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
         websocket.send_text("ready")
 
         notify_response = client.post(
-            "/agents/dex/notify",
+            "/identities/dex/notify",
             json={
                 "reason": "targeted-mention",
                 "summary": "Need Dex to notice this thread.",
