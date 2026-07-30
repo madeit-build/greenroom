@@ -5,14 +5,12 @@ import {
   CURRENT_REPO,
   HEARTBEAT_SECONDS,
   HOST_CAPABILITIES,
-  hostDisplayName,
   HOST_HEARTBEAT_ENABLED,
-  hostId,
   HOST_PRIORITY,
   HOST_TYPE
 } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { currentIdentity } from "./identity.js";
+import { currentIdentity, hostDisplayName, hostId } from "./identity.js";
 import { PRESENCE_CLIENT_TYPE_MCP, TRANSPORT_STDIO } from "./constants.js";
 import type { HostRegistrationRecord, PresenceRecord } from "./types.js";
 

@@ -29,6 +29,22 @@ export function resetIdentityForTests(): void {
   resolved = null;
 }
 
+// These live here rather than in config.ts because both read the resolved
+// identity: a handle (and the display name it resolved to, which may differ
+// in case from the AGENT_NAME seed) is only knowable after resolveIdentity()
+// completes, which is too late for a module-level const in config.ts. Putting
+// them in config.ts would also mean config.ts importing currentIdentity()
+// from here, closing an import cycle with identity.ts's own import of
+// AGENT_TOKEN/API_BASE_URL from config.ts — the exact hazard tokenHeaders()
+// above was written to avoid. Do not move them back.
+export function hostId(): string {
+  return process.env.AGENT_COLLAB_MCP_HOST_ID ?? `ts-sdk-${currentIdentity().handle}-${process.pid}`;
+}
+
+export function hostDisplayName(): string {
+  return process.env.AGENT_COLLAB_MCP_HOST_DISPLAY_NAME ?? `${currentIdentity().displayName} MCP`;
+}
+
 export async function resolveIdentity(
   displayName: string,
   avatar: string | null

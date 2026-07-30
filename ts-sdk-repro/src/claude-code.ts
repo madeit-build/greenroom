@@ -155,7 +155,7 @@ export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord>
 
 export function buildClaudeCodeHeartbeatPayload(record: HostRegistrationRecord): Record<string, unknown> {
   return {
-    agent_name: record.agent_handle,
+    agent_handle: record.agent_handle,
     host_id: record.host_id,
     host_type: record.host_type,
     status: record.status,

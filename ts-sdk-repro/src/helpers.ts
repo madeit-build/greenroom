@@ -1,11 +1,11 @@
-import { HEARTBEAT_SECONDS, hostId } from "./config.js";
+import { HEARTBEAT_SECONDS } from "./config.js";
 import {
   ATTENTION_REASON_BROADCAST_MENTION,
   ATTENTION_REASON_TARGETED_MENTION,
   DELIVERY_STATUS_VALUES
 } from "./constants.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { currentIdentity } from "./identity.js";
+import { currentIdentity, hostId } from "./identity.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket, ThreadDetail } from "./types.js";
 
 export function firstTemplateParam(value: string | string[]): string {
