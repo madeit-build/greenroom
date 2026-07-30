@@ -1,9 +1,10 @@
 import json
 import sqlite3
+import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Any, Iterator, Protocol
 from uuid import uuid4
 
 from agent_collab.constants import (
@@ -38,7 +39,13 @@ from agent_collab.models import (
     default_avatar_for_agent,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
-from agent_collab.identity import new_handle, normalize_avatar, normalize_display_name
+from agent_collab.identity import (
+    InvalidDisplayNameError,
+    legacy_name_substitute,
+    new_handle,
+    normalize_avatar,
+    normalize_display_name,
+)
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 
 
@@ -56,6 +63,61 @@ class DisplayNameTakenError(Exception):
     def __init__(self, holder: "IdentityRecord") -> None:
         super().__init__(f"{holder.display_name!r} is held by {holder.handle}.")
         self.holder = holder
+
+
+class MigrationReport:
+    """What the one-way `agent_name` -> `agent_handle` migration did, summarised
+    to stderr once it has run.
+
+    A migration that cannot be undone must not be silent: it mints identities,
+    rewrites routing rows, merges rows that collide under normalization, and
+    substitutes names the mention grammar refuses. Every one of those is a
+    decision the operator would otherwise have no record of. Shared by both
+    stores deliberately -- the two run the same migration and should report it
+    in the same words -- but it holds no SQL and no store state.
+    """
+
+    def __init__(self, store_label: str) -> None:
+        self.store_label = store_label
+        self.minted: list[str] = []
+        self.substituted: list[tuple[str, str]] = []
+        self.rewritten: dict[str, int] = {}
+        self.unmapped: dict[str, list[str]] = {}
+        self.merged: list[tuple[str, str, str]] = []
+
+    def rewrote(self, table: str, rows: int) -> None:
+        self.rewritten[table] = self.rewritten.get(table, 0) + rows
+
+    def could_not_map(self, table: str, raw_name: str) -> None:
+        self.unmapped.setdefault(table, []).append(raw_name)
+
+    def merged_row(self, table: str, dropped: str, kept: str) -> None:
+        self.merged.append((table, dropped, kept))
+
+    def emit(self) -> None:
+        lines = [f"[agent-collab] identity-handle migration ({self.store_label}):"]
+        lines.append(f"  identities minted: {len(self.minted)}")
+        for display_name in sorted(self.minted):
+            lines.append(f"    minted {display_name!r}")
+        for original, substitute in self.substituted:
+            lines.append(
+                f"    substituted {original!r} -> {substitute!r} "
+                "(reserved or unmentionable under the naming grammar)"
+            )
+        for table in sorted(self.rewritten):
+            lines.append(f"  rows rewritten in {table}: {self.rewritten[table]}")
+        for table, dropped, kept in self.merged:
+            lines.append(
+                f"  merged in {table}: dropped the row for {dropped!r}, "
+                f"kept the more recent row for {kept!r}"
+            )
+        for table in sorted(self.unmapped):
+            for raw_name in self.unmapped[table]:
+                lines.append(
+                    f"  LEFT UNMAPPED in {table}: {raw_name!r} did not normalize to a name; "
+                    "its rows still carry the raw value"
+                )
+        print("\n".join(lines), file=sys.stderr)
 
 
 class CollaborationStoreProtocol(Protocol):
@@ -526,6 +588,62 @@ class CollaborationStore:
         "agent_attention",
     )
 
+    # The subset of `_ROUTING_TABLES` whose PRIMARY KEY contains the agent name.
+    # Normalization is many-to-one, so `presence('wren', 'mcp')` and
+    # `presence('Wren', 'mcp')` both want to become
+    # `presence(<one handle>, 'mcp')` -- and the second UPDATE would raise
+    # `UNIQUE constraint failed`, aborting `__init__` and leaving an app that
+    # can never start again. Colliding rows are merged first instead, keeping
+    # the most recent by each table's own recency column. Maps table -> (the
+    # other PRIMARY KEY columns, the recency column).
+    #
+    # `agent_deliveries` and `agent_attention` are absent on purpose: their
+    # primary key is `id`, the name is an ordinary column, and a plain rewrite
+    # there cannot collide.
+    _PK_ROUTING_TABLES: dict[str, tuple[tuple[str, ...], str]] = {
+        "presence": (("client_type",), "last_seen_at"),
+        "agent_hosts": (("host_id",), "last_seen_at"),
+        "thread_read_cursors": (("thread_id",), "last_read_at"),
+    }
+
+    def _merge_normalization_collisions(
+        self,
+        connection: sqlite3.Connection,
+        table: str,
+        handle_by_name: dict[str, str],
+        report: MigrationReport,
+    ) -> None:
+        """Collapse rows that would collide on `table`'s PRIMARY KEY once every
+        raw agent name has been rewritten to its handle. The most recent row
+        survives; the rest are deleted. Deleting is the only option available:
+        the two rows describe the same identity on the same key, so there is no
+        third slot to move the loser into, and failing instead is what bricked
+        the app.
+        """
+        siblings, recency = self._PK_ROUTING_TABLES[table]
+        selected = ", ".join(("agent_name", *siblings, recency))
+        groups: dict[tuple[Any, ...], list[tuple[str, Any]]] = {}
+        for row in connection.execute(f"SELECT {selected} FROM {table}").fetchall():
+            raw = row["agent_name"]
+            if not raw:
+                continue
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            key = (handle, *(row[column] for column in siblings))
+            groups.setdefault(key, []).append((raw, row[recency]))
+        where = " AND ".join(("agent_name = ?", *(f"{column} = ?" for column in siblings)))
+        for key, members in groups.items():
+            if len(members) < 2:
+                continue
+            # Most recent wins, with the raw name breaking a tie so the survivor
+            # is a property of the data rather than of SQLite's scan order.
+            members.sort(key=lambda member: (member[1] or "", member[0]), reverse=True)
+            kept = members[0][0]
+            for dropped, _ in members[1:]:
+                connection.execute(f"DELETE FROM {table} WHERE {where}", (dropped, *key[1:]))
+                report.merged_row(table, dropped, kept)
+
     def _migrate_to_identity_handles(self, connection: sqlite3.Connection) -> None:
         def columns(table: str) -> set[str]:
             return {
@@ -578,14 +696,47 @@ class CollaborationStore:
         )
         names.discard("")
 
+        report = MigrationReport("sqlite")
+
+        # `normalize_display_name` is the only door a name is allowed to enter
+        # the system through, and the migration is not an exception to that.
+        # Inserting collected names as raw SQL produced identities for `system`,
+        # `all`, and `here` -- the first is excluded from attention routing and
+        # the other two are BROADCAST_HANDLES, so every `@all` message wrote
+        # attention rows into identities nobody could ever drain -- and for
+        # names containing spaces, which `MENTION_PATTERN` can never match, so
+        # they owned routing rows nobody could address. All four were
+        # unclaimable and unrenameable too, because both of those paths run the
+        # same normalizer that would have rejected them here.
+        existing_handle_by_display_name: dict[str, str] = {
+            row["display_name"]: row["handle"]
+            for row in connection.execute("SELECT display_name, handle FROM identities").fetchall()
+        }
+        taken = set(existing_handle_by_display_name)
+        display_name_for: dict[str, str] = {}
+        refused: list[str] = []
+        for name in sorted(names):
+            try:
+                display_name_for[name] = normalize_display_name(name)
+            except InvalidDisplayNameError:
+                refused.append(name)
+                continue
+            taken.add(display_name_for[name])
+        # Substitutes are derived in a second pass so that a legal legacy name
+        # never loses its own name to a substitute derived from an illegal one.
+        for name in refused:
+            substitute = legacy_name_substitute(name, taken)
+            display_name_for[name] = substitute
+            taken.add(substitute)
+            report.substituted.append((name, substitute))
+
         handle_by_name: dict[str, str] = {}
         now = datetime.now(UTC).isoformat()
         for name in sorted(names):
-            existing = connection.execute(
-                "SELECT handle FROM identities WHERE display_name = ?", (name,)
-            ).fetchone()
-            if existing is not None:
-                handle_by_name[name] = existing["handle"]
+            display_name = display_name_for[name]
+            existing_handle = existing_handle_by_display_name.get(display_name)
+            if existing_handle is not None:
+                handle_by_name[name] = existing_handle
                 continue
             handle = new_handle()
             connection.execute(
@@ -594,9 +745,11 @@ class CollaborationStore:
                     (handle, display_name, avatar, provisional, created_at)
                 VALUES (?, ?, NULL, 0, ?)
                 """,
-                (handle, name, now),
+                (handle, display_name, now),
             )
             handle_by_name[name] = handle
+            existing_handle_by_display_name[display_name] = handle
+            report.minted.append(display_name)
 
         # Display snapshots gain a handle beside them. `author` and
         # `author_avatar` are never touched: they record what was rendered at
@@ -622,13 +775,26 @@ class CollaborationStore:
             for row in connection.execute("SELECT DISTINCT author FROM messages")
             if row[0]
         ]
+        # `AND author_handle IS NULL` is what makes this pass idempotent, and it
+        # is load-bearing rather than defensive. Reattribution by display name
+        # is only correct while a name still belongs to whoever wrote under it:
+        # if `agt_A` held `wren`, renamed away, and `agt_B` later claimed
+        # `wren`, a second run of a bare `WHERE author = 'wren'` would hand
+        # `agt_A`'s history to `agt_B` -- exactly the "routing binds to the
+        # handle, rendering binds to the write-time snapshot" invariant this
+        # whole migration exists to establish. Never overwrite a handle that is
+        # already there.
         for raw in raw_authors:
             handle = handle_by_name.get(raw.strip().lower())
             if handle is None:
+                report.could_not_map("messages", raw)
                 continue
-            connection.execute(
-                "UPDATE messages SET author_handle = ? WHERE author = ?",
-                (handle, raw),
+            report.rewrote(
+                "messages",
+                connection.execute(
+                    "UPDATE messages SET author_handle = ? WHERE author = ? AND author_handle IS NULL",
+                    (handle, raw),
+                ).rowcount,
             )
         raw_last_message_authors = [
             row[0]
@@ -638,16 +804,25 @@ class CollaborationStore:
         for raw in raw_last_message_authors:
             handle = handle_by_name.get(raw.strip().lower())
             if handle is None:
+                report.could_not_map("threads", raw)
                 continue
-            connection.execute(
-                "UPDATE threads SET last_message_author_handle = ? WHERE last_message_author = ?",
-                (handle, raw),
+            report.rewrote(
+                "threads",
+                connection.execute(
+                    """
+                    UPDATE threads SET last_message_author_handle = ?
+                    WHERE last_message_author = ? AND last_message_author_handle IS NULL
+                    """,
+                    (handle, raw),
+                ).rowcount,
             )
 
         # Routing tables are rewritten in place, then the column is renamed.
         for table in self._ROUTING_TABLES:
             if "agent_name" not in columns(table):
                 continue
+            if table in self._PK_ROUTING_TABLES:
+                self._merge_normalization_collisions(connection, table, handle_by_name, report)
             raw_values = [
                 row[0]
                 for row in connection.execute(f"SELECT DISTINCT agent_name FROM {table}")
@@ -656,14 +831,20 @@ class CollaborationStore:
             for raw in raw_values:
                 handle = handle_by_name.get(raw.strip().lower())
                 if handle is None:
+                    report.could_not_map(table, raw)
                     continue
-                connection.execute(
-                    f"UPDATE {table} SET agent_name = ? WHERE agent_name = ?",
-                    (handle, raw),
+                report.rewrote(
+                    table,
+                    connection.execute(
+                        f"UPDATE {table} SET agent_name = ? WHERE agent_name = ?",
+                        (handle, raw),
+                    ).rowcount,
                 )
             connection.execute(
                 f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle"
             )
+
+        report.emit()
 
     def _backfill_author_handles(self, connection: sqlite3.Connection) -> None:
         """Repairs NULL `messages.author_handle` / `threads.last_message_author_handle`

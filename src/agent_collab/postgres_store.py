@@ -37,9 +37,24 @@ from agent_collab.models import (
     default_avatar_for_agent,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
-from agent_collab.identity import new_handle, normalize_avatar, normalize_display_name
+from agent_collab.identity import (
+    InvalidDisplayNameError,
+    legacy_name_substitute,
+    new_handle,
+    normalize_avatar,
+    normalize_display_name,
+)
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
-from agent_collab.store import DisplayNameTakenError, InvalidThreadReferenceError, ThreadAlreadyDecidedError
+from agent_collab.store import (
+    DisplayNameTakenError,
+    InvalidThreadReferenceError,
+    MigrationReport,
+    ThreadAlreadyDecidedError,
+)
+
+# Floor for a NULL recency value while merging rows that collide under name
+# normalization. Aware, because the columns it stands in for are TIMESTAMPTZ.
+_RECENCY_FLOOR = datetime.min.replace(tzinfo=UTC)
 
 
 class PostgresCollaborationStore:
@@ -60,6 +75,19 @@ class PostgresCollaborationStore:
         "agent_deliveries",
         "agent_attention",
     )
+
+    # Mirrors the SQLite store's `_PK_ROUTING_TABLES`; see the full rationale
+    # there. Normalization is many-to-one, so two raw names that differ only in
+    # case or surrounding whitespace both want the same (handle, sibling) key
+    # and the second UPDATE would raise a unique-violation that aborts
+    # `__init__` for good. Maps table -> (the other PRIMARY KEY columns, the
+    # recency column). `agent_deliveries` and `agent_attention` are keyed on
+    # `id`, so a plain rewrite there cannot collide.
+    _PK_ROUTING_TABLES: dict[str, tuple[tuple[str, ...], str]] = {
+        "presence": (("client_type",), "last_seen_at"),
+        "agent_hosts": (("host_id",), "last_seen_at"),
+        "thread_read_cursors": (("thread_id",), "last_read_at"),
+    }
 
     def _initialize(self) -> None:
         with self._connect() as connection:
@@ -333,10 +361,67 @@ class PostgresCollaborationStore:
                 )
             connection.commit()
 
+    def _merge_normalization_collisions(
+        self,
+        cursor: psycopg.Cursor[Any],
+        table: str,
+        handle_by_name: dict[str, str],
+        report: MigrationReport,
+    ) -> None:
+        """Mirror of the SQLite store's `_merge_normalization_collisions`.
+        Collapses rows that would collide on `table`'s PRIMARY KEY once every
+        raw agent name has been rewritten to its handle, keeping the most
+        recent. Rows are read out in full before the first DELETE, because this
+        shares one cursor with the rest of the migration.
+        """
+        siblings, recency = self._PK_ROUTING_TABLES[table]
+        selected = ", ".join(("agent_name", *siblings, recency))
+        cursor.execute(f"SELECT {selected} FROM {table}")
+        groups: dict[tuple[Any, ...], list[tuple[str, Any]]] = {}
+        for row in cursor.fetchall():
+            raw = row["agent_name"]
+            if not raw:
+                continue
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            key = (handle, *(row[column] for column in siblings))
+            groups.setdefault(key, []).append((raw, row[recency]))
+        where = " AND ".join(("agent_name = %s", *(f"{column} = %s" for column in siblings)))
+        for key, members in groups.items():
+            if len(members) < 2:
+                continue
+            # Most recent wins, with the raw name breaking a tie so the survivor
+            # is a property of the data rather than of the scan order. These
+            # recency columns are TIMESTAMPTZ (unlike SQLite's TEXT), so a
+            # missing value is floored to an aware minimum rather than to the
+            # empty string -- datetimes and strings do not compare.
+            members.sort(
+                key=lambda member: (
+                    member[1] if member[1] is not None else _RECENCY_FLOOR,
+                    member[0],
+                ),
+                reverse=True,
+            )
+            kept = members[0][0]
+            for dropped, _ in members[1:]:
+                cursor.execute(f"DELETE FROM {table} WHERE {where}", (dropped, *key[1:]))
+                report.merged_row(table, dropped, kept)
+
     def _migrate_to_identity_handles(self, cursor: psycopg.Cursor[Any]) -> None:
         def columns(table: str) -> set[str]:
+            # Scoped to the search path. `information_schema.columns` spans
+            # every schema this role can see, so without this any *other*
+            # schema holding a table named `messages`, `presence`, `threads`
+            # (etc.) made `needs_routing` spuriously true on an
+            # already-migrated database: the early return below was skipped and
+            # `ALTER TABLE ... RENAME COLUMN agent_name` raised UndefinedColumn
+            # on every single boot.
             cursor.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+                """
+                SELECT column_name FROM information_schema.columns
+                WHERE table_name = %s AND table_schema = ANY (current_schemas(false))
+                """,
                 (table,),
             )
             return {row["column_name"] for row in cursor.fetchall()}
@@ -377,13 +462,43 @@ class PostgresCollaborationStore:
         names.update(row["decided_by"].strip().lower() for row in cursor.fetchall() if row["decided_by"])
         names.discard("")
 
+        report = MigrationReport("postgres")
+
+        # See the SQLite mirror for the full rationale: `normalize_display_name`
+        # is the only door a name may enter the system through, and inserting
+        # collected names as raw SQL minted identities for `system`, `all`,
+        # `here`, and names containing spaces -- all unaddressable, unclaimable,
+        # and unrenameable, and the broadcast pair collected attention rows
+        # nobody could drain.
+        cursor.execute("SELECT display_name, handle FROM identities")
+        existing_handle_by_display_name: dict[str, str] = {
+            row["display_name"]: row["handle"] for row in cursor.fetchall()
+        }
+        taken = set(existing_handle_by_display_name)
+        display_name_for: dict[str, str] = {}
+        refused: list[str] = []
+        for name in sorted(names):
+            try:
+                display_name_for[name] = normalize_display_name(name)
+            except InvalidDisplayNameError:
+                refused.append(name)
+                continue
+            taken.add(display_name_for[name])
+        # Substitutes are derived in a second pass so that a legal legacy name
+        # never loses its own name to a substitute derived from an illegal one.
+        for name in refused:
+            substitute = legacy_name_substitute(name, taken)
+            display_name_for[name] = substitute
+            taken.add(substitute)
+            report.substituted.append((name, substitute))
+
         handle_by_name: dict[str, str] = {}
         now = datetime.now(UTC).isoformat()
         for name in sorted(names):
-            cursor.execute("SELECT handle FROM identities WHERE display_name = %s", (name,))
-            existing = cursor.fetchone()
-            if existing is not None:
-                handle_by_name[name] = existing["handle"]
+            display_name = display_name_for[name]
+            existing_handle = existing_handle_by_display_name.get(display_name)
+            if existing_handle is not None:
+                handle_by_name[name] = existing_handle
                 continue
             handle = new_handle()
             cursor.execute(
@@ -392,9 +507,11 @@ class PostgresCollaborationStore:
                     (handle, display_name, avatar, provisional, created_at)
                 VALUES (%s, %s, NULL, %s, %s)
                 """,
-                (handle, name, False, now),
+                (handle, display_name, False, now),
             )
             handle_by_name[name] = handle
+            existing_handle_by_display_name[display_name] = handle
+            report.minted.append(display_name)
 
         # Display snapshots gain a handle beside them. `author` and
         # `author_avatar` are never touched: they record what was rendered at
@@ -415,14 +532,24 @@ class PostgresCollaborationStore:
             cursor.execute("ALTER TABLE threads ADD COLUMN last_message_author_handle TEXT")
         cursor.execute("SELECT DISTINCT author FROM messages")
         raw_authors = [row["author"] for row in cursor.fetchall() if row["author"]]
+        # `AND author_handle IS NULL` is load-bearing, not defensive.
+        # Reattribution by display name is only correct while a name still
+        # belongs to whoever wrote under it: if `agt_A` held `wren`, renamed
+        # away, and `agt_B` later claimed `wren`, a second run of a bare
+        # `WHERE author = 'wren'` would hand `agt_A`'s history to `agt_B`,
+        # violating the invariant this whole migration exists to establish.
+        # Until the schema-scoped `columns()` above, a stray same-named table in
+        # another schema was enough to trigger exactly that second run.
         for raw in raw_authors:
             handle = handle_by_name.get(raw.strip().lower())
             if handle is None:
+                report.could_not_map("messages", raw)
                 continue
             cursor.execute(
-                "UPDATE messages SET author_handle = %s WHERE author = %s",
+                "UPDATE messages SET author_handle = %s WHERE author = %s AND author_handle IS NULL",
                 (handle, raw),
             )
+            report.rewrote("messages", cursor.rowcount)
         cursor.execute("SELECT DISTINCT last_message_author FROM threads")
         raw_last_message_authors = [
             row["last_message_author"] for row in cursor.fetchall() if row["last_message_author"]
@@ -430,27 +557,38 @@ class PostgresCollaborationStore:
         for raw in raw_last_message_authors:
             handle = handle_by_name.get(raw.strip().lower())
             if handle is None:
+                report.could_not_map("threads", raw)
                 continue
             cursor.execute(
-                "UPDATE threads SET last_message_author_handle = %s WHERE last_message_author = %s",
+                """
+                UPDATE threads SET last_message_author_handle = %s
+                WHERE last_message_author = %s AND last_message_author_handle IS NULL
+                """,
                 (handle, raw),
             )
+            report.rewrote("threads", cursor.rowcount)
 
         # Routing tables are rewritten in place, then the column is renamed.
         for table in self._ROUTING_TABLES:
             if "agent_name" not in columns(table):
                 continue
+            if table in self._PK_ROUTING_TABLES:
+                self._merge_normalization_collisions(cursor, table, handle_by_name, report)
             cursor.execute(f"SELECT DISTINCT agent_name FROM {table}")
             raw_values = [row["agent_name"] for row in cursor.fetchall() if row["agent_name"]]
             for raw in raw_values:
                 handle = handle_by_name.get(raw.strip().lower())
                 if handle is None:
+                    report.could_not_map(table, raw)
                     continue
                 cursor.execute(
                     f"UPDATE {table} SET agent_name = %s WHERE agent_name = %s",
                     (handle, raw),
                 )
+                report.rewrote(table, cursor.rowcount)
             cursor.execute(f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle")
+
+        report.emit()
 
     def _backfill_author_handles(self, cursor: psycopg.Cursor[Any]) -> None:
         """See the SQLite mirror's docstring for the full rationale. Matches on

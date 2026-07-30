@@ -1,3 +1,4 @@
+import hashlib
 import re
 import secrets
 
@@ -38,6 +39,40 @@ def normalize_display_name(value: str) -> str:
             f"{', '.join(sorted(RESERVED_DISPLAY_NAMES))}."
         )
     return normalized
+
+
+_UNMENTIONABLE_RUN = re.compile(r"[^\w-]+")
+
+
+def legacy_name_substitute(name: str, taken: set[str]) -> str:
+    """Derive a mentionable, non-reserved display name for a legacy name that
+    `normalize_display_name` refuses.
+
+    Only the one-way `agent_name` -> `agent_handle` migration may use this.
+    Refusing the name is not an option there: the row already exists and still
+    owns routing state, so a legacy `system`, `all`, `here`, or `my agent` has
+    to become *some* addressable identity rather than either crashing the
+    migration or being minted as-is (which produced identities that collected
+    undrainable attention rows, or that `MENTION_PATTERN` could never match).
+
+    Deterministic -- the same legacy name against the same `taken` set always
+    produces the same answer -- and guaranteed not to collide with anything in
+    `taken`. Every result satisfies `normalize_display_name`.
+    """
+    base = _UNMENTIONABLE_RUN.sub("-", name.strip().lower()).strip("-")
+    if not base or base in RESERVED_DISPLAY_NAMES:
+        # A reserved name cannot simply be kept and an all-punctuation name
+        # leaves nothing to keep, so both need a disambiguator. It is derived
+        # from the original name rather than from a counter so that the answer
+        # does not depend on the order names happen to be visited in.
+        digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+        base = f"{base or 'legacy'}-{digest}"
+    candidate = base
+    suffix = 2
+    while candidate in taken or candidate in RESERVED_DISPLAY_NAMES:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
 
 
 AVATAR_MAX_LENGTH = 8
