@@ -70,6 +70,28 @@ describe("workflowSignal", () => {
     const thread = makeThread({ has_action_requested: true, last_message_author: "WREN" });
     expect(workflowSignal(thread, "Dex")).toEqual({ label: "needs my input", tone: "mine" });
   });
+
+  test("prefers the handle comparison over display names once both are available", () => {
+    // The display-name snapshot says "dex" authored it (stale after a
+    // rename), but the handle snapshot says otherwise — the handle wins.
+    const thread = makeThread({
+      has_action_requested: true,
+      last_message_author: "dex",
+      last_message_author_handle: "agt_2222222222222222",
+    });
+    expect(workflowSignal(thread, "dex", "agt_1111111111111111")).toEqual({
+      label: "needs my input",
+      tone: "mine",
+    });
+  });
+
+  test("falls back to the display-name comparison when the thread has no handle snapshot yet", () => {
+    const thread = makeThread({ has_action_requested: true, last_message_author: "dex" });
+    expect(workflowSignal(thread, "dex", "agt_1111111111111111")).toEqual({
+      label: "needs follow-up",
+      tone: "theirs",
+    });
+  });
 });
 
 describe("mentionBadges", () => {

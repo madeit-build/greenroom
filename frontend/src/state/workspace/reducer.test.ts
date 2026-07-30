@@ -38,6 +38,11 @@ describe("additional load-bearing transitions", () => {
     expect(s.drawerTab).toBe("bridge");
   });
 
+  test("SET_IDENTITY_HANDLE stores the resolved handle", () => {
+    const s = reducer(initialState, { type: "SET_IDENTITY_HANDLE", value: "agt_1111111111111111" });
+    expect(s.identityHandle).toBe("agt_1111111111111111");
+  });
+
   test("OPEN_FOLLOW_UP sets followUpContext, prefills the form, and opens the modal", () => {
     const followUpContext = {
       parentThreadId: "T1",

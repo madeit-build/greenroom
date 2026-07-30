@@ -65,7 +65,7 @@ export function ThreadWorkspace({ additionalKnownAgentHandles = [] }: ThreadWork
     );
   }
 
-  const signal = workflowSignal(thread, agentName);
+  const signal = workflowSignal(thread, agentName, state.identityHandle);
 
   function handleOpenDrawerMap(): void {
     dispatch({ type: "OPEN_DRAWER", tab: "map" });

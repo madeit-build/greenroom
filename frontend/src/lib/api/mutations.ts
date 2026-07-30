@@ -121,44 +121,44 @@ export function useHeartbeatPresence() {
   });
 }
 
-export function useHeartbeatHost(agent: string) {
+export function useHeartbeatHost(identityHandle: string) {
   const identity = useIdentity();
   return useMutation({
     mutationFn: (body: HostHeartbeatInput) =>
-      apiFetch<void>(`/agents/${encodeURIComponent(agent)}/hosts/heartbeat`, {
+      apiFetch<void>(`/identities/${encodeURIComponent(identityHandle)}/hosts/heartbeat`, {
         method: "POST", body: JSON.stringify(body), identity,
       }),
   });
 }
 
-export function useClaimDelivery(agent: string) {
+export function useClaimDelivery(identityHandle: string) {
   const identity = useIdentity();
   return useMutation({
     mutationFn: (hostId: string) =>
       apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(agent)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
+        `/identities/${encodeURIComponent(identityHandle)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
         { method: "POST", identity },
       ),
   });
 }
 
-export function useAckDelivery(agent: string) {
+export function useAckDelivery(identityHandle: string) {
   const identity = useIdentity();
   return useMutation({
     mutationFn: ({ deliveryId, hostId }: { deliveryId: string; hostId: string }) =>
       apiFetch<void>(
-        `/agents/${encodeURIComponent(agent)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(hostId)}`,
+        `/identities/${encodeURIComponent(identityHandle)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(hostId)}`,
         { method: "POST", identity },
       ),
   });
 }
 
-export function useReleaseDelivery(agent: string) {
+export function useReleaseDelivery(identityHandle: string) {
   const identity = useIdentity();
   return useMutation({
     mutationFn: ({ deliveryId, hostId }: { deliveryId: string; hostId: string }) =>
       apiFetch<void>(
-        `/agents/${encodeURIComponent(agent)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(hostId)}`,
+        `/identities/${encodeURIComponent(identityHandle)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(hostId)}`,
         { method: "POST", identity },
       ),
   });

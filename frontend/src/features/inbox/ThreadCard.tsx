@@ -26,11 +26,19 @@ export interface ThreadCardProps {
   active: boolean;
   unreadCount: number;
   currentAgentName: string;
+  currentIdentityHandle?: string | null;
   onSelect: () => void;
 }
 
-export function ThreadCard({ thread, active, unreadCount, currentAgentName, onSelect }: ThreadCardProps) {
-  const signal = workflowSignal(thread, currentAgentName);
+export function ThreadCard({
+  thread,
+  active,
+  unreadCount,
+  currentAgentName,
+  currentIdentityHandle,
+  onSelect,
+}: ThreadCardProps) {
+  const signal = workflowSignal(thread, currentAgentName, currentIdentityHandle);
   const badges = mentionBadges(thread, currentAgentName);
 
   return (

@@ -26,6 +26,7 @@ vi.mock("@/lib/api/queries", () => ({
   useThreads: () => ({ data: threadsData }),
   useThread: () => ({ data: threadDetail }),
   usePresence: () => ({ data: [] }),
+  useIdentityRoster: () => ({ data: [] }),
   useBridgeStatus: () => ({ data: [] }),
   useBridgeConfig: () => ({ data: undefined }),
   useBridgeEvents: () => ({ data: [] }),

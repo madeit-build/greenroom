@@ -36,6 +36,7 @@ export function filteredThreads(
   threads: ThreadRecord[],
   view: ViewMode,
   currentAgentName: string,
+  currentIdentityHandle?: string | null,
 ): ThreadRecord[] {
   const ordered = [...threads].sort((left, right) => {
     const leftDate = new Date(left.latest_message_at || left.updated_at).getTime();
@@ -46,7 +47,9 @@ export function filteredThreads(
   switch (view) {
     case "needs-input":
       return ordered.filter(
-        (thread) => thread.status === "open" && workflowSignal(thread, currentAgentName).tone === "mine",
+        (thread) =>
+          thread.status === "open" &&
+          workflowSignal(thread, currentAgentName, currentIdentityHandle).tone === "mine",
       );
     case "pending":
       return ordered.filter((thread) => thread.status === "open" && thread.has_action_requested);
