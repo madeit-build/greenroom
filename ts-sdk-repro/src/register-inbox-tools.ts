@@ -18,7 +18,7 @@ export function registerInboxTools(server: McpServer): void {
       });
       return {
         content: [{ type: "text", text: JSON.stringify(inbox) }],
-        structuredContent: { agent_name: currentIdentity().handle, inbox }
+        structuredContent: { agent_handle: currentIdentity().handle, inbox }
       };
     }
   );

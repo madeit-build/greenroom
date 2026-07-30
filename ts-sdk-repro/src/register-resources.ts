@@ -88,7 +88,7 @@ export function registerResources(server: McpServer): void {
             uri: uri.href,
             mimeType: "application/json",
             text: JSON.stringify({
-              agentName: currentIdentity().handle,
+              agentHandle: currentIdentity().handle,
               hostId: currentHostId(),
               deliveries
             })

@@ -57,8 +57,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName }) => {
-      const suffix = agentName ? `?agent_name=${encodeURIComponent(agentName)}` : "";
-      const path = agentName ? `/identities/${encodeURIComponent(agentName)}/hosts` : `/hosts${suffix}`;
+      // `/hosts` takes no query string: scoping to one agent is the
+      // `/identities/{handle}/hosts` route, not a filter parameter.
+      const path = agentName ? `/identities/${encodeURIComponent(agentName)}/hosts` : "/hosts";
       const hosts = await apiFetch<HostRegistrationRecord[]>(path);
       return {
         content: [{ type: "text", text: JSON.stringify(hosts) }],
@@ -231,7 +232,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       return {
         content: [{ type: "text", text: JSON.stringify(deliveries) }],
         structuredContent: {
-          agentName: effectiveAgent,
+          agentHandle: effectiveAgent,
           hostId: currentHostId(),
           deliveries
         }
