@@ -1682,6 +1682,9 @@ class CollaborationStore:
             updated_at=datetime.fromisoformat(row["updated_at"]),
             latest_message_at=datetime.fromisoformat(row["latest_message_at"]) if row["latest_message_at"] else None,
             last_message_author=row["last_message_author"] if "last_message_author" in row.keys() else None,
+            last_message_author_handle=row["last_message_author_handle"]
+            if "last_message_author_handle" in row.keys()
+            else None,
             message_count=row["message_count"],
             has_action_requested=bool(row["has_action_requested"]) if "has_action_requested" in row.keys() else False,
             latest_message_mentions=latest_message_mentions,

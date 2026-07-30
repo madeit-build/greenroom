@@ -149,6 +149,7 @@ class ThreadRecord(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     latest_message_at: datetime | None = None
     last_message_author: MessageAuthor | None = None
+    last_message_author_handle: str | None = None
     message_count: int = 0
     has_action_requested: bool = False
     latest_message_mentions: list[str] = Field(default_factory=list)

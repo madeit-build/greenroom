@@ -1890,6 +1890,17 @@
             ],
             "title": "Last Message Author"
           },
+          "last_message_author_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Author Handle"
+          },
           "latest_message_at": {
             "anyOf": [
               {

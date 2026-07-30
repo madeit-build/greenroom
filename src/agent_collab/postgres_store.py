@@ -1496,6 +1496,7 @@ class PostgresCollaborationStore:
             updated_at=row["updated_at"],
             latest_message_at=row["latest_message_at"],
             last_message_author=row.get("last_message_author"),
+            last_message_author_handle=row.get("last_message_author_handle"),
             message_count=row["message_count"],
             has_action_requested=bool(row.get("has_action_requested", False)),
             latest_message_mentions=latest_message_mentions,

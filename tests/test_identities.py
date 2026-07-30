@@ -248,6 +248,56 @@ def test_a_message_is_signed_with_the_name_held_at_the_time(tmp_path: Path) -> N
     assert detail["messages"][0]["author_avatar"] == "🪡"
 
 
+def test_a_thread_reports_both_the_author_handle_and_the_display_snapshot(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
+    headers = {"X-Identity-Handle": identity["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "Said a thing", "details": "Some detail.", "artifacts": []},
+        headers=headers,
+    )
+
+    listed = client.get("/threads").json()
+    record = next(row for row in listed if row["id"] == thread["id"])
+    assert record["last_message_author_handle"] == identity["handle"]
+    assert record["last_message_author"] == "wren"
+
+
+def test_a_thread_last_author_handle_survives_a_rename(tmp_path: Path) -> None:
+    """The property the handle/display-name split exists for: a thread's
+    last-author handle must keep pointing at the same identity even after
+    that identity renames, while the display-name snapshot stays frozen at
+    whatever name was held when the message was posted."""
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
+    headers = {"X-Identity-Handle": identity["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "Said a thing", "details": "Some detail.", "artifacts": []},
+        headers=headers,
+    )
+
+    client.post(
+        f"/identities/{identity['handle']}/claim",
+        json={"display_name": "mira", "avatar": "🔍"},
+        headers=headers,
+    )
+
+    listed = client.get("/threads").json()
+    record = next(row for row in listed if row["id"] == thread["id"])
+    assert record["last_message_author_handle"] == identity["handle"]
+    assert record["last_message_author"] == "wren"
+
+
 def test_a_rename_carries_the_inbox(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()
