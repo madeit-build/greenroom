@@ -2,7 +2,7 @@ import WebSocket from "ws";
 import { loadConfig } from "./config.js";
 import { appendEventLog } from "./event-log.js";
 import { deriveSignal } from "./heuristics.js";
-import { UNRESOLVED_DISPLAY_NAME, refreshRoster, resolveDisplayName, resolveIdentity } from "./identity.js";
+import { UNRESOLVED_DISPLAY_NAME, refreshRoster, resolveDisplayName, warmRosterCache } from "./identity.js";
 import { notify } from "./notifier.js";
 import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
@@ -200,14 +200,13 @@ function connect() {
 }
 async function main() {
     const config = loadConfig();
-    // Resolved once, here, and held for the process lifetime via
-    // identity.ts's currentIdentity() - never re-resolved mid-run, exactly as
-    // ts-sdk-repro's server.ts does before touching anything else.
-    const identity = await resolveIdentity(config.apiBaseUrl, config.agentName, null, config.authToken);
-    console.log(`[bridge] identity resolved: ${identity.displayName} (handle ${identity.handle})`);
+    // Best-effort only: warmRosterCache() never rejects, so an unreachable
+    // HTTP API cannot stop the daemon from connecting to the websocket feed,
+    // which is the only thing it actually depends on to function.
+    await warmRosterCache(config.apiBaseUrl);
     connect();
 }
 main().catch((error) => {
-    console.error("[bridge] failed to resolve identity at startup", error);
+    console.error("[bridge] unexpected startup error", error);
     process.exit(1);
 });

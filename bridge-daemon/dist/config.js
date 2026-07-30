@@ -67,7 +67,6 @@ export function loadConfig() {
         websocketUrl: String(fileOverrides.websocket_url || fileOverrides.websocketUrl || process.env.AGENT_COLLAB_BRIDGE_URL || defaultWebsocketUrl),
         appBaseUrl: String(fileOverrides.app_base_url || fileOverrides.appBaseUrl || process.env.AGENT_COLLAB_BRIDGE_APP_URL || defaultAppBaseUrl),
         apiBaseUrl: (process.env.AGENT_COLLAB_API_BASE_URL ?? defaultApiBaseUrl).trim() || defaultApiBaseUrl,
-        authToken: (process.env.AGENT_COLLAB_AUTH_TOKEN ?? "").trim(),
         agentName: effectiveAgentName,
         configPath,
         statePath,

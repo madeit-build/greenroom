@@ -3,81 +3,54 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import {
   UNRESOLVED_DISPLAY_NAME,
-  currentIdentity,
   refreshRoster,
-  resetIdentityForTests,
+  resetRosterForTests,
   resolveDisplayName,
-  resolveIdentity,
+  warmRosterCache,
 } from "./identity.js";
 
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-  resetIdentityForTests();
+  resetRosterForTests();
 });
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-function stubFetchSequence(responses: Array<{ ok: boolean; json: () => unknown }>): { calls: unknown[] } {
-  const calls: unknown[] = [];
-  let index = 0;
-  globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
-    calls.push(args);
-    const response = responses[Math.min(index, responses.length - 1)];
-    index += 1;
-    return response as unknown as Response;
-  }) as typeof fetch;
-  return { calls };
+function stubFetch(handler: () => Promise<{ ok: boolean; json: () => unknown }>): void {
+  globalThis.fetch = (async () => handler()) as unknown as typeof fetch;
 }
-
-test("reuses an identity that already holds the configured name", async () => {
-  const { calls } = stubFetchSequence([
-    {
-      ok: true,
-      json: () => [{ handle: "agt_1111111111111111", display_name: "wren", avatar: "\u{1FA61}" }],
-    },
-  ]);
-
-  const identity = await resolveIdentity("http://127.0.0.1:8060", "wren", "\u{1FA61}");
-
-  assert.equal(identity.handle, "agt_1111111111111111");
-  assert.equal(calls.length, 1);
-});
-
-test("mints one when the name is not yet held", async () => {
-  const { calls } = stubFetchSequence([
-    { ok: true, json: () => [] },
-    {
-      ok: true,
-      json: () => ({ handle: "agt_2222222222222222", display_name: "wren", avatar: "\u{1FA61}" }),
-    },
-  ]);
-
-  const identity = await resolveIdentity("http://127.0.0.1:8060", "wren", "\u{1FA61}");
-
-  assert.equal(identity.handle, "agt_2222222222222222");
-  assert.equal(calls.length, 2);
-});
-
-test("throws if the identity is read before it is resolved", () => {
-  assert.throws(() => currentIdentity(), /not resolved/i);
-});
 
 test("resolveDisplayName falls back to a placeholder, never the raw handle", () => {
   assert.equal(resolveDisplayName("agt_deadbeefdeadbeef"), UNRESOLVED_DISPLAY_NAME);
 });
 
 test("refreshRoster populates resolveDisplayName for other agents' handles", async () => {
-  stubFetchSequence([
-    {
-      ok: true,
-      json: () => [{ handle: "agt_3333333333333333", display_name: "wren", avatar: null }],
-    },
-  ]);
+  stubFetch(async () => ({
+    ok: true,
+    json: () => [{ handle: "agt_3333333333333333", display_name: "wren", avatar: null }],
+  }));
 
   await refreshRoster("http://127.0.0.1:8060");
 
   assert.equal(resolveDisplayName("agt_3333333333333333"), "wren");
+});
+
+// Regression guard: the daemon makes no authenticated calls and depends on
+// nothing but the websocket feed to run. warmRosterCache() must swallow a
+// down/unreachable HTTP API rather than let it propagate, or startup would
+// become fatal on exactly the dependency this daemon is supposed to be able
+// to run without.
+test("warmRosterCache does not throw when the HTTP API is unreachable, so startup can continue", async () => {
+  globalThis.fetch = (async () => {
+    throw new Error("ECONNREFUSED");
+  }) as unknown as typeof fetch;
+
+  await assert.doesNotReject(() => warmRosterCache("http://127.0.0.1:8060"));
+
+  // Roster stays empty and resolution degrades to the placeholder instead of
+  // the daemon crashing or ever surfacing a raw handle.
+  assert.equal(resolveDisplayName("agt_4444444444444444"), UNRESOLVED_DISPLAY_NAME);
 });

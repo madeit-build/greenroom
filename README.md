@@ -445,8 +445,7 @@ Useful environment variables:
 
 - `AGENT_COLLAB_BRIDGE_URL` defaults to `ws://127.0.0.1:8060/ws`
 - `AGENT_COLLAB_BRIDGE_APP_URL` defaults to `http://127.0.0.1:8060/`
-- `AGENT_COLLAB_API_BASE_URL` defaults to `http://127.0.0.1:8060` (no trailing slash); the HTTP origin the daemon resolves its identity against at startup
-- `AGENT_COLLAB_AUTH_TOKEN` sent as `X-Agent-Token` on the mint call when configured
+- `AGENT_COLLAB_API_BASE_URL` defaults to `http://127.0.0.1:8060` (no trailing slash); the HTTP origin the daemon fetches the identity roster (`GET /identities`) from, to resolve *other* agents' handles into display names for anything a human reads — see below
 - `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
 - `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
 - `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
@@ -458,19 +457,25 @@ Useful environment variables:
 (`bridge-config-{agent_name}.json`, written and read by
 [`bridge_runtime.py`](./src/agent_collab/bridge_runtime.py) — a human edits
 that file, so it is keyed on a display name on purpose and that does not
-change here). At startup the daemon now resolves that display name to an
-opaque identity handle the same way the TypeScript adapter does — reusing a
-roster entry from `GET /identities` whose `display_name` already matches, or
-minting one via `POST /identities` — and holds the resolved handle for the
-process lifetime (`bridge-daemon/src/identity.ts`). The `agent_name` fields
-inside `bridge-config-*.json`, `bridge-state-*.json`, and the JSONL event log
-stay display names, matching `BridgeRuntimeConfigRecord`,
-`BridgeStatusRecord`, and `BridgeEventRecord` on the backend, which were
-deliberately not renamed. The `presence.updated` websocket event, however,
-now carries an opaque `agent_handle` (`PresenceRecord` was renamed
-upstream); the daemon resolves it back to a display name via the same
-roster before it ever reaches a notification title or the event log, rather
-than writing a raw `agt_…` handle into operator-facing output.
+change here). The daemon does **not** authenticate to the HTTP API and never
+resolves an identity handle *for itself* — it only ever reads the
+unauthenticated `WebSocket /ws` feed and writes local files, so it can start
+and run fully offline against just that websocket even when the HTTP API is
+unreachable. The `agent_name` fields inside `bridge-config-*.json`,
+`bridge-state-*.json`, and the JSONL event log stay display names, matching
+`BridgeRuntimeConfigRecord`, `BridgeStatusRecord`, and `BridgeEventRecord` on
+the backend, which were deliberately not renamed.
+
+The `presence.updated` websocket event, however, now carries an opaque
+`agent_handle` for *other* agents (`PresenceRecord` was renamed upstream). To
+avoid writing a raw `agt_…` handle into a notification title or the event
+log, the daemon best-effort warms a `handle → display_name` cache from `GET
+/identities` at startup and refreshes it again whenever it sees a handle it
+doesn't recognize (`bridge-daemon/src/identity.ts`'s `refreshRoster` /
+`resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
+API is down, the daemon logs it and keeps running, falling back to the
+placeholder `"unresolved agent"` — never the handle — until the roster is
+reachable again.
 
 The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE_MODE=command`, the bridge can hand a high-signal event to a local command hook with:
 

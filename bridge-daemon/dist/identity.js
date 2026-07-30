@@ -1,38 +1,27 @@
-// Mirrors ts-sdk-repro/src/identity.ts: the daemon is configured with a
-// human-facing display name (bridge-config-{name}.json is name-keyed on
-// purpose, see bridge_runtime.py), but every call the wire actually expects
-// is scoped to an opaque handle. A handle is only knowable after a round
-// trip, so it cannot be a module-level const computed at import time -
-// every consumer reads it through currentIdentity() instead, exactly as in
-// the TS adapter, so nothing here can be captured before resolveIdentity()
-// has run.
-let resolved = null;
-// Populated by the same roster fetch resolveIdentity() already needs to find
-// (or fail to find) itself. Reused to turn *other* agents' handles - e.g. the
-// agent_handle on a presence.updated event - back into a display name for
-// anything a human reads (event log, bridge state snapshot titles). Never
-// hand a raw handle to a human-facing field; fall back to a placeholder
-// instead while the roster is stale.
+// The daemon does not authenticate to the HTTP API: it only ever reads the
+// unauthenticated WebSocket /ws feed and writes local files (see index.ts),
+// so it has no need to resolve a handle *for itself* the way ts-sdk-repro's
+// identity.ts does for a real API caller. An earlier revision of this file
+// did resolve+mint a self identity purely to log it, which bought nothing
+// but a log line while making startup fail whenever the HTTP API was
+// unreachable, and could mint a persistent identity record on the backend
+// as a side effect of a log line. Removed after review; do not re-add
+// resolveIdentity()/currentIdentity() here without a real caller that needs
+// to send X-Identity-Handle on an authenticated request.
+//
+// What remains genuinely earns its keep: presence.updated events carry
+// *other* agents' opaque agent_handle values (PresenceRecord was renamed
+// upstream), and those must never reach a human-facing title/log line raw.
+// This module resolves such handles back to a display name via the
+// identity roster, falling back to a placeholder - never the handle -
+// while the roster is stale or unreachable.
 let roster = new Map();
 export const UNRESOLVED_DISPLAY_NAME = "unresolved agent";
-// Identity can no longer be a module-level const: a handle is only knowable
-// after a round trip. Every consumer reads it through this accessor so that
-// a later plan can rebind it at runtime without touching a single call site.
-export function currentIdentity() {
-    if (resolved === null) {
-        throw new Error("Identity is not resolved yet. Call resolveIdentity() first.");
-    }
-    return resolved;
-}
-export function resetIdentityForTests() {
-    resolved = null;
-    roster = new Map();
-}
 export function resolveDisplayName(handle) {
     return roster.get(handle) ?? UNRESOLVED_DISPLAY_NAME;
 }
-function tokenHeaders(token) {
-    return token ? { "X-Agent-Token": token } : {};
+export function resetRosterForTests() {
+    roster = new Map();
 }
 export async function refreshRoster(apiBaseUrl) {
     const rosterResponse = await fetch(`${apiBaseUrl}/identities`);
@@ -43,32 +32,17 @@ export async function refreshRoster(apiBaseUrl) {
     roster = new Map(entries.map((entry) => [entry.handle, entry.display_name]));
     return entries;
 }
-export async function resolveIdentity(apiBaseUrl, displayName, avatar, token = "") {
-    const entries = await refreshRoster(apiBaseUrl);
-    const wanted = displayName.trim().toLowerCase();
-    const existing = entries.find((entry) => entry.display_name === wanted);
-    if (existing) {
-        resolved = {
-            handle: existing.handle,
-            displayName: existing.display_name,
-            avatar: existing.avatar,
-        };
-        return resolved;
+// Best-effort: warms the cache so presence titles can resolve to a display
+// name from the very first event. Must never block or fail startup - the
+// websocket feed is the only thing this daemon actually depends on to
+// function, and a down/unreachable HTTP API must not prevent it from
+// connecting and running (degraded to the "unresolved agent" placeholder
+// until the roster becomes reachable).
+export async function warmRosterCache(apiBaseUrl) {
+    try {
+        await refreshRoster(apiBaseUrl);
     }
-    const mintResponse = await fetch(`${apiBaseUrl}/identities`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...tokenHeaders(token) },
-        body: JSON.stringify({ display_name: wanted, avatar }),
-    });
-    if (!mintResponse.ok) {
-        throw new Error(`Could not mint an identity: ${mintResponse.status}`);
+    catch (error) {
+        console.error("[bridge] failed to warm identity roster at startup; continuing offline", error);
     }
-    const minted = (await mintResponse.json());
-    roster.set(minted.handle, minted.display_name);
-    resolved = {
-        handle: minted.handle,
-        displayName: minted.display_name,
-        avatar: minted.avatar,
-    };
-    return resolved;
 }
