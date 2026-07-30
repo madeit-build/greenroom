@@ -203,9 +203,10 @@ export default function App() {
   // the fallback value"). Also resolves this browser's identity handle here
   // (App.tsx:47-52's ensureBrowserHostId does the same "read the durable
   // value back out of localStorage instead of minting a second one" thing
-  // for the host id) — resolveIdentityHandle itself no-ops past the
-  // localStorage read once a handle has been stored, so re-running this on
-  // every sessionConfig change is cheap.
+  // for the host id) — resolveIdentityHandle verifies the stored handle
+  // against GET /identities rather than trusting it forever, so re-running
+  // this on every sessionConfig change costs one roster read and re-resolves
+  // a handle the server no longer holds.
   useEffect(() => {
     const sessionConfig = sessionConfigQuery.data;
     if (!sessionConfig) return;

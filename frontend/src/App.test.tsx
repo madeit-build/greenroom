@@ -40,6 +40,7 @@ vi.mock("@/lib/api/mutations", () => ({
   useDecideThread: () => ({ mutate: vi.fn(), isPending: false }),
   useMarkRead: () => ({ mutate: markReadSpy }),
   useSaveBridgeConfig: () => ({ mutate: vi.fn(), isPending: false }),
+  useClaimIdentity: () => ({ mutate: vi.fn(), isPending: false }),
   useHeartbeatPresence: () => ({ mutate: heartbeatPresenceSpy }),
   useHeartbeatHost: () => ({ mutate: heartbeatHostSpy }),
   useClaimDelivery: () => ({ mutateAsync: vi.fn().mockRejectedValue(new Error("No pending delivery found")) }),

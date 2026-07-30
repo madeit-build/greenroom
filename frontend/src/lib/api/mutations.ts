@@ -1,7 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, queryKeys } from "./client";
 import { useIdentity } from "@/state/workspace/context";
-import type { AgentDeliveryRecord, BridgeRuntimeConfigRecord, MessageRecord, PresenceRecord, ThreadRecord } from "@/types";
+import type {
+  AgentDeliveryRecord,
+  BridgeRuntimeConfigRecord,
+  IdentityRecord,
+  MessageRecord,
+  PresenceRecord,
+  ThreadRecord,
+} from "@/types";
 
 // `@/types` (verbatim-ported from the Vue app) has no request-body interfaces —
 // it only carries domain records and UI-shaped forms. These payload shapes are
@@ -37,6 +44,34 @@ export interface HostHeartbeatInput {
   capabilities: string[];
   metadata: Record<string, unknown>;
   priority: number;
+}
+
+export interface ClaimIdentityInput {
+  display_name: string;
+  avatar: string | null;
+}
+
+// The browser's half of "its existing name and avatar fields become a claim
+// call". Without this the drawer's Agent name field only ever renamed a local
+// copy: every message stayed signed with whatever name the identity was minted
+// under, and mentionBadges (features/inbox/selectors.ts) compared @mentions
+// against the local name, so the typed-in name rendered as "@you" while routing
+// nowhere and the real name arrived looking like a stranger.
+export function useClaimIdentity(identityHandle: string) {
+  const identity = useIdentity();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ClaimIdentityInput) =>
+      apiFetch<IdentityRecord>(`/identities/${encodeURIComponent(identityHandle)}/claim`, {
+        method: "POST", body: JSON.stringify(body), identity,
+      }),
+    onSuccess: () => {
+      // The roster is what resolves every presence row's and message's display
+      // name, so a rename is only visible once it is refetched.
+      qc.invalidateQueries({ queryKey: queryKeys.identityRoster() });
+      qc.invalidateQueries({ queryKey: queryKeys.presence() });
+    },
+  });
 }
 
 export function useCreateThread() {

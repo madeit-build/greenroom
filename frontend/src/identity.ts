@@ -8,20 +8,20 @@ interface RosterRow {
 
 // Same shape as browserHostStorageKey() in App.tsx: read the durable value back
 // out of localStorage rather than minting a second one on every load.
+//
+// The stored handle is verified against GET /identities before it is trusted,
+// not just read back. A handle can outlive the identity it names -- a restored
+// database, a fresh volume, or (once) an unmigrated tab left open -- and every
+// write route now 404s a handle the server does not hold, so a tab that trusted
+// localStorage forever would simply stop being able to post with no way to
+// recover. If the stored handle is gone, this re-resolves from scratch.
 export async function resolveIdentityHandle(
   apiBaseUrl: string,
   displayName: string,
   avatar: string | null
 ): Promise<string | null> {
   const stored = window.localStorage.getItem(IDENTITY_HANDLE_KEY);
-  if (stored) {
-    return stored;
-  }
-
   const wanted = displayName.trim().toLowerCase();
-  if (!wanted) {
-    return null;
-  }
 
   try {
     const rosterResponse = await fetch(`${apiBaseUrl}/identities`);
@@ -29,6 +29,17 @@ export async function resolveIdentityHandle(
       return null;
     }
     const roster = (await rosterResponse.json()) as RosterRow[];
+
+    if (stored && roster.some((row) => row.handle === stored)) {
+      return stored;
+    }
+    // Past here the stored handle (if any) is stale. It is left in place only
+    // until a replacement is written below, so a failed re-resolve cannot leave
+    // the browser with neither.
+    if (!wanted) {
+      return null;
+    }
+
     const existing = roster.find((row) => row.display_name === wanted);
     if (existing) {
       window.localStorage.setItem(IDENTITY_HANDLE_KEY, existing.handle);

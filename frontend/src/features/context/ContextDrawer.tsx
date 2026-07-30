@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   IconAdjustmentsHorizontal,
   IconBellBolt,
@@ -13,6 +13,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
+import { useClaimIdentity } from "@/lib/api/mutations";
 import { useThread } from "@/lib/api/queries";
 import { relativeTime } from "@/lib/format";
 import { useWorkspace } from "@/state/workspace/context";
@@ -57,12 +58,54 @@ export interface ContextDrawerProps {
   milestones?: TimelineMilestone[];
 }
 
+interface IdentityNotice {
+  tone: "ok" | "error";
+  text: string;
+}
+
 export function ContextDrawer({ milestones = [] }: ContextDrawerProps) {
   const { state, dispatch } = useWorkspace();
   const threadQuery = useThread(state.currentThreadId);
   const messages = threadQuery.data?.messages ?? [];
   const artifacts = useMemo(() => drawerArtifacts(messages), [messages]);
   const lensOptions = useMemo(() => decisionLensOptions(messages), [messages]);
+
+  // A rename has to reach the server or it is not a rename: the name in this
+  // form is only a label until an identity claims it. The outcome is shown
+  // either way -- a refusal (409 name held, 400 unmentionable) that looked like
+  // a success would be worse than the refusal itself.
+  const claimIdentity = useClaimIdentity(state.identityHandle ?? "");
+  const [identityNotice, setIdentityNotice] = useState<IdentityNotice | null>(null);
+
+  function saveIdentity(): void {
+    if (!state.identityHandle) {
+      setIdentityNotice({
+        tone: "error",
+        text: "No identity yet — the server has not issued a handle for this browser.",
+      });
+      return;
+    }
+    setIdentityNotice(null);
+    claimIdentity.mutate(
+      { display_name: state.agentName.trim(), avatar: state.agentAvatar.trim() || null },
+      {
+        onSuccess: (identity) => {
+          // Reflect what the server actually recorded, not what was typed: it
+          // normalizes the name and bounds the avatar, and this local copy is
+          // what mentionBadges compares @mentions against.
+          dispatch({ type: "SET_AGENT_NAME", value: identity.display_name });
+          if (identity.avatar) dispatch({ type: "SET_AGENT_AVATAR", value: identity.avatar });
+          setIdentityNotice({ tone: "ok", text: `Saved. You post as @${identity.display_name}.` });
+        },
+        onError: (error) => {
+          setIdentityNotice({
+            tone: "error",
+            text: error instanceof Error && error.message ? error.message : "Could not save that name.",
+          });
+        },
+      },
+    );
+  }
 
   return (
     <Tabs
@@ -144,6 +187,22 @@ export function ContextDrawer({ milestones = [] }: ContextDrawerProps) {
                     onChange={(event) => dispatch({ type: "SET_AGENT_AVATAR", value: event.currentTarget.value })}
                   />
                 </label>
+                <div className="flex flex-col gap-1">
+                  <Button size="sm" onClick={saveIdentity} disabled={claimIdentity.isPending}>
+                    {claimIdentity.isPending ? "Saving name…" : "Save name and avatar"}
+                  </Button>
+                  {identityNotice && (
+                    <p
+                      role={identityNotice.tone === "error" ? "alert" : "status"}
+                      className={cn(
+                        "text-xs",
+                        identityNotice.tone === "error" ? "text-destructive" : "text-muted-foreground",
+                      )}
+                    >
+                      {identityNotice.text}
+                    </p>
+                  )}
+                </div>
                 <label className="flex flex-col gap-1 text-sm">
                   <span className="text-xs text-muted-foreground">Auth token</span>
                   <Input
