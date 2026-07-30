@@ -324,12 +324,12 @@ export default function App() {
   useEffect(() => {
     if (state.currentThreadId) return;
     if (!threads || threads.length === 0) return;
-    const visible = filteredThreads(threads, state.currentView, state.agentName, state.identityHandle);
+    const visible = filteredThreads(threads, state.currentView, state.identityHandle);
     if (visible[0]) {
       selectThread(visible[0].id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threads, state.currentThreadId, state.currentView, state.agentName, state.identityHandle]);
+  }, [threads, state.currentThreadId, state.currentView, state.identityHandle]);
 
   return (
     <div

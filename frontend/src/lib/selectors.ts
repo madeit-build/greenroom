@@ -3,25 +3,23 @@
 // integration so the two seams don't carry duplicate copies of the same logic.
 import type { ThreadRecord, WorkflowTone } from "@/types";
 
-// currentIdentityHandle enables a rename-proof comparison: when this thread's
-// last message carries a handle snapshot (threads.last_message_author_handle,
-// not yet populated by the API as of the identity-handle migration — see
-// task-8-report.md), prefer comparing handles over display names, since a
-// display name can change out from under an old message's author snapshot.
-// Falls back to the pre-existing display-name comparison whenever either
-// side of the handle comparison is unavailable, so this stays correct today
-// and activates automatically once the backend starts sending the handle.
+// Rename-proof "is this mine" comparison: reads last_message_author_handle
+// and currentIdentityHandle only. last_message_author is a display snapshot
+// and must NOT feed this comparison — a display name can change out from
+// under an old message's author snapshot, which is exactly the bug handles
+// exist to prevent (see task-8-report.md).
+//
+// No case-folding here (unlike the old display-name comparison): handles are
+// case-exact on the wire (X-Identity-Handle is only `.strip()`'d server-side,
+// never lowercased — see security.py), so folding case here would treat
+// theoretically-distinct handles as equal instead of comparing the two
+// opaque identifiers exactly as issued.
 export function workflowSignal(
   thread: ThreadRecord,
-  currentAgentName: string,
-  currentIdentityHandle?: string | null,
+  currentIdentityHandle: string | null,
 ): { label: string; tone: WorkflowTone } {
-  const handleActor = thread.last_message_author_handle?.toLowerCase() || null;
-  const nameActor = (thread.last_message_author || thread.created_by || "").toLowerCase();
-  const handleMine = currentIdentityHandle?.trim().toLowerCase() || null;
-
-  const actor = handleActor ?? nameActor;
-  const mine = handleActor && handleMine ? handleMine : currentAgentName.trim().toLowerCase();
+  const actor = (thread.last_message_author_handle || "").trim();
+  const mine = (currentIdentityHandle || "").trim();
 
   if (thread.status !== "open") {
     return { label: "resolved", tone: "muted" };

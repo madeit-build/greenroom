@@ -30,8 +30,8 @@ export function ThreadInboxPane() {
   });
 
   const visibleThreads = useMemo(
-    () => filteredThreads(threads ?? [], state.currentView, state.agentName, state.identityHandle),
-    [threads, state.currentView, state.agentName, state.identityHandle],
+    () => filteredThreads(threads ?? [], state.currentView, state.identityHandle),
+    [threads, state.currentView, state.identityHandle],
   );
 
   const hasActiveFilters = Boolean(state.searchQuery || state.repoFilter || state.branchFilter);

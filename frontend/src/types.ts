@@ -35,12 +35,11 @@ export interface ThreadRecord {
   updated_at: string;
   latest_message_at: string | null;
   last_message_author: string | null;
-  // Routing handle paired with the display snapshot above (added by the
-  // identity migration for a rename-proof "is this mine" comparison). Not
-  // yet populated by the backend's ThreadRecord response model — see
-  // task-8-report.md — so it's optional here and every read site treats a
-  // missing value as "fall back to the display-name comparison."
-  last_message_author_handle?: string | null;
+  // Routing handle paired with the display snapshot above — the rename-proof
+  // "is this mine" comparison (workflowSignal/filteredThreads) reads this
+  // field and only this field; last_message_author is a display snapshot
+  // and must not be used for that comparison (see task-8-report.md).
+  last_message_author_handle: string | null;
   message_count: number;
   has_action_requested: boolean;
   latest_message_mentions: string[];

@@ -19,6 +19,7 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     updated_at: "2026-07-18T00:00:00Z",
     latest_message_at: "2026-07-18T00:00:00Z",
     last_message_author: "wren",
+    last_message_author_handle: null,
     message_count: 3,
     has_action_requested: false,
     latest_message_mentions: [],

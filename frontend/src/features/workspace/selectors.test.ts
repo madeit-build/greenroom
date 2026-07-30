@@ -10,6 +10,9 @@ import {
   workflowSignal,
 } from "./selectors";
 
+const AGT_WREN = "agt_wren0000000000";
+const AGT_DEX = "agt_dex00000000000";
+
 function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
   return {
     id: "m1",
@@ -39,6 +42,7 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     updated_at: "2026-07-18T09:00:00.000Z",
     latest_message_at: "2026-07-18T10:00:00.000Z",
     last_message_author: "wren",
+    last_message_author_handle: AGT_WREN,
     message_count: 1,
     has_action_requested: false,
     latest_message_mentions: [],
@@ -121,27 +125,39 @@ describe("decisionLensSummary", () => {
 describe("workflowSignal", () => {
   test("resolved threads are muted regardless of actor", () => {
     const thread = makeThread({ status: "resolved" });
-    expect(workflowSignal(thread, "wren")).toEqual({ label: "resolved", tone: "muted" });
+    expect(workflowSignal(thread, AGT_WREN)).toEqual({ label: "resolved", tone: "muted" });
   });
 
   test("an open thread with an action requested by someone else needs my input", () => {
-    const thread = makeThread({ has_action_requested: true, last_message_author: "dex" });
-    expect(workflowSignal(thread, "wren")).toEqual({ label: "needs my input", tone: "mine" });
+    const thread = makeThread({ has_action_requested: true, last_message_author_handle: AGT_DEX });
+    expect(workflowSignal(thread, AGT_WREN)).toEqual({ label: "needs my input", tone: "mine" });
   });
 
   test("an open thread with an action requested by me needs follow-up", () => {
-    const thread = makeThread({ has_action_requested: true, last_message_author: "wren" });
-    expect(workflowSignal(thread, "wren")).toEqual({ label: "needs follow-up", tone: "theirs" });
+    const thread = makeThread({ has_action_requested: true, last_message_author_handle: AGT_WREN });
+    expect(workflowSignal(thread, AGT_WREN)).toEqual({ label: "needs follow-up", tone: "theirs" });
   });
 
   test("an open thread last touched by me with no ask is with others", () => {
-    const thread = makeThread({ last_message_author: "wren" });
-    expect(workflowSignal(thread, "wren")).toEqual({ label: "with others", tone: "muted" });
+    const thread = makeThread({ last_message_author_handle: AGT_WREN });
+    expect(workflowSignal(thread, AGT_WREN)).toEqual({ label: "with others", tone: "muted" });
   });
 
   test("otherwise active", () => {
-    const thread = makeThread({ last_message_author: "dex" });
-    expect(workflowSignal(thread, "wren")).toEqual({ label: "active", tone: "muted" });
+    const thread = makeThread({ last_message_author_handle: AGT_DEX });
+    expect(workflowSignal(thread, AGT_WREN)).toEqual({ label: "active", tone: "muted" });
+  });
+
+  test("a matching display-name snapshot with a different handle is not treated as mine", () => {
+    // last_message_author says "wren" (the current user's display name), but
+    // the handle says someone else authored it — the display name must not
+    // leak into this comparison.
+    const thread = makeThread({
+      has_action_requested: true,
+      last_message_author: "wren",
+      last_message_author_handle: AGT_DEX,
+    });
+    expect(workflowSignal(thread, AGT_WREN)).toEqual({ label: "needs my input", tone: "mine" });
   });
 });
 
