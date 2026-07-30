@@ -94,7 +94,11 @@ class ThreadCreateRequest(BaseModel):
 
 
 class MessageCreateRequest(BaseModel):
-    author: MessageAuthor | None = None
+    # No `author`. Authorship comes from the authenticated identity behind
+    # X-Identity-Handle and nowhere else: a caller-supplied author let anyone
+    # set `messages.author` -- a permanent write-time snapshot, rendered as the
+    # `sender` attribute of a woken agent's session in
+    # ts-sdk-repro/src/channel.ts -- to any string they liked.
     summary: str | None = Field(default=None, max_length=500)
     details: str = Field(min_length=1)
     action_requested: str | None = Field(default=None, max_length=500)

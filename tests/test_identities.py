@@ -331,3 +331,110 @@ def test_a_rename_carries_the_inbox(tmp_path: Path) -> None:
         headers=wren_headers,
     )
     assert len(client.get(f"/identities/{wren['handle']}/inbox", headers=wren_headers).json()) == 1
+
+
+# --- X-Identity-Handle is a server-issued handle, and the server checks. Until
+# it did, an unminted handle reached the write paths and their display-name
+# fallbacks turned it into permanent snapshot data with no reverse path, and a
+# display name sent in the header authored messages under a name the sender did
+# not hold.
+
+UNMINTED_HANDLE = "agt_deadbeefdeadbeef"
+
+
+def test_an_unminted_handle_is_refused_before_it_can_write(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    response = client.post(
+        "/threads",
+        json={"topic": "T", "summary": "S"},
+        headers={"X-Identity-Handle": UNMINTED_HANDLE},
+    )
+
+    assert response.status_code == 404
+    # And nothing was written under it. `threads.created_by` is a snapshot: a
+    # raw handle landing there could never be corrected.
+    assert client.get("/threads").json() == []
+
+
+def test_a_display_name_in_the_handle_header_is_refused(tmp_path: Path) -> None:
+    """Sending `X-Identity-Handle: wren` used to author messages as `wren`
+    without holding that name -- the header was echoed straight into
+    `messages.author`."""
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    thread = client.post(
+        "/threads",
+        json={"topic": "T", "summary": "S"},
+        headers={"X-Identity-Handle": wren["handle"]},
+    ).json()
+
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "s", "details": "impersonating wren", "artifacts": []},
+        headers={"X-Identity-Handle": "wren"},
+    )
+
+    assert response.status_code == 404
+    assert client.get(f"/threads/{thread['id']}").json()["messages"] == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/presence/heartbeat", {"client_type": "browser"}),
+        ("post", "/threads", {"topic": "T", "summary": "S"}),
+        (
+            "post",
+            f"/identities/{UNMINTED_HANDLE}/hosts/heartbeat",
+            {"host_id": "h", "host_type": "browser", "capabilities": [], "metadata": {}},
+        ),
+        ("get", f"/identities/{UNMINTED_HANDLE}/inbox", None),
+        ("get", f"/identities/{UNMINTED_HANDLE}/hydrate-turn", None),
+    ],
+)
+def test_every_handle_dependent_route_refuses_an_unminted_handle(
+    tmp_path: Path, method: str, path: str, body: dict | None
+) -> None:
+    client = build_client(tmp_path)
+    kwargs = {"headers": {"X-Identity-Handle": UNMINTED_HANDLE}}
+    if body is not None:
+        kwargs["json"] = body
+
+    assert getattr(client, method)(path, **kwargs).status_code == 404
+
+
+def test_minting_and_the_roster_stay_open_without_a_valid_handle(tmp_path: Path) -> None:
+    """The two routes that must never require a handle: minting is how the
+    first one comes into existence, and the roster is how a browser holding a
+    stale localStorage handle finds out it is gone."""
+    client = build_client(tmp_path)
+    stale = {"X-Identity-Handle": UNMINTED_HANDLE}
+
+    minted = client.post("/identities", json={"display_name": "wren"}, headers=stale)
+    assert minted.status_code == 200
+    roster = client.get("/identities", headers=stale)
+    assert roster.status_code == 200
+    assert [row["display_name"] for row in roster.json()] == ["wren"]
+
+
+def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
+    """`messages.author` is a snapshot of the authenticated identity's name at
+    write time. A body field could set it to anything, and ts-sdk-repro's
+    channel.ts renders that value as the `sender` of a woken session."""
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    headers = {"X-Identity-Handle": wren["handle"]}
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "somebody-else", "summary": "s", "details": "d", "artifacts": []},
+        headers=headers,
+    )
+
+    detail = client.get(f"/threads/{thread['id']}").json()
+    assert detail["messages"][0]["author"] == "wren"
+    assert detail["thread"]["last_message_author"] == "wren"

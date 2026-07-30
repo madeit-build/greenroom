@@ -903,9 +903,17 @@ class PostgresCollaborationStore:
     ) -> MessageRecord | None:
         now = datetime.now(UTC)
         identity = self.get_identity(author_handle)
-        identity_display_name = identity.display_name if identity is not None else author_handle
-        identity_avatar = identity.avatar if identity is not None else None
-        effective_author = request.author or identity_display_name
+        if identity is None:
+            # See the SQLite mirror: no fallback to the handle itself. `author`
+            # and `author_avatar` are write-time snapshots that are never
+            # revised, so a raw `agt_...` written here is permanent and would
+            # render verbatim everywhere a name is shown. Every HTTP path into
+            # here resolves the handle first (main.py's resolve_identity_handle).
+            raise LookupError(f"Unknown identity handle: {author_handle!r}")
+        identity_display_name = identity.display_name
+        identity_avatar = identity.avatar
+        # The authenticated identity is the only source of authorship.
+        effective_author = identity_display_name
         message = MessageRecord(
             id=str(uuid4()),
             thread_id=thread_id,

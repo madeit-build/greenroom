@@ -140,6 +140,38 @@ async def broadcast_delivery_change() -> None:
     await _broadcast({"type": "delivery.changed"})
 
 
+def resolve_identity_handle(
+    handle: Annotated[str, Depends(require_identity_handle)],
+) -> str:
+    """Reject a handle no identity holds, at the request boundary.
+
+    `require_identity_handle` only checks that the header is present and that
+    the token matches; it has no store access, which is why this lives here
+    rather than in security.py. Without it an unminted or made-up handle sailed
+    through to the write paths, where the display-name fallbacks turned it into
+    permanent snapshot data: `X-Identity-Handle: agt_deadbeefdeadbeef` wrote
+    `threads.created_by` / `messages.author` / `messages.author_avatar` as the
+    raw handle (rendered verbatim in ThreadCard, MessageCard, the composer
+    typeahead, and the bridge daemon's notifications, with no reverse path), and
+    `X-Identity-Handle: wren` -- a display name, not a handle -- authored
+    messages as `wren` without holding that name.
+
+    The realistic trigger was never curl: the browser reads its handle out of
+    localStorage, so every tab left open across the migration posts a handle the
+    database has never heard of. 404 tells it to re-resolve.
+
+    Deliberately NOT applied to `POST /identities` or `GET /identities`: minting
+    is how the first handle comes into existence, and the roster is how a client
+    finds out its stored one is gone.
+    """
+    if store.get_identity(handle) is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown identity handle. Mint one with POST /identities.",
+        )
+    return handle
+
+
 def _require_matching_identity(path_handle: str, current_handle: str) -> str:
     if path_handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
@@ -149,12 +181,17 @@ def _require_matching_identity(path_handle: str, current_handle: str) -> str:
 def _resolve_display_name(handle: str) -> str:
     """The display-name snapshot columns (`threads.created_by`,
     `threads.decided_by`) record what was rendered at the time of writing, the
-    same way `messages.author` does. Falls back to the raw handle if it is
-    unminted, so an ad-hoc caller that never went through `/identities` still
-    gets a thread it can read rather than a 404 or a KeyError.
+    same way `messages.author` does.
+
+    There is no fallback to the raw handle. A snapshot is never revised, so a
+    handle written here would be permanent and unreadable forever; every caller
+    depends on `resolve_identity_handle`, which has already 404'd an unknown
+    handle, so this raising is a bug report rather than a user-facing path.
     """
     identity = store.get_identity(handle)
-    return identity.display_name if identity is not None else handle
+    if identity is None:
+        raise HTTPException(status_code=404, detail="Unknown identity handle.")
+    return identity.display_name
 
 
 async def _broadcast(payload: dict[str, Any]) -> None:
@@ -231,7 +268,7 @@ def bridge_config(agent_name: str = Query(default=DEFAULT_AGENT_NAME)) -> Bridge
 @app.put("/bridge/config", response_model=BridgeRuntimeConfigRecord)
 def update_bridge_config(
     request: BridgeRuntimeConfigRecord,
-    _: Annotated[str, Depends(require_identity_handle)],
+    _: Annotated[str, Depends(resolve_identity_handle)],
 ) -> BridgeRuntimeConfigRecord:
     return save_bridge_config(BRIDGE_DATA_DIR, request)
 
@@ -282,12 +319,13 @@ def list_identities() -> list[IdentityRecord]:
 def claim_identity(
     handle: str,
     request: ClaimIdentityRequest,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> IdentityRecord:
     if handle != current_handle:
         raise HTTPException(status_code=403, detail="Identity mismatch.")
-    if store.get_identity(handle) is None:
-        raise HTTPException(status_code=404, detail="Unknown identity.")
+    # `resolve_identity_handle` has already 404'd an unknown `current_handle`,
+    # and the check above makes `handle` the same string, so there is no second
+    # existence check to do here.
     try:
         return store.claim_display_name(
             handle, display_name=request.display_name, avatar=request.avatar
@@ -306,7 +344,7 @@ def list_agent_hosts(handle: str) -> list[HostRegistrationRecord]:
 @app.post("/presence/heartbeat", response_model=PresenceRecord)
 async def heartbeat_presence(
     request: PresenceHeartbeatRequest,
-    handle: Annotated[str, Depends(require_identity_handle)],
+    handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> PresenceRecord:
     presence = store.heartbeat_presence(agent_handle=handle, request=request)
     await broadcast_presence_updated(presence)
@@ -317,7 +355,7 @@ async def heartbeat_presence(
 async def heartbeat_host_registration(
     handle: str,
     request: HostHeartbeatRequest,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> HostRegistrationRecord:
     if handle != current_handle:
         raise HTTPException(status_code=403, detail="Agent identity mismatch.")
@@ -330,7 +368,7 @@ async def heartbeat_host_registration(
 def plan_agent_notification(
     handle: str,
     request: NotifyAgentRequest,
-    _: Annotated[str, Depends(require_identity_handle)],
+    _: Annotated[str, Depends(resolve_identity_handle)],
 ) -> NotifyAgentPlan:
     hosts = [
         host
@@ -365,7 +403,7 @@ def plan_agent_notification(
 async def notify_agent(
     handle: str,
     request: NotifyAgentRequest,
-    _: Annotated[str, Depends(require_identity_handle)],
+    _: Annotated[str, Depends(resolve_identity_handle)],
 ) -> NotifyAgentResult:
     plan, deliveries = store.enqueue_agent_notification(
         agent_handle=handle,
@@ -395,7 +433,7 @@ def list_agent_deliveries(
 @app.post("/identities/{handle}/deliveries/claim", response_model=AgentDeliveryRecord)
 async def claim_agent_delivery(
     handle: str,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
     host_id: str = Query(..., min_length=1),
 ) -> AgentDeliveryRecord:
     if handle != current_handle:
@@ -415,7 +453,7 @@ async def claim_agent_delivery(
 async def acknowledge_agent_delivery(
     handle: str,
     delivery_id: str,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
     host_id: str | None = Query(default=None),
 ) -> AgentDeliveryRecord:
     if handle != current_handle:
@@ -431,7 +469,7 @@ async def acknowledge_agent_delivery(
 async def release_agent_delivery(
     handle: str,
     delivery_id: str,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
     host_id: str | None = Query(default=None),
 ) -> AgentDeliveryRecord:
     if handle != current_handle:
@@ -446,7 +484,7 @@ async def release_agent_delivery(
 @app.get("/identities/{handle}/inbox", response_model=list[AgentAttentionRecord])
 def list_agent_inbox(
     handle: str,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> list[AgentAttentionRecord]:
     resolved_handle = _require_matching_identity(handle, current_handle)
     return store.list_agent_attention(agent_handle=resolved_handle)
@@ -456,7 +494,7 @@ def list_agent_inbox(
 def acknowledge_agent_inbox_item(
     handle: str,
     attention_id: str,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> AgentAttentionRecord:
     resolved_handle = _require_matching_identity(handle, current_handle)
     attention = store.acknowledge_agent_attention(attention_id, agent_handle=resolved_handle)
@@ -468,7 +506,7 @@ def acknowledge_agent_inbox_item(
 @app.get("/identities/{handle}/hydrate-turn", response_model=HydratedTurnResponse)
 def hydrate_agent_turn(
     handle: str,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
     limit: int = Query(default=5, ge=1, le=20),
 ) -> HydratedTurnResponse:
     resolved_handle = _require_matching_identity(handle, current_handle)
@@ -478,7 +516,7 @@ def hydrate_agent_turn(
 @app.post("/threads", response_model=ThreadRecord)
 async def create_thread(
     request: ThreadCreateRequest,
-    handle: Annotated[str, Depends(require_identity_handle)],
+    handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> ThreadRecord:
     try:
         thread = store.create_thread(request, created_by=_resolve_display_name(handle))
@@ -510,7 +548,7 @@ def get_thread(thread_id: str) -> ThreadDetail:
 @app.get("/threads/{thread_id}/lineage", response_model=ThreadLineage)
 def get_thread_lineage(
     thread_id: str,
-    _: Annotated[str, Depends(require_identity_handle)],
+    _: Annotated[str, Depends(resolve_identity_handle)],
 ) -> ThreadLineage:
     lineage = store.thread_lineage(thread_id)
     if lineage is None:
@@ -534,7 +572,7 @@ def get_thread_messages(
 async def add_message(
     thread_id: str,
     request: MessageCreateRequest,
-    handle: Annotated[str, Depends(require_identity_handle)],
+    handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> MessageRecord:
     thread = store.get_thread(thread_id)
     if thread is None:
@@ -595,7 +633,7 @@ async def add_message(
 async def resolve_thread(
     thread_id: str,
     request: ResolveThreadRequest,
-    _: Annotated[str, Depends(require_identity_handle)],
+    _: Annotated[str, Depends(resolve_identity_handle)],
 ) -> ThreadRecord:
     try:
         # A decided thread is locked. Check before writing so a legacy caller
@@ -617,7 +655,7 @@ async def resolve_thread(
 async def decide_thread(
     thread_id: str,
     request: DecideThreadRequest,
-    current_handle: Annotated[str, Depends(require_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> ThreadRecord:
     try:
         thread = store.decide_thread(
@@ -638,7 +676,7 @@ async def decide_thread(
 @app.post("/threads/{thread_id}/read", response_model=ThreadReadCursorRecord)
 def mark_thread_read(
     thread_id: str,
-    handle: Annotated[str, Depends(require_identity_handle)],
+    handle: Annotated[str, Depends(resolve_identity_handle)],
     last_read_message_id: str | None = Query(default=None),
 ) -> ThreadReadCursorRecord:
     cursor = store.mark_thread_read(thread_id, agent_handle=handle, last_read_message_id=last_read_message_id)

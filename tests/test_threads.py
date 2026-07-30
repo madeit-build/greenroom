@@ -1772,7 +1772,7 @@ def _thread(client, topic="decide me"):
 def _message(client, thread_id, details="the call"):
     return client.post(
         f"/threads/{thread_id}/messages",
-        json={"author": "matt", "summary": "s", "details": details},
+        json={"summary": "s", "details": details},
         headers=identity_headers(client, "matt"),
     ).json()
 
@@ -1899,7 +1899,7 @@ def test_posting_to_a_decided_thread_is_rejected_and_names_the_decision(client):
     )
     response = client.post(
         f"/threads/{thread['id']}/messages",
-        json={"author": "matt", "summary": "s", "details": "one more thing"},
+        json={"summary": "s", "details": "one more thing"},
         headers=identity_headers(client, "matt"),
     )
     assert response.status_code == 409
@@ -1918,7 +1918,7 @@ def test_a_legacy_resolved_thread_still_accepts_messages(client):
     )
     response = client.post(
         f"/threads/{thread['id']}/messages",
-        json={"author": "matt", "summary": "s", "details": "still talking"},
+        json={"summary": "s", "details": "still talking"},
         headers=identity_headers(client, "matt"),
     )
     assert response.status_code in (200, 201)
@@ -1938,7 +1938,7 @@ def test_a_rejected_message_is_never_persisted(client):
     before = client.get(f"/threads/{thread['id']}", headers=identity_headers(client, "matt")).json()
     client.post(
         f"/threads/{thread['id']}/messages",
-        json={"author": "matt", "summary": "s", "details": "should not exist"},
+        json={"summary": "s", "details": "should not exist"},
         headers=identity_headers(client, "matt"),
     )
     after = client.get(f"/threads/{thread['id']}", headers=identity_headers(client, "matt")).json()
