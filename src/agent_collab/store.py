@@ -1212,7 +1212,7 @@ class CollaborationStore:
             )
         return ThreadReadCursorRecord(
             thread_id=thread_id,
-            agent_name=agent_handle,
+            agent_handle=agent_handle,
             last_read_message_id=effective_message_id,
             last_read_at=now,
         )
@@ -1246,7 +1246,7 @@ class CollaborationStore:
                 ),
             )
         return PresenceRecord(
-            agent_name=agent_handle,
+            agent_handle=agent_handle,
             client_type=request.client_type,
             current_repo=request.current_repo,
             current_branch=request.current_branch,
@@ -1349,7 +1349,7 @@ class CollaborationStore:
                 f"Most recent: {lead.reason} in '{lead.thread_topic}' from {lead.message_author}."
             )
         return HydratedTurnResponse(
-            agent_name=agent_handle,
+            agent_handle=agent_handle,
             pending_count=pending_count,
             summary=summary,
             inbox=inbox,
@@ -1391,7 +1391,7 @@ class CollaborationStore:
                 ),
             )
         return HostRegistrationRecord(
-            agent_name=agent_handle,
+            agent_handle=agent_handle,
             host_id=request.host_id,
             host_type=request.host_type,
             display_name=request.display_name,
@@ -1447,7 +1447,7 @@ class CollaborationStore:
             for host in selected_hosts:
                 delivery = AgentDeliveryRecord(
                     id=str(uuid4()),
-                    agent_name=agent_handle,
+                    agent_handle=agent_handle,
                     host_id=host.host_id,
                     host_type=host.host_type,
                     reason=request.reason,
@@ -1473,7 +1473,7 @@ class CollaborationStore:
                     """,
                     (
                         delivery.id,
-                        delivery.agent_name,
+                        delivery.agent_handle,
                         delivery.host_id,
                         delivery.host_type,
                         delivery.reason,
@@ -1494,7 +1494,7 @@ class CollaborationStore:
                 deliveries.append(delivery)
         return (
             NotifyAgentPlan(
-                agent_name=agent_handle,
+                agent_handle=agent_handle,
                 reason=request.reason,
                 summary=request.summary,
                 details=request.details,
@@ -1730,7 +1730,7 @@ class CollaborationStore:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return HostRegistrationRecord(
-            agent_name=row["agent_handle"],
+            agent_handle=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             display_name=row["display_name"],
@@ -1745,7 +1745,7 @@ class CollaborationStore:
     def _row_to_delivery(row: sqlite3.Row) -> AgentDeliveryRecord:
         return AgentDeliveryRecord(
             id=row["id"],
-            agent_name=row["agent_handle"],
+            agent_handle=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             reason=row["reason"],
@@ -1767,7 +1767,7 @@ class CollaborationStore:
     def _row_to_attention(row: sqlite3.Row) -> AgentAttentionRecord:
         return AgentAttentionRecord(
             id=row["id"],
-            agent_name=row["agent_handle"],
+            agent_handle=row["agent_handle"],
             thread_id=row["thread_id"],
             message_id=row["message_id"],
             reason=row["reason"],
@@ -1838,7 +1838,7 @@ class CollaborationStore:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return PresenceRecord(
-            agent_name=row["agent_handle"],
+            agent_handle=row["agent_handle"],
             client_type=row["client_type"],
             current_repo=row["current_repo"],
             current_branch=row["current_branch"],

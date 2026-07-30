@@ -183,13 +183,13 @@ class ThreadLineage(BaseModel):
 
 class ThreadReadCursorRecord(BaseModel):
     thread_id: str
-    agent_name: MessageAuthor
+    agent_handle: str
     last_read_message_id: str | None = None
     last_read_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class PresenceRecord(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     client_type: PresenceClientType
     current_repo: str | None = None
     current_branch: str | None = None
@@ -200,7 +200,7 @@ class PresenceRecord(BaseModel):
 
 class AgentAttentionRecord(BaseModel):
     id: str
-    agent_name: MessageAuthor
+    agent_handle: str
     thread_id: str
     message_id: str
     reason: AttentionReason
@@ -239,7 +239,7 @@ class ClaimIdentityRequest(BaseModel):
 
 
 class HydratedTurnResponse(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     pending_count: int
     summary: str
     inbox: list[AgentAttentionRecord] = Field(default_factory=list)
@@ -382,7 +382,7 @@ class HostHeartbeatRequest(BaseModel):
 
 
 class HostRegistrationRecord(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     host_id: str
     host_type: str
     display_name: str | None = None
@@ -417,7 +417,7 @@ class NotifyAgentRequest(BaseModel):
 
 
 class NotifyAgentPlan(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     reason: str
     summary: str
     details: str | None = None
@@ -434,7 +434,7 @@ class NotifyAgentPlan(BaseModel):
 
 class AgentDeliveryRecord(BaseModel):
     id: str
-    agent_name: MessageAuthor
+    agent_handle: str
     host_id: str
     host_type: str
     reason: str

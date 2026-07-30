@@ -345,7 +345,7 @@ def plan_agent_notification(
         preferred_thread_id=request.thread_id,
     )
     return NotifyAgentPlan(
-        agent_name=handle,
+        agent_handle=handle,
         reason=request.reason,
         summary=request.summary,
         details=request.details,
