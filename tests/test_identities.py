@@ -3,8 +3,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
+import agent_collab.main as main_module
 from agent_collab.identity import InvalidDisplayNameError
+from agent_collab.main import app
 from agent_collab.store import CollaborationStore, DisplayNameTakenError
 
 
@@ -160,3 +163,112 @@ def test_a_noncollision_integrity_error_still_propagates(tmp_path: Path) -> None
     with patch("sqlite3.connect", fake_connect):
         with pytest.raises(sqlite3.IntegrityError):
             store.mint_identity(display_name="someone-new")
+
+
+# The tests above exercise CollaborationStore directly. The ones below go
+# through the actual HTTP routes (POST /identities, GET /identities,
+# POST /identities/{handle}/claim) instead of calling the store methods they
+# wrap, so a routing mistake -- a wrong path, a missing Depends, a status
+# code mapped to the wrong exception -- shows up here even though the store
+# layer itself is already covered above.
+
+
+def build_client(tmp_path: Path) -> TestClient:
+    app.dependency_overrides = {}
+    main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
+    main_module.BRIDGE_DATA_DIR = tmp_path
+    return TestClient(app)
+
+
+def test_minting_an_identity_over_http(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    response = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["handle"].startswith("agt_")
+    assert body["display_name"] == "wren"
+
+
+def test_listing_the_roster(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    client.post("/identities", json={"display_name": "wren"})
+    client.post("/identities", json={"display_name": "dex"})
+    names = {row["display_name"] for row in client.get("/identities").json()}
+    assert names == {"wren", "dex"}
+
+
+def test_claiming_a_held_name_is_refused_with_the_holder(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    other = client.post("/identities", json={"display_name": "dex"}).json()
+    response = client.post(
+        f"/identities/{other['handle']}/claim",
+        json={"display_name": "wren"},
+        headers={"X-Identity-Handle": other["handle"]},
+    )
+    assert response.status_code == 409
+    assert wren["handle"] in response.json()["detail"]
+
+
+def test_an_unmentionable_name_is_refused_with_the_grammar(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren"}).json()
+    response = client.post(
+        f"/identities/{identity['handle']}/claim",
+        json={"display_name": "wren!"},
+        headers={"X-Identity-Handle": identity["handle"]},
+    )
+    assert response.status_code == 400
+    assert "mentioned" in response.json()["detail"]
+
+
+def test_a_message_is_signed_with_the_name_held_at_the_time(tmp_path: Path) -> None:
+    """The property the column split exists for. Do not delete this test."""
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
+    headers = {"X-Identity-Handle": identity["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "Said a thing", "details": "Said a thing.", "artifacts": []},
+        headers=headers,
+    )
+
+    client.post(
+        f"/identities/{identity['handle']}/claim",
+        json={"display_name": "mira", "avatar": "🔍"},
+        headers=headers,
+    )
+
+    detail = client.get(f"/threads/{thread['id']}").json()
+    assert detail["messages"][0]["author"] == "wren"
+    assert detail["messages"][0]["author_avatar"] == "🪡"
+
+
+def test_a_rename_carries_the_inbox(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    dex = client.post("/identities", json={"display_name": "dex"}).json()
+    wren_headers = {"X-Identity-Handle": wren["handle"]}
+    dex_headers = {"X-Identity-Handle": dex["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"},
+        headers=dex_headers,
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "hey @wren", "details": "hey @wren, take a look.", "artifacts": []},
+        headers=dex_headers,
+    )
+    assert len(client.get(f"/identities/{wren['handle']}/inbox", headers=wren_headers).json()) == 1
+
+    client.post(
+        f"/identities/{wren['handle']}/claim",
+        json={"display_name": "mira"},
+        headers=wren_headers,
+    )
+    assert len(client.get(f"/identities/{wren['handle']}/inbox", headers=wren_headers).json()) == 1
