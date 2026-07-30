@@ -321,6 +321,21 @@ class CollaborationStore:
             )
 
             self._ensure_columns(connection)
+            # Repairs any messages.author_handle / threads.last_message_author_handle
+            # left NULL by an add_message call made after Task 4 added these
+            # columns but before Task 6 taught add_message to populate them.
+            # Called once here, at construction, rather than from
+            # _ensure_columns on every store call (its original placement):
+            # add_message now always writes author_handle, so no new NULLs
+            # can appear after construction, which makes a single repair at
+            # startup sufficient. _ensure_columns runs from dozens of store
+            # methods, so calling this unconditionally from there charged
+            # every single operation the cost of a SELECT over identities
+            # plus two full-table DISTINCT scans, forever, even on a database
+            # with nothing left to repair. Matches the Postgres store, which
+            # has no per-call re-entry point and therefore only ever ran this
+            # once already.
+            self._backfill_author_handles(connection)
 
             connection.executescript(
                 """
@@ -499,15 +514,6 @@ class CollaborationStore:
         if "intent" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
         self._migrate_to_identity_handles(connection)
-        # Independent of the legacy migration above, which guards on column
-        # presence and therefore early-returns forever once a database has
-        # been migrated once. A message written by an add_message that
-        # predates the write-both-columns fix (anything between Task 4 adding
-        # the columns and Task 6 populating them) left author_handle /
-        # last_message_author_handle NULL, and the legacy migration would
-        # never see it again. This runs unconditionally and is a no-op once
-        # repaired.
-        self._backfill_author_handles(connection)
 
     # Routing tables carry the handle; display tables carry a snapshot plus a
     # handle beside it. Guarded on column presence so reopening a migrated
@@ -662,10 +668,18 @@ class CollaborationStore:
     def _backfill_author_handles(self, connection: sqlite3.Connection) -> None:
         """Repairs NULL `messages.author_handle` / `threads.last_message_author_handle`
         left by an `add_message` call made after Task 4 added these columns but
-        before Task 6 taught `add_message` to populate them. Guarded on NULL
-        rows only, so this is a no-op once a row has been repaired, and safe to
-        run on every call (unlike `_migrate_to_identity_handles`, it is never
-        gated on column presence, so it keeps looking for stragglers forever).
+        before Task 6 taught `add_message` to populate them.
+
+        Called once, from `_initialize`, rather than from `_ensure_columns` on
+        every store call. `add_message` now always writes `author_handle`, so
+        no new NULLs can appear after construction — a single repair at
+        startup is therefore sufficient, and running it unconditionally on
+        every call (its original placement, since `_ensure_columns` is invoked
+        from dozens of store methods) bought nothing on an already-repaired
+        database beyond the cost of a `SELECT` over `identities` plus two
+        full-table `DISTINCT` scans on every single operation, forever. This
+        mirrors the Postgres store, which has no per-call re-entry point and
+        so only ever ran the equivalent once already.
 
         Matches on the raw `author` / `last_message_author` value normalized in
         Python — not a SQL-side `LOWER(TRIM(...))` — for the same reason
