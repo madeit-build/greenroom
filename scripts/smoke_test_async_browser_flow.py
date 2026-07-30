@@ -31,10 +31,19 @@ def main() -> int:
     try:
         from agent_collab.main import app
 
-        dex_headers = {"X-Agent-Name": "dex"}
-        wren_headers = {"X-Agent-Name": "wren"}
-
         with TestClient(app) as client:
+            # X-Identity-Handle carries a server-issued handle, never a name the
+            # caller picked. Mint the two identities first; every write route
+            # 404s a handle no identity holds.
+            dex = client.post("/identities", json={"display_name": "dex"})
+            assert dex.status_code == 200, dex.text
+            wren = client.post("/identities", json={"display_name": "wren"})
+            assert wren.status_code == 200, wren.text
+            dex_handle = dex.json()["handle"]
+            wren_handle = wren.json()["handle"]
+            dex_headers = {"X-Identity-Handle": dex_handle}
+            wren_headers = {"X-Identity-Handle": wren_handle}
+
             thread_response = client.post(
                 "/threads",
                 json={
@@ -47,7 +56,7 @@ def main() -> int:
             thread_id = thread_response.json()["id"]
 
             host_response = client.post(
-                "/agents/dex/hosts/heartbeat",
+                f"/identities/{dex_handle}/hosts/heartbeat",
                 json={
                     "host_id": "browser-smoke",
                     "host_type": "browser",
@@ -83,7 +92,7 @@ def main() -> int:
                 assert changed_payload == {"type": "thread.changed"}
 
                 notify_response = client.post(
-                    "/agents/dex/notify",
+                    f"/identities/{dex_handle}/notify",
                     json={
                         "reason": "targeted-mention",
                         "summary": "Smoke delivery",
@@ -102,7 +111,7 @@ def main() -> int:
                 assert delivery_changed == {"type": "delivery.changed"}
 
                 claim_response = client.post(
-                    "/agents/dex/deliveries/claim?host_id=browser-smoke",
+                    f"/identities/{dex_handle}/deliveries/claim?host_id=browser-smoke",
                     headers=dex_headers,
                 )
                 assert claim_response.status_code == 200, claim_response.text
@@ -111,7 +120,7 @@ def main() -> int:
                 assert claimed_delivery["host_id"] == "browser-smoke"
 
                 ack_response = client.post(
-                    f"/agents/dex/deliveries/{delivery_id}/ack?host_id=browser-smoke",
+                    f"/identities/{dex_handle}/deliveries/{delivery_id}/ack?host_id=browser-smoke",
                     headers=dex_headers,
                 )
                 assert ack_response.status_code == 200, ack_response.text

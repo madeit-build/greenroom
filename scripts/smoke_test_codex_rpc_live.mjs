@@ -22,6 +22,13 @@ const hostId = process.env.AGENT_COLLAB_SMOKE_HOST_ID ?? "codex-rpc-smoke";
 const agentName = process.env.AGENT_COLLAB_SMOKE_AGENT_NAME ?? "dex";
 const senderName = process.env.AGENT_COLLAB_SMOKE_SENDER_NAME ?? "wren";
 
+// Names are what a human types; routing is the opaque handle the server issues.
+// Both are minted once the API is up (see resolveIdentities) and every request
+// below sends the handle -- X-Identity-Handle is checked against the roster, so
+// a display name in that header is a 404.
+let agentHandle = null;
+let senderHandle = null;
+
 if (typeof WebSocket === "undefined") {
   throw new Error("Global WebSocket is unavailable in this Node runtime.");
 }
@@ -187,6 +194,24 @@ async function fetchJson(url, init) {
   return response.json();
 }
 
+async function resolveIdentities() {
+  const mint = async (displayName) => {
+    const roster = await fetchJson(`${apiBaseUrl}/identities`);
+    const existing = roster.find((entry) => entry.display_name === displayName.trim().toLowerCase());
+    if (existing) {
+      return existing.handle;
+    }
+    const minted = await fetchJson(`${apiBaseUrl}/identities`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ display_name: displayName })
+    });
+    return minted.handle;
+  };
+  agentHandle = await mint(agentName);
+  senderHandle = await mint(senderName);
+}
+
 async function waitForHealth() {
   return waitFor(async () => {
     try {
@@ -201,9 +226,9 @@ async function waitForHealth() {
 async function waitForCodexHost() {
   return waitFor(async () => {
     try {
-      const hosts = await fetchJson(`${apiBaseUrl}/agents/${encodeURIComponent(agentName)}/hosts`, {
+      const hosts = await fetchJson(`${apiBaseUrl}/identities/${encodeURIComponent(agentHandle)}/hosts`, {
         headers: {
-          "X-Agent-Name": agentName
+          "X-Identity-Handle": agentHandle
         }
       });
       return hosts.find((host) => host.host_id === hostId) ?? null;
@@ -217,10 +242,10 @@ async function waitForDeliveryStatus(deliveryId, expectedStatus) {
   return waitFor(async () => {
     try {
       const deliveries = await fetchJson(
-        `${apiBaseUrl}/agents/${encodeURIComponent(agentName)}/deliveries?host_id=${encodeURIComponent(hostId)}`,
+        `${apiBaseUrl}/identities/${encodeURIComponent(agentHandle)}/deliveries?host_id=${encodeURIComponent(hostId)}`,
         {
           headers: {
-            "X-Agent-Name": agentName
+            "X-Identity-Handle": agentHandle
           }
         }
       );
@@ -297,6 +322,7 @@ async function main() {
 
   try {
     await waitForHealth();
+    await resolveIdentities();
     await clientA.connect();
 
     const startedThread = await clientA.call("thread/start", {
@@ -334,7 +360,7 @@ async function main() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Agent-Name": agentName
+        "X-Identity-Handle": agentHandle
       },
       body: JSON.stringify({
         topic: "Codex RPC live smoke",
@@ -346,7 +372,7 @@ async function main() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Agent-Name": senderName
+        "X-Identity-Handle": senderHandle
       },
       body: JSON.stringify({
         summary: "Smoke ping",
@@ -360,11 +386,11 @@ async function main() {
       30000
     );
 
-    const notifyPayload = await fetchJson(`${apiBaseUrl}/agents/${encodeURIComponent(agentName)}/notify`, {
+    const notifyPayload = await fetchJson(`${apiBaseUrl}/identities/${encodeURIComponent(agentHandle)}/notify`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Agent-Name": senderName
+        "X-Identity-Handle": senderHandle
       },
       body: JSON.stringify({
         reason: "targeted-mention",
