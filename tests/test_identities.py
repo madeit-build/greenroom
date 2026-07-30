@@ -197,7 +197,13 @@ def test_listing_the_roster(tmp_path: Path) -> None:
     assert names == {"wren", "dex"}
 
 
-def test_claiming_a_held_name_is_refused_with_the_holder(tmp_path: Path) -> None:
+def test_claiming_a_held_name_is_refused_without_leaking_the_holders_handle(
+    tmp_path: Path,
+) -> None:
+    """A 409 has to say the name is taken. It must not say *who* by: the detail
+    is rendered to whoever asked, and another identity's handle is a routing key
+    that means nothing to them.
+    """
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()
     other = client.post("/identities", json={"display_name": "dex"}).json()
@@ -207,7 +213,10 @@ def test_claiming_a_held_name_is_refused_with_the_holder(tmp_path: Path) -> None
         headers={"X-Identity-Handle": other["handle"]},
     )
     assert response.status_code == 409
-    assert wren["handle"] in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert "wren" in detail
+    assert wren["handle"] not in detail
+    assert "agt_" not in detail
 
 
 def test_an_unmentionable_name_is_refused_with_the_grammar(tmp_path: Path) -> None:

@@ -61,7 +61,13 @@ class DisplayNameTakenError(Exception):
     """A display name is held by another identity."""
 
     def __init__(self, holder: "IdentityRecord") -> None:
-        super().__init__(f"{holder.display_name!r} is held by {holder.handle}.")
+        # The message is surfaced verbatim as a 409 detail, so it must not print
+        # the holder's handle: a handle is a routing key, meaningless to whoever
+        # asked for the name and not theirs to be told. The holder stays on the
+        # exception for callers that genuinely need it.
+        super().__init__(
+            f"{holder.display_name!r} is already held by another identity. Pick another name."
+        )
         self.holder = holder
 
 
