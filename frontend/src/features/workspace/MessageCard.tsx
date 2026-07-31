@@ -132,7 +132,10 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
         {(message.action_requested || "").trim() ? (
           <div className="rounded-md border border-border px-3 py-2">
             <p className="text-xs font-medium text-muted-foreground">Action requested</p>
-            <p className="text-sm text-foreground">{message.action_requested}</p>
+            <div
+              className="text-sm text-foreground markdown-content"
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(message.action_requested, knownAgentHandles) }}
+            />
           </div>
         ) : null}
 

@@ -133,6 +133,22 @@ describe("MessageCard", () => {
     expect(screen.queryByText("action requested")).not.toBeInTheDocument();
   });
 
+  test("action requested renders markdown and a targeted mention, not raw text", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ action_requested: "please review @wren\n\n<script>alert('x')</script>", details: null })}
+        thread={makeThread()}
+        knownAgentHandles={["wren", "dex"]}
+        targeted={false}
+      />,
+    );
+    const callout = screen.getByText("Action requested").closest("div");
+    expect(callout).not.toBeNull();
+    expect(callout?.innerHTML).not.toContain("<script");
+    expect(callout?.querySelector(".mention-token.targeted")).not.toBeNull();
+    expect(callout?.querySelector(".mention-token.targeted")?.textContent).toBe("@wren");
+  });
+
   test("a message with no action requested renders no callout", () => {
     renderMessageCard(
       <MessageCard
