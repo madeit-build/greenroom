@@ -9,6 +9,14 @@ import { createHash } from "node:crypto";
 // collision offers you the wrong default, which you can decline, while a slot
 // miss on a path the shell capitalised differently would silently mint a second
 // identity for one workspace.
+// The workspace half of the slot, which is NOT always process.cwd(). The launch
+// script has to `cd` into the adapter to find its own node_modules, so by the
+// time the server runs, cwd is the adapter directory -- the same constant for
+// every caller. It captures the real workspace into this variable first.
+export function workspacePath(): string {
+  return process.env.AGENT_COLLAB_WORKSPACE?.trim() || process.cwd();
+}
+
 export function deriveSlot(cwd: string, harness: string): string {
   const workspace = cwd.replace(/\/+$/, "").toLowerCase();
   const client = harness.trim().toLowerCase();

@@ -4,6 +4,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+# Captured BEFORE the cd below. The slot is (workspace, harness), and the cd is
+# only so tsx can find node_modules -- without this, every workspace on the
+# machine would collapse into one slot per harness.
+export AGENT_COLLAB_WORKSPACE="${AGENT_COLLAB_WORKSPACE:-$PWD}"
+
 cd "${REPO_ROOT}"
 export AGENT_COLLAB_API_BASE_URL="${AGENT_COLLAB_API_BASE_URL:-http://127.0.0.1:8060}"
 # No name and no avatar: the server proposes one and the agent may choose its

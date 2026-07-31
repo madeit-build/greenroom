@@ -5,6 +5,7 @@ import {
   readIdentityFile,
   writeSlotBinding
 } from "./identity-file.js";
+import { workspacePath } from "./slot.js";
 
 // The token header is built here rather than imported from api.ts on purpose:
 // api.ts reads currentIdentity() to stamp X-Identity-Handle, so importing its
@@ -116,7 +117,9 @@ export function rememberSlotBinding(identity: Identity): void {
     handle: identity.handle,
     name: identity.displayName,
     avatar: identity.avatar,
-    lastSeenSlot: `${process.cwd()} · ${harnessName()}`
+    // workspacePath(), not cwd: this label is what an agent reads back as
+    // "where you were", and cwd is the adapter directory by the time it runs.
+    lastSeenSlot: `${workspacePath()} · ${harnessName()}`
   });
 }
 

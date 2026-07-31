@@ -4,7 +4,7 @@ import { CHANNEL_INSTRUCTIONS, IDENTITY_INVITATION } from "./channel.js";
 import { setHarnessName, whenHarnessKnown } from "./harness.js";
 import { resolveIdentityForSlot } from "./identity.js";
 import { registerIdentityTools } from "./register-identity-tools.js";
-import { deriveSlot } from "./slot.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import { registerCoreTools } from "./register-core-tools.js";
 import { registerHostDeliveryTools } from "./register-host-delivery-tools.js";
 import { registerInboxTools } from "./register-inbox-tools.js";
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   // straight after connect returns "unknown" every time, which would collapse
   // every harness on this machine into a single slot.
   const harness = await whenHarnessKnown();
-  await resolveIdentityForSlot(deriveSlot(process.cwd(), harness));
+  await resolveIdentityForSlot(deriveSlot(workspacePath(), harness));
   startHeartbeatLoop();
   startDeliveryPollLoop(server);
 }

@@ -1,5 +1,5 @@
 import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
-import { deriveSlot } from "./slot.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import {
   buildClaudeCodeHeartbeatPayload,
   CLAUDE_CODE_METADATA_BASENAME,
@@ -76,7 +76,7 @@ class ClaudeCodeRuntime {
   });
 
   async start(): Promise<void> {
-    await resolveIdentityForSlot(deriveSlot(process.cwd(), "claude-code"));
+    await resolveIdentityForSlot(deriveSlot(workspacePath(), "claude-code"));
     await this.sendAndLogHeartbeat(RUNTIME_ONCE ? HEARTBEAT_MODE_ONCE : HEARTBEAT_MODE_STARTUP);
 
     if (RUNTIME_ONCE) {

@@ -1,6 +1,6 @@
 import { apiFetch, authHeaders } from "./api.js";
 import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
-import { deriveSlot } from "./slot.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -200,7 +200,7 @@ class CodexRpcRuntime {
       throw new Error(`codex-rpc runtime currently supports websocket transport only, got ${TRANSPORT}`);
     }
 
-    await resolveIdentityForSlot(deriveSlot(process.cwd(), "codex"));
+    await resolveIdentityForSlot(deriveSlot(workspacePath(), "codex"));
     await this.connect();
     await this.sendHeartbeat(HEARTBEAT_MODE_STARTUP);
 

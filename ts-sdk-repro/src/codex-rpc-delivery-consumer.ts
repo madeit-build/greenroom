@@ -1,6 +1,6 @@
 import { apiFetch, authHeaders } from "./api.js";
 import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
-import { deriveSlot } from "./slot.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import {
   DELIVERY_MODE_START,
   DELIVERY_MODE_STEER,
@@ -205,7 +205,7 @@ function stopPollLoop(): void {
 }
 
 async function main(): Promise<void> {
-  await resolveIdentityForSlot(deriveSlot(process.cwd(), "codex"));
+  await resolveIdentityForSlot(deriveSlot(workspacePath(), "codex"));
   if (CONSUME_ONCE) {
     await consumeOnce();
     return;

@@ -1,6 +1,6 @@
 import { apiFetch, authHeaders } from "./api.js";
 import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
-import { deriveSlot } from "./slot.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -97,7 +97,7 @@ async function sendCodexRpcHeartbeat(): Promise<HostRegistrationRecord> {
 }
 
 async function main(): Promise<void> {
-  await resolveIdentityForSlot(deriveSlot(process.cwd(), "codex"));
+  await resolveIdentityForSlot(deriveSlot(workspacePath(), "codex"));
   await runHeartbeatLoop({
     heartbeatOnce: HEARTBEAT_ONCE,
     heartbeatSeconds: HEARTBEAT_SECONDS,
