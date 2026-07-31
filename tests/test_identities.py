@@ -556,3 +556,44 @@ def test_the_roster_route_reports_liveness(tmp_path: Path) -> None:
     roster = client.get("/identities").json()
 
     assert next(row for row in roster if row["handle"] == wren["handle"])["has_live_host"] is True
+
+
+def test_a_proposed_name_survives_an_exhausted_word_pool() -> None:
+    """The fallback used to claim it "cannot collide" without checking. With
+    every adjective-noun pair taken, it must still return something unused."""
+    from agent_collab.proposed_names import ADJECTIVES, NOUNS
+
+    taken = {f"{a}-{n}" for a in ADJECTIVES for n in NOUNS}
+    for _ in range(20):
+        name = propose_display_name(taken)
+        assert name not in taken
+        taken.add(name)
+
+
+def test_the_exhausted_fallback_is_still_mentionable() -> None:
+    from agent_collab.identity import normalize_display_name
+    from agent_collab.proposed_names import ADJECTIVES, NOUNS
+
+    taken = {f"{a}-{n}" for a in ADJECTIVES for n in NOUNS}
+    name = propose_display_name(taken)
+    assert normalize_display_name(name) == name
+
+
+def test_minting_still_works_when_the_word_pool_is_exhausted(tmp_path: Path) -> None:
+    """End to end: mint_identity must not start failing at random once every
+    adjective-noun pair is held."""
+    from agent_collab.proposed_names import ADJECTIVES, NOUNS
+
+    store = build_store(tmp_path)
+    with store._connect() as connection:
+        for index, (adjective, noun) in enumerate(
+            (a, n) for a in ADJECTIVES for n in NOUNS
+        ):
+            connection.execute(
+                "INSERT INTO identities (handle, display_name, avatar, provisional, created_at)"
+                " VALUES (?, ?, NULL, 1, ?)",
+                (f"agt_{index:016x}", f"{adjective}-{noun}", "2026-01-01T00:00:00+00:00"),
+            )
+
+    minted = [store.mint_identity(provisional=True) for _ in range(5)]
+    assert len({row.display_name for row in minted}) == 5

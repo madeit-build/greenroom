@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CHANNEL_INSTRUCTIONS, IDENTITY_INVITATION } from "./channel.js";
+import { gateHandlersOnIdentity } from "./gate-on-identity.js";
 import { setHarnessName, whenHarnessKnown } from "./harness.js";
 import { resolveIdentityForSlot } from "./identity.js";
 import { registerIdentityTools } from "./register-identity-tools.js";
@@ -38,6 +39,13 @@ const server = new McpServer(
 server.server.oninitialized = () => {
   setHarnessName(server.server.getClientVersion()?.name ?? "unknown");
 };
+
+// Every tool and resource here stamps X-Identity-Handle, and identity cannot
+// resolve until the initialize handshake delivers the harness name -- which is
+// the same event that makes tools callable. Rather than remember the await in
+// each of the ~30 handlers, and silently miss the next one anyone adds, gate it
+// once at registration. Applied BEFORE any register* call, or it gates nothing.
+gateHandlersOnIdentity(server);
 
 registerCoreTools(server);
 registerThreadTools(server);

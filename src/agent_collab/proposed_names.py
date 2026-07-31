@@ -19,6 +19,23 @@ def propose_display_name(taken: set[str]) -> str:
         candidate = f"{secrets.choice(ADJECTIVES)}-{secrets.choice(NOUNS)}"
         if candidate not in normalized:
             return candidate
-    # Exhausting 256 combinations 200 times running is not worth a retry loop;
-    # fall back to something that cannot collide and is still mentionable.
-    return f"{secrets.choice(ADJECTIVES)}-{secrets.choice(NOUNS)}-{secrets.token_hex(2)}"
+
+    # The pool is effectively exhausted. Widen it with a suffix -- and keep
+    # checking, because the suffixed names are drawn from a finite space too and
+    # earlier fallbacks are already in `taken`. mint_identity raises
+    # DisplayNameTakenError on a collision, so an unchecked "this cannot
+    # collide" would surface as minting failing at random.
+    for width in (2, 4, 8):
+        for _ in range(200):
+            candidate = (
+                f"{secrets.choice(ADJECTIVES)}-{secrets.choice(NOUNS)}-{secrets.token_hex(width)}"
+            )
+            if candidate not in normalized:
+                return candidate
+
+    # 2^64 of suffix space against a roster that also holds every shorter form:
+    # unreachable short of a deliberately poisoned table. Fail loudly rather
+    # than return a name the caller will only discover is taken on INSERT.
+    raise RuntimeError(
+        f"Could not propose an unused display name against {len(normalized)} taken names."
+    )

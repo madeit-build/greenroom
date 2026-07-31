@@ -9,7 +9,6 @@ import {
   currentSlot,
   rememberSlotBinding,
   setResolvedIdentity,
-  whenIdentityResolved,
   type Identity
 } from "./identity.js";
 
@@ -56,8 +55,19 @@ export async function chooseIdentity(input: {
     return { outcome: "refused", message: await detailOf(claim) };
   }
 
-  const holder = await findHolder(input.name);
-  if (holder === null) {
+  const lookup = await findHolder(input.name);
+
+  if (lookup.kind === "unreadable") {
+    return {
+      outcome: "refused",
+      message:
+        `${input.name} is already held, but the roster could not be read to say by ` +
+        `whom (${lookup.reason}). Your name is unchanged. Try again once the server ` +
+        `is reachable.`
+    };
+  }
+
+  if (lookup.kind === "absent") {
     // The name was held when we asked and free by the time we looked. Say so
     // rather than inventing an outcome; the agent can simply try again.
     return {
@@ -65,6 +75,8 @@ export async function chooseIdentity(input: {
       message: `${input.name} changed hands while claiming. Try again.`
     };
   }
+
+  const holder = lookup.holder;
 
   if (holder.has_live_host) {
     return {
@@ -118,14 +130,32 @@ async function detailOf(response: Response): Promise<string> {
   }
 }
 
-async function findHolder(name: string): Promise<{
+interface Holder {
   handle: string;
   display_name: string;
   has_live_host: boolean;
-} | null> {
-  const response = await fetch(`${API_BASE_URL}/identities`);
+}
+
+// Three outcomes, deliberately not collapsed into one nullable. "The roster
+// could not be read" is not "nobody holds that name": reporting an outage as a
+// mid-claim handover sends an agent into a retry loop against a server that is
+// down.
+type HolderLookup =
+  | { kind: "found"; holder: Holder }
+  | { kind: "absent" }
+  | { kind: "unreadable"; reason: string };
+
+async function findHolder(name: string): Promise<HolderLookup> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/identities`);
+  } catch (error) {
+    // fetch throws rather than returning !ok on a connection failure, which
+    // would otherwise propagate out of chooseIdentity as an unhandled error.
+    return { kind: "unreadable", reason: `${error}` };
+  }
   if (!response.ok) {
-    return null;
+    return { kind: "unreadable", reason: `roster read failed with ${response.status}` };
   }
   const roster = (await response.json()) as Array<{
     handle: string;
@@ -137,7 +167,9 @@ async function findHolder(name: string): Promise<{
   // report a phantom mid-claim handover.
   const wanted = name.trim().toLowerCase();
   const row = roster.find((entry) => entry.display_name === wanted);
-  return row ? { ...row, has_live_host: row.has_live_host === true } : null;
+  return row
+    ? { kind: "found", holder: { ...row, has_live_host: row.has_live_host === true } }
+    : { kind: "absent" };
 }
 
 // Every successful outcome ends here: the process starts using the identity and
@@ -158,9 +190,6 @@ export function registerIdentityTools(server: McpServer): void {
       inputSchema: {}
     },
     async () => {
-      // The invitation tells an agent to call this first, which makes it the
-      // tool most likely to arrive before startup finished resolving.
-      await whenIdentityResolved();
       const brief = await whoami();
       return { content: [{ type: "text", text: JSON.stringify(brief, null, 2) }] };
     }
@@ -184,7 +213,6 @@ export function registerIdentityTools(server: McpServer): void {
       }
     },
     async (input) => {
-      await whenIdentityResolved();
       const result = await chooseIdentity(input);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }

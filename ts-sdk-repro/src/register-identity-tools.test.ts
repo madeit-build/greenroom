@@ -175,3 +175,62 @@ describe("choose_identity", () => {
     expect(result.message).toMatch(/live host/i);
   });
 });
+
+describe("choose_identity when the roster cannot be read", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetIdentityForTests();
+    process.env.HOME = mkdtempSync(join(tmpdir(), "agent-collab-home-"));
+    setResolvedIdentity({
+      handle: "agt_cccccccccccccccc",
+      displayName: "quiet-heron",
+      avatar: null
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubClaimThenRoster(roster: () => Promise<unknown>): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/claim")) {
+          return { ok: false, status: 409, json: async () => ({ detail: "held" }) };
+        }
+        return roster();
+      })
+    );
+  }
+
+  it("does not blame a mid-claim handover for a server error", async () => {
+    stubClaimThenRoster(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+
+    const result = await chooseIdentity({ name: "wren" });
+
+    expect(result.outcome).toBe("refused");
+    expect(result.message).toMatch(/could not be read/i);
+    expect(result.message).not.toMatch(/changed hands/i);
+    expect(result.message).toMatch(/503/);
+  });
+
+  it("does not throw out of the tool when the roster fetch rejects", async () => {
+    // fetch rejects rather than returning !ok on a connection failure, which
+    // previously escaped chooseIdentity entirely.
+    stubClaimThenRoster(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+
+    const result = await chooseIdentity({ name: "wren" });
+
+    expect(result.outcome).toBe("refused");
+    expect(result.message).toMatch(/could not be read/i);
+    expect(result.message).toMatch(/ECONNREFUSED/);
+  });
+
+  it("says your name is unchanged, so the agent knows nothing moved", async () => {
+    stubClaimThenRoster(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+
+    const result = await chooseIdentity({ name: "wren" });
+
+    expect(result.message).toMatch(/unchanged/i);
+  });
+});
