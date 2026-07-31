@@ -3,6 +3,7 @@ from pathlib import Path
 
 from agent_collab.models import MessageCreateRequest, ThreadCreateRequest
 from agent_collab.store import CollaborationStore
+from agent_collab.summaries import SUMMARY_MAX_LENGTH, derive_delivery_summary, first_line
 
 
 def build_store(tmp_path: Path) -> CollaborationStore:
@@ -230,3 +231,97 @@ def test_a_null_summary_survives_a_reread(tmp_path: Path) -> None:
 
     assert reread is not None
     assert [m.summary for m in reread.messages] == [None]
+
+
+def test_first_line_takes_the_first_non_empty_line() -> None:
+    assert first_line("\n\n  Ship the fix  \nmore body") == "Ship the fix"
+
+
+def test_first_line_of_nothing_is_none() -> None:
+    assert first_line(None) is None
+    assert first_line("") is None
+    assert first_line("   \n  \n ") is None
+
+
+def test_a_long_line_is_capped_with_an_ellipsis() -> None:
+    line = "x" * 400
+
+    result = first_line(line)
+
+    assert result is not None
+    assert len(result) == SUMMARY_MAX_LENGTH
+    assert result.endswith("…")
+
+
+def test_an_authored_summary_is_never_overwritten() -> None:
+    assert (
+        derive_delivery_summary(
+            summary="Authored", details="Derived would say this", action_requested=None, topic="T"
+        )
+        == "Authored"
+    )
+
+
+def test_derivation_falls_back_to_the_first_line_of_details() -> None:
+    assert (
+        derive_delivery_summary(
+            summary=None, details="Ship the fix\nand the rest", action_requested=None, topic="T"
+        )
+        == "Ship the fix"
+    )
+
+
+def test_derivation_falls_back_to_action_requested_then_topic() -> None:
+    assert (
+        derive_delivery_summary(
+            summary=None, details="", action_requested="Please review", topic="T"
+        )
+        == "Please review"
+    )
+    assert (
+        derive_delivery_summary(summary=None, details="", action_requested=None, topic="Ship it")
+        == "New message in thread: Ship it"
+    )
+
+
+def test_a_whitespace_only_authored_summary_is_treated_as_absent() -> None:
+    assert (
+        derive_delivery_summary(
+            summary="   ", details="Real first line", action_requested=None, topic="T"
+        )
+        == "Real first line"
+    )
+
+
+def test_the_delivery_carries_the_derived_summary_and_the_message_does_not(tmp_path: Path) -> None:
+    """The regression guard for the duplicate-first-line bug.
+
+    The delivery headline is derived; the stored message stays null. If this
+    ever fails because the message has a summary, someone persisted a derived
+    value and MessageCard will render the first line twice.
+    """
+    store = build_store(tmp_path)
+    author = store.mint_identity(display_name="wren", avatar="X")
+    target = store.mint_identity(display_name="dex", avatar="Y")
+    thread = store.create_thread(
+        ThreadCreateRequest(topic="Ship it", summary="S"), created_by="wren"
+    )
+
+    message = store.add_message(
+        thread.id,
+        MessageCreateRequest(summary=None, details="Ship the fix\nand the rest"),
+        author_handle=author.handle,
+    )
+
+    assert message is not None
+    assert message.summary is None
+    assert (
+        derive_delivery_summary(
+            summary=message.summary,
+            details=message.details,
+            action_requested=message.action_requested,
+            topic=thread.topic,
+        )
+        == "Ship the fix"
+    )
+    assert target.handle  # the roster entry the fan-out would target

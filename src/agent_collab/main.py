@@ -56,6 +56,7 @@ from agent_collab.models import (
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import require_identity_handle
+from agent_collab.summaries import derive_delivery_summary
 from agent_collab.store import (
     CollaborationStore,
     CollaborationStoreProtocol,
@@ -627,7 +628,12 @@ async def add_message(
             agent_handle=target_handle,
             request=NotifyAgentRequest(
                 reason=reason,
-                summary=message.summary or f"New message in thread: {thread.topic}",
+                summary=derive_delivery_summary(
+                    summary=message.summary,
+                    details=message.details,
+                    action_requested=message.action_requested,
+                    topic=thread.topic,
+                ),
                 details=message.details,
                 action_requested=message.action_requested,
                 thread_id=thread_id,
