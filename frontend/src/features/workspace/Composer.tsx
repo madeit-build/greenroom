@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { MessageForm } from "@/types";
-import { activeMentionQuery, mentionableHandles } from "@/lib/mentions";
+import type { MessageForm, MessageIntent } from "@/types";
+import { activeMentionQuery, mentionableHandles, parseExplicitMentions } from "@/lib/mentions";
 import { useSendMessage } from "@/lib/api/mutations";
 import { useWorkspace } from "@/state/workspace/context";
+import { cn } from "@/lib/cn";
 import { normalizedArtifacts } from "./selectors";
 
 export interface ComposerProps {
@@ -39,7 +40,6 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
   const { messageForm } = state;
   const sendMessage = useSendMessage(threadId);
 
-  const summaryRef = useRef<HTMLInputElement | null>(null);
   const actionRef = useRef<HTMLInputElement | null>(null);
   const detailsRef = useRef<HTMLTextAreaElement | null>(null);
   const [activeField, setActiveField] = useState<MessageField>("details");
@@ -58,7 +58,6 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
   });
 
   function fieldElement(field: MessageField): HTMLInputElement | HTMLTextAreaElement | null {
-    if (field === "summary") return summaryRef.current;
     if (field === "action") return actionRef.current;
     if (field === "details") return detailsRef.current;
     return null;
@@ -92,13 +91,31 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
     pendingSelectionRef.current = { field, cursor: nextCursor };
   }
 
+  // Intent is coupled to mentions because the backend only fans a message out
+  // when resolve_attention_targets returns targets, which requires a mention
+  // or a broadcast. Without one, intent is stored and nothing ever acts on it.
+  const composedText = [messageForm.details, messageForm.action].join("\n");
+  const mentions = parseExplicitMentions(composedText, knownAgentHandles);
+  const hasBroadcast = mentions.broadcasts.length > 0;
+  const mentionTargets = [...mentions.broadcasts, ...mentions.targeted.map((h) => `@${h}`)];
+  const intentEnabled = mentionTargets.length > 0;
+  // A handoff needs one owner; the server rejects the broadcast combination
+  // with a 422, and offering it here would be offering a guaranteed error.
+  const handoffAllowed = intentEnabled && !hasBroadcast;
+  const effectiveIntent: MessageIntent = !intentEnabled
+    ? "fyi"
+    : messageForm.intent === "handoff" && !handoffAllowed
+      ? "fyi"
+      : messageForm.intent;
+
   function handleSend(): void {
     sendMessage.mutate(
       {
-        summary: messageForm.summary.trim() || null,
+        summary: null,
         details: messageForm.details.trim() || null,
         action_requested: messageForm.action.trim() || null,
         artifacts: normalizedArtifacts(messageForm.artifacts),
+        intent: effectiveIntent,
       },
       { onSuccess: () => dispatch({ type: "RESET_MESSAGE_FORM" }) },
     );
@@ -164,24 +181,42 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
         ) : null}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <Input
-          ref={summaryRef}
-          name="message-summary"
-          placeholder="summary"
-          value={messageForm.summary}
-          onFocus={() => setActiveField("summary")}
-          onChange={(event) => updateField("summary", event.currentTarget.value)}
-        />
-        <Input
-          ref={actionRef}
-          name="message-action"
-          placeholder="action requested"
-          value={messageForm.action}
-          onFocus={() => setActiveField("action")}
-          onChange={(event) => updateField("action", event.currentTarget.value)}
-        />
-      </div>
+      <fieldset className="flex items-center gap-3" disabled={!intentEnabled}>
+        <legend className="sr-only">Intent</legend>
+        {(["fyi", "question", "handoff"] as const).map((value) => (
+          <label
+            key={value}
+            className={cn(
+              "flex items-center gap-1.5 text-xs",
+              !intentEnabled && "opacity-50",
+            )}
+          >
+            <input
+              type="radio"
+              name="message-intent"
+              value={value}
+              checked={effectiveIntent === value}
+              disabled={value === "handoff" ? !handoffAllowed : !intentEnabled}
+              onChange={() => updateField("intent", value)}
+            />
+            {value}
+          </label>
+        ))}
+        <span className="text-xs text-muted-foreground">
+          {intentEnabled
+            ? `wakes ${mentionTargets.join(", ")}`
+            : "applies when you @mention someone"}
+        </span>
+      </fieldset>
+
+      <Input
+        ref={actionRef}
+        name="message-action"
+        placeholder="action requested"
+        value={messageForm.action}
+        onFocus={() => setActiveField("action")}
+        onChange={(event) => updateField("action", event.currentTarget.value)}
+      />
 
       <Textarea
         ref={detailsRef}

@@ -56,10 +56,10 @@ export const emptyNewThreadForm: NewThreadForm = {
 };
 
 export const emptyMessageForm: MessageForm = {
-  summary: "",
   details: "",
   action: "",
   artifacts: "",
+  intent: "fyi",
 };
 
 export const initialState: WorkspaceState = {
