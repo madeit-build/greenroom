@@ -312,7 +312,7 @@ def mint_identity(request: MintIdentityRequest) -> IdentityRecord:
 
 @app.get("/identities", response_model=list[IdentityRecord])
 def list_identities() -> list[IdentityRecord]:
-    return store.list_identities()
+    return store.list_identities(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
 @app.post("/identities/{handle}/claim", response_model=IdentityRecord)

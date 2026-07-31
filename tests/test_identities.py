@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 import agent_collab.main as main_module
 from agent_collab.identity import InvalidDisplayNameError
 from agent_collab.main import app
+from agent_collab.models import HostHeartbeatRequest
+from agent_collab.proposed_names import propose_display_name
 from agent_collab.store import CollaborationStore, DisplayNameTakenError
 
 
@@ -438,3 +440,119 @@ def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
     detail = client.get(f"/threads/{thread['id']}").json()
     assert detail["messages"][0]["author"] == "wren"
     assert detail["thread"]["last_message_author"] == "wren"
+
+
+def test_a_proposed_name_is_mentionable() -> None:
+    from agent_collab.identity import normalize_display_name
+
+    name = propose_display_name(set())
+    assert normalize_display_name(name) == name
+
+
+def test_a_proposed_name_avoids_what_is_taken() -> None:
+    """The plan asserted only that more than one distinct name ever appears,
+    which a two-name generator would satisfy. The contract is stronger: a
+    proposal is never something the caller already said was taken."""
+    taken: set[str] = set()
+    for _ in range(50):
+        name = propose_display_name(taken)
+        assert name not in taken
+        taken.add(name)
+
+
+def test_a_proposed_name_ignores_case_when_avoiding_what_is_taken() -> None:
+    taken = {name.upper() for name in ("quiet-heron", "slate-vireo")}
+    for _ in range(20):
+        assert propose_display_name(taken).lower() not in {row.lower() for row in taken}
+
+
+def test_minting_without_a_name_proposes_a_pleasant_one(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(provisional=True)
+    assert "-" in identity.display_name
+    assert not identity.display_name.startswith("agent-")
+
+
+def test_minting_without_a_name_does_not_collide_with_an_existing_identity(
+    tmp_path: Path,
+) -> None:
+    """mint_identity raises DisplayNameTakenError on a collision, so a proposal
+    that ignored the roster would make minting fail at random."""
+    store = build_store(tmp_path)
+    minted = [store.mint_identity(provisional=True) for _ in range(30)]
+    assert len({row.display_name for row in minted}) == len(minted)
+
+
+def test_an_identity_with_no_host_is_not_live(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren")
+    listed = store.list_identities(ttl_seconds=60)
+    assert next(row for row in listed if row.handle == identity.handle).has_live_host is False
+
+
+def test_an_identity_with_a_fresh_host_is_live(tmp_path: Path) -> None:
+    """Without this, has_live_host could be hardcoded False and still pass."""
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren")
+    store.heartbeat_host_registration(
+        agent_handle=identity.handle,
+        request=HostHeartbeatRequest(
+            host_id="h1", host_type="mcp-stdio", capabilities=["notify"]
+        ),
+    )
+    listed = store.list_identities(ttl_seconds=60)
+    assert next(row for row in listed if row.handle == identity.handle).has_live_host is True
+
+
+def test_a_stale_host_does_not_make_an_identity_live(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren")
+    store.heartbeat_host_registration(
+        agent_handle=identity.handle,
+        request=HostHeartbeatRequest(
+            host_id="h1", host_type="mcp-stdio", capabilities=["notify"]
+        ),
+    )
+    listed = store.list_identities(ttl_seconds=0)
+    assert next(row for row in listed if row.handle == identity.handle).has_live_host is False
+
+
+def test_liveness_is_not_computed_when_no_ttl_is_asked_for(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren")
+    store.heartbeat_host_registration(
+        agent_handle=identity.handle,
+        request=HostHeartbeatRequest(
+            host_id="h1", host_type="mcp-stdio", capabilities=["notify"]
+        ),
+    )
+    listed = store.list_identities()
+    assert next(row for row in listed if row.handle == identity.handle).has_live_host is False
+
+
+def test_get_identity_reports_liveness_too(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren")
+    store.heartbeat_host_registration(
+        agent_handle=identity.handle,
+        request=HostHeartbeatRequest(
+            host_id="h1", host_type="mcp-stdio", capabilities=["notify"]
+        ),
+    )
+    fetched = store.get_identity(identity.handle, ttl_seconds=60)
+    assert fetched is not None
+    assert fetched.has_live_host is True
+
+
+def test_the_roster_route_reports_liveness(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    client.post(
+        f"/identities/{wren['handle']}/hosts/heartbeat",
+        json={"host_id": "h1", "host_type": "mcp-stdio", "capabilities": ["notify"]},
+        headers={"X-Identity-Handle": wren["handle"]},
+    )
+
+    roster = client.get("/identities").json()
+
+    assert next(row for row in roster if row["handle"] == wren["handle"])["has_live_host"] is True
