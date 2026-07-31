@@ -17,6 +17,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "list_host_contracts",
     {
       title: "List Host Contracts",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List built-in host contract definitions and recommended capabilities.",
       inputSchema: {}
     },
@@ -33,6 +34,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "get_host_contract",
     {
       title: "Get Host Contract",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "Fetch one built-in host contract definition by host type.",
       inputSchema: {
         hostType: z.string().min(1)
@@ -51,6 +53,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "list_hosts",
     {
       title: "List Hosts",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List active registered hosts, optionally scoped to one agent.",
       inputSchema: {
         agentName: z.string().optional()
@@ -72,6 +75,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "heartbeat_host",
     {
       title: "Heartbeat Host",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: "Register or refresh a reachable host for the current agent.",
       inputSchema: {
         hostId: z.string().min(1),
@@ -106,6 +110,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "plan_notify_agent",
     {
       title: "Plan Notify Agent",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "Compute which currently-online hosts match a notify-agent request without delivering it.",
       inputSchema: {
         agentName: z.string().min(1),
@@ -149,6 +154,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "notify_agent",
     {
       title: "Notify Agent",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Persist a notify-agent request into the delivery queue for matching online hosts.",
       inputSchema: {
         agentName: z.string().min(1),
@@ -192,6 +198,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "list_agent_deliveries",
     {
       title: "List Agent Deliveries",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List queued deliveries for an agent, optionally filtered by status or host.",
       inputSchema: {
         agentName: z.string().optional(),
@@ -220,6 +227,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "list_current_host_deliveries",
     {
       title: "List Current Host Deliveries",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List queued deliveries addressed to this MCP adapter host.",
       inputSchema: {
         agentName: z.string().optional(),
@@ -244,6 +252,8 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "claim_delivery",
     {
       title: "Claim Delivery",
+      // Not destructive: a claim is exclusive but reversible via release_delivery.
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Claim the next pending delivery for a specific host. Defaults to this MCP adapter host.",
       inputSchema: {
         hostId: z.string().min(1).optional(),
@@ -271,6 +281,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "claim_current_host_delivery",
     {
       title: "Claim Current Host Delivery",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Claim the next pending delivery for this MCP adapter host.",
       inputSchema: {
         agentName: z.string().optional()
@@ -299,6 +310,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "claim_current_host_action",
     {
       title: "Claim Current Host Action",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Claim the next pending delivery for this MCP adapter host and return the actionable thread/message context.",
       inputSchema: {
         agentName: z.string().optional()
@@ -325,6 +337,8 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "acknowledge_delivery",
     {
       title: "Acknowledge Delivery",
+      // destructiveHint because an ack is terminal: there is no un-acknowledge.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: "Acknowledge one queued delivery for the current agent.",
       inputSchema: {
         deliveryId: z.string().min(1),
@@ -353,6 +367,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "acknowledge_current_host_delivery",
     {
       title: "Acknowledge Current Host Delivery",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: "Acknowledge one queued delivery as consumed by this MCP adapter host.",
       inputSchema: {
         deliveryId: z.string().min(1),
@@ -382,6 +397,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "release_delivery",
     {
       title: "Release Delivery",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: "Release one claimed delivery back to pending for the current agent.",
       inputSchema: {
         deliveryId: z.string().min(1),
@@ -410,6 +426,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
     "release_current_host_delivery",
     {
       title: "Release Current Host Delivery",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: "Release one claimed delivery back to pending for this MCP adapter host.",
       inputSchema: {
         deliveryId: z.string().min(1),

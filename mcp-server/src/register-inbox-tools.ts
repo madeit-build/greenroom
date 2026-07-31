@@ -9,6 +9,7 @@ export function registerInboxTools(server: McpServer): void {
     "list_my_inbox",
     {
       title: "List My Inbox",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List pending inbox items for the current agent.",
       inputSchema: {}
     },
@@ -27,6 +28,7 @@ export function registerInboxTools(server: McpServer): void {
     "acknowledge_inbox_item",
     {
       title: "Acknowledge Inbox Item",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: "Acknowledge one pending inbox item for the current agent.",
       inputSchema: {
         attentionId: z.string().min(1)
@@ -51,6 +53,7 @@ export function registerInboxTools(server: McpServer): void {
     "hydrate_turn",
     {
       title: "Hydrate Turn",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "Fetch a compact attention packet for the current agent before starting work.",
       inputSchema: {
         limit: z.number().int().min(1).max(20).optional()

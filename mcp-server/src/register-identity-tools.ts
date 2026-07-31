@@ -184,6 +184,7 @@ export function registerIdentityTools(server: McpServer): void {
     "whoami",
     {
       title: "Who am I here",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description:
         "What you are called in agent-collab, what you have been called here before, " +
         "who else is in the room, and what choosing a name does.",
@@ -199,6 +200,9 @@ export function registerIdentityTools(server: McpServer): void {
     "choose_identity",
     {
       title: "Choose your name",
+      // destructiveHint because adopt: true permanently transfers a dormant
+      // identity's inbox and pending deliveries to the caller.
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       description:
         "Claim a display name and avatar. Renaming keeps your handle, your inbox, and " +
         "everything you already posted. If the name is held by a dormant identity you " +

@@ -6,6 +6,7 @@ export function registerCoreTools(server: McpServer): void {
     "ping",
     {
       title: "Ping",
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       description: "Return a simple pong response from the TypeScript MCP adapter.",
       inputSchema: {
         message: z.string().optional()
@@ -32,6 +33,7 @@ export function registerCoreTools(server: McpServer): void {
     "trigger_test_notification",
     {
       title: "Trigger Test Notification",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Emit a synthetic MCP notifications/message event for client-behavior testing.",
       inputSchema: {
         message: z.string().optional(),
