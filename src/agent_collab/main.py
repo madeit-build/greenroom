@@ -36,6 +36,7 @@ from agent_collab.models import (
     HostRegistrationRecord,
     HydratedTurnResponse,
     IdentityRecord,
+    INTENT_HANDOFF,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -605,6 +606,20 @@ async def add_message(
                 "message": "Thread is decided. Split a new thread from the decision to supersede it.",
                 "decision_message_id": thread.decision_message_id,
             },
+        )
+    # A handoff needs one owner. On a broadcast the claim race means exactly
+    # one host would take it while the sender believes they told everyone, so
+    # this is rejected rather than downgraded -- a silent downgrade would tell
+    # the sender their handoff was delivered as a handoff. Validated against
+    # `request` and rejected before the write so a refusal leaves no orphan
+    # message with no deliveries.
+    _, request_has_broadcast = extract_explicit_mentions(
+        request.summary, request.details, request.action_requested
+    )
+    if request.intent == INTENT_HANDOFF and request_has_broadcast:
+        raise HTTPException(
+            status_code=422,
+            detail="A handoff cannot be sent to @all or @here. Name one agent.",
         )
     message = store.add_message(thread_id, request, author_handle=handle)
     if message is None:
