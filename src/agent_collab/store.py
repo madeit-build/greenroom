@@ -608,10 +608,28 @@ class CollaborationStore:
         never been a migration that adds `action_requested` to a database
         old enough to predate it, so the source table here can legitimately
         be missing either column -- the copy tolerates both rather than
-        assuming the final shape. `details` is copied as-is (not forced
-        NOT NULL) for the same reason: some pre-migration fixtures carry a
-        NULL there already, and re-enforcing it is outside what this
-        migration is for.
+        assuming the final shape. `details` mirrors the source column's own
+        NOT NULL-ness rather than hardcoding one: on every already-shipped
+        (modern) database `details` is already `NOT NULL`, so the rebuilt
+        table keeps that guarantee -- no row could violate it. On the
+        pre-identity-handle fixtures, `details` was declared plain `TEXT`
+        (nullable) from the start and may already hold a NULL row, so
+        forcing `NOT NULL` there would make the copy itself fail; the
+        rebuilt table stays nullable to match.
+
+        `executescript` does not open a transaction and the caller's
+        `connection.commit()` (in `_connect`) does not cover DDL that already
+        completed piecemeal, so the whole script is wrapped in its own
+        `BEGIN IMMEDIATE ... COMMIT` here: a failure partway through (a
+        constraint violation, disk-full, SIGKILL, or two processes racing
+        this migration on first boot -- `main.py` builds the store at
+        import, so a multi-worker launch means concurrent `_initialize`
+        calls on one file) must not leave `messages` dropped with the data
+        stranded in `messages_rebuilt`, nor leave a leftover
+        `messages_rebuilt` from a previous partial run permanently blocking
+        every future startup with `CREATE TABLE messages_rebuilt` raising
+        "table already exists". The leading `DROP TABLE IF EXISTS` clears
+        that leftover before the transaction proper begins.
         """
         columns = connection.execute("PRAGMA table_info(messages)").fetchall()
         if not columns:
@@ -623,8 +641,11 @@ class CollaborationStore:
         author_handle_select = "author_handle" if "author_handle" in existing else "NULL"
         action_requested_select = "action_requested" if "action_requested" in existing else "NULL"
         intent_select = "intent" if "intent" in existing else "'fyi'"
+        details_decl = "details TEXT NOT NULL" if existing["details"]["notnull"] else "details TEXT"
         connection.executescript(
             f"""
+            DROP TABLE IF EXISTS messages_rebuilt;
+            BEGIN IMMEDIATE;
             CREATE TABLE messages_rebuilt (
                 id TEXT PRIMARY KEY,
                 thread_id TEXT NOT NULL,
@@ -632,7 +653,7 @@ class CollaborationStore:
                 author_avatar TEXT,
                 author_handle TEXT,
                 summary TEXT,
-                details TEXT,
+                {details_decl},
                 action_requested TEXT,
                 artifacts_json TEXT NOT NULL,
                 intent TEXT NOT NULL DEFAULT 'fyi',
@@ -646,6 +667,7 @@ class CollaborationStore:
                 FROM messages;
             DROP TABLE messages;
             ALTER TABLE messages_rebuilt RENAME TO messages;
+            COMMIT;
             """
         )
 
