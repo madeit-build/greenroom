@@ -47,7 +47,9 @@ from agent_collab.identity import (
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.proposed_names import propose_display_name
 from agent_collab.store import (
+    CollaborationStore,
     DisplayNameTakenError,
+    IdentityIsLiveError,
     InvalidThreadReferenceError,
     MigrationReport,
     ThreadAlreadyDecidedError,
@@ -1924,6 +1926,44 @@ class PostgresCollaborationStore:
                 rows = cursor.fetchall()
                 live = self._live_handles(cursor, ttl_seconds) if ttl_seconds is not None else set()
         return [self._row_to_identity(row, live_handles=live) for row in rows]
+
+    def adopt_identity(
+        self,
+        target_handle: str,
+        *,
+        caller_handle: str,
+        ttl_seconds: int,
+    ) -> IdentityRecord:
+        """Rebind a dormant identity to the caller. See CollaborationStore."""
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (target_handle,))
+                target = cursor.fetchone()
+                if target is None:
+                    raise LookupError(f"Unknown identity {target_handle}.")
+
+                if target_handle in self._live_handles(cursor, ttl_seconds):
+                    raise IdentityIsLiveError(f"{target['display_name']} has a live host.")
+
+                cursor.execute(
+                    "SELECT 1 FROM messages WHERE author_handle = %s LIMIT 1", (caller_handle,)
+                )
+                spoke = cursor.fetchone()
+                if spoke is None and caller_handle != target_handle:
+                    cursor.execute(
+                        "DELETE FROM identities WHERE handle = %s AND provisional = TRUE",
+                        (caller_handle,),
+                    )
+                    if cursor.rowcount:
+                        for table in CollaborationStore._HANDLE_ROUTED_TABLES:
+                            cursor.execute(
+                                f"DELETE FROM {table} WHERE agent_handle = %s", (caller_handle,)
+                            )
+
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (target_handle,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_identity(row)
 
     def claim_display_name(
         self,

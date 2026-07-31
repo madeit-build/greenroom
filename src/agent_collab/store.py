@@ -72,6 +72,10 @@ class DisplayNameTakenError(Exception):
         self.holder = holder
 
 
+class IdentityIsLiveError(Exception):
+    """An identity with a live host cannot be adopted."""
+
+
 class MigrationReport:
     """What the one-way `agent_name` -> `agent_handle` migration did, summarised
     to stderr once it has run.
@@ -200,6 +204,9 @@ class CollaborationStoreProtocol(Protocol):
     ) -> IdentityRecord | None: ...
     def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None: ...
     def list_identities(self, *, ttl_seconds: int | None = None) -> list[IdentityRecord]: ...
+    def adopt_identity(
+        self, target_handle: str, *, caller_handle: str, ttl_seconds: int
+    ) -> IdentityRecord: ...
     def claim_display_name(
         self,
         handle: str,
@@ -2171,6 +2178,70 @@ class CollaborationStore:
             ).fetchall()
             live = self._live_handles(connection, ttl_seconds) if ttl_seconds is not None else set()
         return [self._row_to_identity(row, live_handles=live) for row in rows]
+
+    # Every table keyed by a routing handle. Nothing in the schema has a foreign
+    # key to `identities`, so discarding an identity has to sweep these by hand
+    # or leave rows pointing at a handle that no longer resolves to a name.
+    _HANDLE_ROUTED_TABLES = (
+        "agent_attention",
+        "agent_deliveries",
+        "agent_hosts",
+        "presence",
+        "thread_read_cursors",
+    )
+
+    def adopt_identity(
+        self,
+        target_handle: str,
+        *,
+        caller_handle: str,
+        ttl_seconds: int,
+    ) -> IdentityRecord:
+        """Rebind a dormant identity to the caller.
+
+        Adoption preserves the identity and never touches the label: the inbox,
+        read cursors, and pending deliveries stay attached to the handle, which
+        is exactly what a release-and-reclaim would have fragmented.
+
+        There is no ownership column, and deliberately so -- a handle is held by
+        whoever presents it, and names here are self-chosen and unverified. What
+        adoption actually does is refuse when the target is live, and clear the
+        caller's throwaway identity out of the way.
+        """
+        with self._connect() as connection:
+            target = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (target_handle,)
+            ).fetchone()
+            if target is None:
+                raise LookupError(f"Unknown identity {target_handle}.")
+
+            if target_handle in self._live_handles(connection, ttl_seconds):
+                raise IdentityIsLiveError(f"{target['display_name']} has a live host.")
+
+            # The caller's provisional identity is discarded only if it never
+            # spoke. If it did, messages.author_handle points at it and deleting
+            # it would orphan history the snapshot columns are meant to preserve.
+            spoke = connection.execute(
+                "SELECT 1 FROM messages WHERE author_handle = ? LIMIT 1", (caller_handle,)
+            ).fetchone()
+            if spoke is None and caller_handle != target_handle:
+                discarded = connection.execute(
+                    "DELETE FROM identities WHERE handle = ? AND provisional = 1",
+                    (caller_handle,),
+                ).rowcount
+                if discarded:
+                    # The startup sequence mints a provisional identity and then
+                    # heartbeats a host under it, so there is reliably at least
+                    # one routing row to sweep by the time adoption runs.
+                    for table in self._HANDLE_ROUTED_TABLES:
+                        connection.execute(
+                            f"DELETE FROM {table} WHERE agent_handle = ?", (caller_handle,)
+                        )
+
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (target_handle,)
+            ).fetchone()
+        return self._row_to_identity(row)
 
     def claim_display_name(
         self,

@@ -60,6 +60,7 @@ from agent_collab.store import (
     CollaborationStore,
     CollaborationStoreProtocol,
     DisplayNameTakenError,
+    IdentityIsLiveError,
     InvalidThreadReferenceError,
     ThreadAlreadyDecidedError,
 )
@@ -333,6 +334,25 @@ def claim_identity(
     except InvalidDisplayNameError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except DisplayNameTakenError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.post("/identities/{target_handle}/adopt", response_model=IdentityRecord)
+def adopt_identity(
+    target_handle: str,
+    caller_handle: Annotated[str, Depends(resolve_identity_handle)],
+) -> IdentityRecord:
+    """A separate endpoint from `claim`, because adoption transfers an inbox and
+    must never happen as a side effect of asking for a name."""
+    try:
+        return store.adopt_identity(
+            target_handle,
+            caller_handle=caller_handle,
+            ttl_seconds=PRESENCE_TTL_SECONDS,
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except IdentityIsLiveError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
