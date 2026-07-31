@@ -29,6 +29,28 @@ interface RosterRow {
 let resolved: Identity | null = null;
 let slot: string | null = null;
 
+// Tools are registered and callable the moment the transport connects, but the
+// harness name only arrives WITH that handshake, so identity cannot be resolved
+// any earlier -- there is an unavoidable window where a tool call can land
+// before there is an identity to stamp on it. Anything reading currentIdentity()
+// must wait this out rather than throw. In practice the window is one localhost
+// round trip against a model deciding what to call, but "usually wins" is not a
+// contract.
+let announceResolved: (() => void) | null = null;
+let identityReady: Promise<void> = new Promise((resolve) => {
+  announceResolved = resolve;
+});
+
+function markResolved(): void {
+  const notify = announceResolved;
+  announceResolved = null;
+  notify?.();
+}
+
+export function whenIdentityResolved(): Promise<void> {
+  return resolved !== null ? Promise.resolve() : identityReady;
+}
+
 // Identity can no longer be a module-level const: a handle is only knowable
 // after a round trip. Every consumer reads it through this accessor so that
 // it can be rebound at runtime -- by choose_identity -- without touching a
@@ -51,11 +73,15 @@ export function currentSlot(): string {
 
 export function setResolvedIdentity(identity: Identity): void {
   resolved = identity;
+  markResolved();
 }
 
 export function resetIdentityForTests(): void {
   resolved = null;
   slot = null;
+  identityReady = new Promise((resolve) => {
+    announceResolved = resolve;
+  });
 }
 
 // These live here rather than in config.ts because both read the resolved
@@ -132,6 +158,7 @@ export async function resolveIdentityForSlot(forSlot: string): Promise<Identity>
     const known = await fetchIdentity(remembered);
     if (known) {
       resolved = known;
+      markResolved();
       return known;
     }
     // The file is a cache, so a handle the server has forgotten means the file
@@ -143,6 +170,7 @@ export async function resolveIdentityForSlot(forSlot: string): Promise<Identity>
 
   const minted = await mintProvisional();
   resolved = minted;
+  markResolved();
   rememberSlotBinding(minted);
   return minted;
 }

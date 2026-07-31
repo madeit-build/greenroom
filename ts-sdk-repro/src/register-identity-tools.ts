@@ -9,6 +9,7 @@ import {
   currentSlot,
   rememberSlotBinding,
   setResolvedIdentity,
+  whenIdentityResolved,
   type Identity
 } from "./identity.js";
 
@@ -157,6 +158,9 @@ export function registerIdentityTools(server: McpServer): void {
       inputSchema: {}
     },
     async () => {
+      // The invitation tells an agent to call this first, which makes it the
+      // tool most likely to arrive before startup finished resolving.
+      await whenIdentityResolved();
       const brief = await whoami();
       return { content: [{ type: "text", text: JSON.stringify(brief, null, 2) }] };
     }
@@ -180,6 +184,7 @@ export function registerIdentityTools(server: McpServer): void {
       }
     },
     async (input) => {
+      await whenIdentityResolved();
       const result = await chooseIdentity(input);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }

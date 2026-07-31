@@ -54,7 +54,16 @@ async function main(): Promise<void> {
   // straight after connect returns "unknown" every time, which would collapse
   // every harness on this machine into a single slot.
   const harness = await whenHarnessKnown();
-  await resolveIdentityForSlot(deriveSlot(workspacePath(), harness));
+  const slot = deriveSlot(workspacePath(), harness);
+  const identity = await resolveIdentityForSlot(slot);
+  // The one line that makes a wrong slot diagnosable. Without the harness name
+  // printed, a client reporting something other than the expected string looks
+  // identical to a lost identity file.
+  console.error(
+    `agent-collab: ${identity.displayName} (${identity.handle})` +
+      `${identity.avatar ? ` ${identity.avatar}` : ""} ` +
+      `— slot ${slot} from ${workspacePath()} · ${harness}`
+  );
   startHeartbeatLoop();
   startDeliveryPollLoop(server);
 }
