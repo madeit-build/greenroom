@@ -642,6 +642,12 @@ class CollaborationStore:
         action_requested_select = "action_requested" if "action_requested" in existing else "NULL"
         intent_select = "intent" if "intent" in existing else "'fyi'"
         details_decl = "details TEXT NOT NULL" if existing["details"]["notnull"] else "details TEXT"
+        # author_handle_select / action_requested_select / intent_select / details_decl
+        # are f-string-interpolated directly into the SQL below, but they are never
+        # anything other than literal branches on this connection's own
+        # PRAGMA table_info(messages) output (a column name, "NULL", or a fixed
+        # default) -- there is no external or user-controlled input here, so this
+        # is not a SQL-injection site despite the interpolation.
         connection.executescript(
             f"""
             DROP TABLE IF EXISTS messages_rebuilt;
@@ -665,6 +671,14 @@ class CollaborationStore:
                        summary, details, {action_requested_select}, artifacts_json,
                        {intent_select}, created_at
                 FROM messages;
+            -- This DROP is only safe because PRAGMA foreign_keys is never
+            -- enabled anywhere in this codebase. agent_attention has
+            -- FOREIGN KEY(message_id) REFERENCES messages(id); with FK
+            -- enforcement on, SQLite would either refuse this DROP outright
+            -- or (depending on mode) let it through and leave
+            -- agent_attention rows pointing at a message that no longer
+            -- exists, losing data. If FK enforcement is ever turned on,
+            -- this rebuild needs to migrate/clear agent_attention first.
             DROP TABLE messages;
             ALTER TABLE messages_rebuilt RENAME TO messages;
             COMMIT;
