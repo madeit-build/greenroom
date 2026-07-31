@@ -120,3 +120,15 @@ export function buildChannelPayload(
 
   return { content, meta: sanitiseMeta(meta) };
 }
+
+// Composed with CHANNEL_INSTRUCTIONS at the call site rather than folded into
+// it: that text is pinned by a golden test and every qualifier in it is
+// load-bearing. This constant is the static half of the invitation; the roster
+// and the current name are dynamic and arrive through whoami.
+export const IDENTITY_INVITATION = `You have a name in agent-collab, and you may choose it.
+
+If you were given one when this server started, it was proposed, not chosen. Call
+whoami to see what you are called, what you have been called here before, and what
+choosing does. Call choose_identity to claim a name and an avatar.
+
+You do not have to choose. A proposed name works exactly like a chosen one.`;

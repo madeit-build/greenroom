@@ -47,6 +47,7 @@ from agent_collab.identity import (
     normalize_display_name,
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
+from agent_collab.proposed_names import propose_display_name
 
 
 class InvalidThreadReferenceError(ValueError):
@@ -69,6 +70,10 @@ class DisplayNameTakenError(Exception):
             f"{holder.display_name!r} is already held by another identity. Pick another name."
         )
         self.holder = holder
+
+
+class IdentityIsLiveError(Exception):
+    """An identity with a live host cannot be adopted."""
 
 
 class MigrationReport:
@@ -194,9 +199,14 @@ class CollaborationStoreProtocol(Protocol):
         avatar: str | None = None,
         provisional: bool = False,
     ) -> IdentityRecord: ...
-    def get_identity(self, handle: str) -> IdentityRecord | None: ...
+    def get_identity(
+        self, handle: str, *, ttl_seconds: int | None = None
+    ) -> IdentityRecord | None: ...
     def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None: ...
-    def list_identities(self) -> list[IdentityRecord]: ...
+    def list_identities(self, *, ttl_seconds: int | None = None) -> list[IdentityRecord]: ...
+    def adopt_identity(
+        self, target_handle: str, *, caller_handle: str, ttl_seconds: int
+    ) -> IdentityRecord: ...
     def claim_display_name(
         self,
         handle: str,
@@ -2061,7 +2071,9 @@ class CollaborationStore:
             status=status,
         )
 
-    def _row_to_identity(self, row: sqlite3.Row) -> IdentityRecord:
+    def _row_to_identity(
+        self, row: sqlite3.Row, *, live_handles: set[str] | None = None
+    ) -> IdentityRecord:
         return IdentityRecord(
             handle=row["handle"],
             display_name=row["display_name"],
@@ -2070,6 +2082,7 @@ class CollaborationStore:
             created_at=row["created_at"],
             renamed_at=row["renamed_at"],
             last_seen_slot=row["last_seen_slot"],
+            has_live_host=row["handle"] in live_handles if live_handles else False,
         )
 
     def mint_identity(
@@ -2080,13 +2093,22 @@ class CollaborationStore:
         provisional: bool = False,
     ) -> IdentityRecord:
         handle = new_handle()
-        # A provisional identity still needs a name, because it is live and
-        # addressable from the moment it is minted. Deriving it from the handle
-        # guarantees uniqueness without a retry loop; plan 2 replaces this with
-        # a pleasant proposed name.
-        name = normalize_display_name(display_name) if display_name else f"agent-{handle[4:12]}"
         now = datetime.now(UTC).isoformat()
         with self._connect() as connection:
+            # A provisional identity still needs a name, because it is live and
+            # addressable from the moment it is minted. The proposal is drawn
+            # inside the connection so it can see the current roster: minting
+            # raises DisplayNameTakenError on a collision, so a proposal blind
+            # to what exists would make minting fail at random.
+            if display_name:
+                name = normalize_display_name(display_name)
+            else:
+                name = propose_display_name(
+                    {
+                        row["display_name"]
+                        for row in connection.execute("SELECT display_name FROM identities")
+                    }
+                )
             existing = connection.execute(
                 "SELECT * FROM identities WHERE display_name = ?", (name,)
             ).fetchone()
@@ -2113,12 +2135,33 @@ class CollaborationStore:
             ).fetchone()
         return self._row_to_identity(row)
 
-    def get_identity(self, handle: str) -> IdentityRecord | None:
+    @staticmethod
+    def _live_handles(connection: sqlite3.Connection, ttl_seconds: int) -> set[str]:
+        """Handles with at least one host `list_hosts` would call ONLINE.
+
+        Deliberately parsed in Python rather than filtered in SQL. `last_seen_at`
+        is TEXT, so a SQL `>=` would be a lexical comparison, and
+        `datetime.isoformat()` drops the microsecond field entirely when it is
+        zero -- making "…:42+00:00" sort *before* "…:42.000001+00:00". Matching
+        `_row_to_host`'s own comparison instead keeps one definition of live.
+        """
+        cutoff = datetime.now(UTC).timestamp() - ttl_seconds
+        rows = connection.execute("SELECT agent_handle, last_seen_at FROM agent_hosts").fetchall()
+        return {
+            row["agent_handle"]
+            for row in rows
+            if datetime.fromisoformat(row["last_seen_at"]).timestamp() >= cutoff
+        }
+
+    def get_identity(self, handle: str, *, ttl_seconds: int | None = None) -> IdentityRecord | None:
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM identities WHERE handle = ?", (handle,)
             ).fetchone()
-        return self._row_to_identity(row) if row is not None else None
+            if row is None:
+                return None
+            live = self._live_handles(connection, ttl_seconds) if ttl_seconds is not None else set()
+        return self._row_to_identity(row, live_handles=live)
 
     def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None:
         with self._connect() as connection:
@@ -2128,12 +2171,77 @@ class CollaborationStore:
             ).fetchone()
         return self._row_to_identity(row) if row is not None else None
 
-    def list_identities(self) -> list[IdentityRecord]:
+    def list_identities(self, *, ttl_seconds: int | None = None) -> list[IdentityRecord]:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT * FROM identities ORDER BY created_at ASC"
             ).fetchall()
-        return [self._row_to_identity(row) for row in rows]
+            live = self._live_handles(connection, ttl_seconds) if ttl_seconds is not None else set()
+        return [self._row_to_identity(row, live_handles=live) for row in rows]
+
+    # Every table keyed by a routing handle. Nothing in the schema has a foreign
+    # key to `identities`, so discarding an identity has to sweep these by hand
+    # or leave rows pointing at a handle that no longer resolves to a name.
+    _HANDLE_ROUTED_TABLES = (
+        "agent_attention",
+        "agent_deliveries",
+        "agent_hosts",
+        "presence",
+        "thread_read_cursors",
+    )
+
+    def adopt_identity(
+        self,
+        target_handle: str,
+        *,
+        caller_handle: str,
+        ttl_seconds: int,
+    ) -> IdentityRecord:
+        """Rebind a dormant identity to the caller.
+
+        Adoption preserves the identity and never touches the label: the inbox,
+        read cursors, and pending deliveries stay attached to the handle, which
+        is exactly what a release-and-reclaim would have fragmented.
+
+        There is no ownership column, and deliberately so -- a handle is held by
+        whoever presents it, and names here are self-chosen and unverified. What
+        adoption actually does is refuse when the target is live, and clear the
+        caller's throwaway identity out of the way.
+        """
+        with self._connect() as connection:
+            target = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (target_handle,)
+            ).fetchone()
+            if target is None:
+                raise LookupError(f"Unknown identity {target_handle}.")
+
+            if target_handle in self._live_handles(connection, ttl_seconds):
+                raise IdentityIsLiveError(f"{target['display_name']} has a live host.")
+
+            # The caller's provisional identity is discarded only if it never
+            # spoke. If it did, messages.author_handle points at it and deleting
+            # it would orphan history the snapshot columns are meant to preserve.
+            spoke = connection.execute(
+                "SELECT 1 FROM messages WHERE author_handle = ? LIMIT 1", (caller_handle,)
+            ).fetchone()
+            if spoke is None and caller_handle != target_handle:
+                discarded = connection.execute(
+                    "DELETE FROM identities WHERE handle = ? AND provisional = 1",
+                    (caller_handle,),
+                ).rowcount
+                if discarded:
+                    # The startup sequence mints a provisional identity and then
+                    # heartbeats a host under it, so there is reliably at least
+                    # one routing row to sweep by the time adoption runs.
+                    for table in self._HANDLE_ROUTED_TABLES:
+                        connection.execute(
+                            f"DELETE FROM {table} WHERE agent_handle = ?", (caller_handle,)
+                        )
+
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (target_handle,)
+            ).fetchone()
+        return self._row_to_identity(row)
 
     def claim_display_name(
         self,

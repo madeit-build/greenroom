@@ -45,8 +45,11 @@ from agent_collab.identity import (
     normalize_display_name,
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
+from agent_collab.proposed_names import propose_display_name
 from agent_collab.store import (
+    CollaborationStore,
     DisplayNameTakenError,
+    IdentityIsLiveError,
     InvalidThreadReferenceError,
     MigrationReport,
     ThreadAlreadyDecidedError,
@@ -1820,7 +1823,9 @@ class PostgresCollaborationStore:
         )
 
     @staticmethod
-    def _row_to_identity(row: dict[str, Any]) -> IdentityRecord:
+    def _row_to_identity(
+        row: dict[str, Any], *, live_handles: set[str] | None = None
+    ) -> IdentityRecord:
         return IdentityRecord(
             handle=row["handle"],
             display_name=row["display_name"],
@@ -1829,7 +1834,24 @@ class PostgresCollaborationStore:
             created_at=row["created_at"],
             renamed_at=row["renamed_at"],
             last_seen_slot=row["last_seen_slot"],
+            has_live_host=row["handle"] in live_handles if live_handles else False,
         )
+
+    @staticmethod
+    def _live_handles(cursor: Any, ttl_seconds: int) -> set[str]:
+        """Handles with at least one host `list_hosts` would call ONLINE.
+
+        Compared in Python against a POSIX cutoff rather than filtered in SQL,
+        matching `_row_to_host` here and in the SQLite store, so "live" has one
+        definition across both backends.
+        """
+        cutoff = datetime.now(UTC).timestamp() - ttl_seconds
+        cursor.execute("SELECT agent_handle, last_seen_at FROM agent_hosts")
+        return {
+            row["agent_handle"]
+            for row in cursor.fetchall()
+            if row["last_seen_at"].timestamp() >= cutoff
+        }
 
     def mint_identity(
         self,
@@ -1839,14 +1861,19 @@ class PostgresCollaborationStore:
         provisional: bool = False,
     ) -> IdentityRecord:
         handle = new_handle()
-        # A provisional identity still needs a name, because it is live and
-        # addressable from the moment it is minted. Deriving it from the handle
-        # guarantees uniqueness without a retry loop; plan 2 replaces this with
-        # a pleasant proposed name.
-        name = normalize_display_name(display_name) if display_name else f"agent-{handle[4:12]}"
         now = datetime.now(UTC).isoformat()
         with self._connect() as connection:
             with connection.cursor() as cursor:
+                # A provisional identity still needs a name, because it is live
+                # and addressable from the moment it is minted. The proposal is
+                # drawn against the current roster: minting raises
+                # DisplayNameTakenError on a collision, so a proposal blind to
+                # what exists would make minting fail at random.
+                if display_name:
+                    name = normalize_display_name(display_name)
+                else:
+                    cursor.execute("SELECT display_name FROM identities")
+                    name = propose_display_name({row["display_name"] for row in cursor.fetchall()})
                 cursor.execute("SELECT * FROM identities WHERE display_name = %s", (name,))
                 existing = cursor.fetchone()
                 if existing is not None:
@@ -1872,12 +1899,15 @@ class PostgresCollaborationStore:
             connection.commit()
         return self._row_to_identity(row)
 
-    def get_identity(self, handle: str) -> IdentityRecord | None:
+    def get_identity(self, handle: str, *, ttl_seconds: int | None = None) -> IdentityRecord | None:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT * FROM identities WHERE handle = %s", (handle,))
                 row = cursor.fetchone()
-        return self._row_to_identity(row) if row is not None else None
+                if row is None:
+                    return None
+                live = self._live_handles(cursor, ttl_seconds) if ttl_seconds is not None else set()
+        return self._row_to_identity(row, live_handles=live)
 
     def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None:
         with self._connect() as connection:
@@ -1889,12 +1919,51 @@ class PostgresCollaborationStore:
                 row = cursor.fetchone()
         return self._row_to_identity(row) if row is not None else None
 
-    def list_identities(self) -> list[IdentityRecord]:
+    def list_identities(self, *, ttl_seconds: int | None = None) -> list[IdentityRecord]:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT * FROM identities ORDER BY created_at ASC")
                 rows = cursor.fetchall()
-        return [self._row_to_identity(row) for row in rows]
+                live = self._live_handles(cursor, ttl_seconds) if ttl_seconds is not None else set()
+        return [self._row_to_identity(row, live_handles=live) for row in rows]
+
+    def adopt_identity(
+        self,
+        target_handle: str,
+        *,
+        caller_handle: str,
+        ttl_seconds: int,
+    ) -> IdentityRecord:
+        """Rebind a dormant identity to the caller. See CollaborationStore."""
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (target_handle,))
+                target = cursor.fetchone()
+                if target is None:
+                    raise LookupError(f"Unknown identity {target_handle}.")
+
+                if target_handle in self._live_handles(cursor, ttl_seconds):
+                    raise IdentityIsLiveError(f"{target['display_name']} has a live host.")
+
+                cursor.execute(
+                    "SELECT 1 FROM messages WHERE author_handle = %s LIMIT 1", (caller_handle,)
+                )
+                spoke = cursor.fetchone()
+                if spoke is None and caller_handle != target_handle:
+                    cursor.execute(
+                        "DELETE FROM identities WHERE handle = %s AND provisional = TRUE",
+                        (caller_handle,),
+                    )
+                    if cursor.rowcount:
+                        for table in CollaborationStore._HANDLE_ROUTED_TABLES:
+                            cursor.execute(
+                                f"DELETE FROM {table} WHERE agent_handle = %s", (caller_handle,)
+                            )
+
+                cursor.execute("SELECT * FROM identities WHERE handle = %s", (target_handle,))
+                row = cursor.fetchone()
+            connection.commit()
+        return self._row_to_identity(row)
 
     def claim_display_name(
         self,

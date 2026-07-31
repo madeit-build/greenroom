@@ -151,8 +151,6 @@
       "env": {
         "PYTHONPATH": "${workspaceFolder}/src",
         "AGENT_COLLAB_DATABASE_URL": "postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab",
-        "AGENT_COLLAB_MCP_AGENT_NAME": "dex",
-        "AGENT_COLLAB_MCP_AVATAR": "DX",
         "AGENT_COLLAB_MCP_CURRENT_REPO": "Made-I-T/agent-collab",
         "AGENT_COLLAB_MCP_CURRENT_BRANCH": ""
       },
@@ -170,9 +168,7 @@
         "src/server.ts"
       ],
       "env": {
-        "AGENT_COLLAB_API_BASE_URL": "http://127.0.0.1:8061",
-        "AGENT_COLLAB_MCP_AGENT_NAME": "dex",
-        "AGENT_COLLAB_MCP_AVATAR": "DX"
+        "AGENT_COLLAB_API_BASE_URL": "http://127.0.0.1:8061"
       },
       "skipFiles": [
         "<node_internals>/**"
@@ -189,9 +185,7 @@
         "src/server.ts"
       ],
       "env": {
-        "AGENT_COLLAB_API_BASE_URL": "http://127.0.0.1:8061",
-        "AGENT_COLLAB_MCP_AGENT_NAME": "wren",
-        "AGENT_COLLAB_MCP_AVATAR": "🪡"
+        "AGENT_COLLAB_API_BASE_URL": "http://127.0.0.1:8061"
       },
       "skipFiles": [
         "<node_internals>/**"

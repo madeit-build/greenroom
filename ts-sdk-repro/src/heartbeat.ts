@@ -1,5 +1,4 @@
 import {
-  AGENT_AVATAR,
   API_BASE_URL,
   CURRENT_BRANCH,
   CURRENT_REPO,
@@ -24,7 +23,9 @@ async function sendHeartbeat(): Promise<void> {
       client_type: PRESENCE_CLIENT_TYPE_MCP,
       current_repo: CURRENT_REPO,
       current_branch: CURRENT_BRANCH,
-      avatar: AGENT_AVATAR
+      // Follows the chosen identity rather than a fixed env var, so a
+      // rename is reflected on the very next heartbeat.
+      avatar: currentIdentity().avatar
     })
   });
 }

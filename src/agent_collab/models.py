@@ -230,6 +230,10 @@ class IdentityRecord(BaseModel):
     created_at: str
     renamed_at: str | None = None
     last_seen_slot: str | None = None
+    # Only populated when the caller asks for it with ttl_seconds. Defaults to
+    # False so a reader that did not ask never mistakes "not computed" for
+    # "confirmed dormant" in the one place it matters: adoption.
+    has_live_host: bool = False
 
 
 class MintIdentityRequest(BaseModel):

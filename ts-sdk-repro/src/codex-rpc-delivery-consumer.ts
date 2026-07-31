@@ -1,6 +1,6 @@
-import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { currentIdentity, resolveIdentity } from "./identity.js";
+import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import {
   DELIVERY_MODE_START,
   DELIVERY_MODE_STEER,
@@ -205,7 +205,7 @@ function stopPollLoop(): void {
 }
 
 async function main(): Promise<void> {
-  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
+  await resolveIdentityForSlot(deriveSlot(workspacePath(), "codex"));
   if (CONSUME_ONCE) {
     await consumeOnce();
     return;

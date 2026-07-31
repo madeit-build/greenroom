@@ -1,6 +1,6 @@
-import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { currentIdentity, resolveIdentity } from "./identity.js";
+import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
+import { deriveSlot, workspacePath } from "./slot.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -26,7 +26,7 @@ import type {
 const HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_SECONDS", 30);
 const HEARTBEAT_ONCE = parseBooleanEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE", false);
 // A handle-derived host id/display name is only knowable after
-// resolveIdentity() runs in main(), so these cannot be module-level consts.
+// resolveIdentityForSlot() runs in main(), so these cannot be module-level consts.
 function hostId(): string {
   return process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${currentIdentity().handle}-${process.pid}`;
 }
@@ -97,7 +97,7 @@ async function sendCodexRpcHeartbeat(): Promise<HostRegistrationRecord> {
 }
 
 async function main(): Promise<void> {
-  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
+  await resolveIdentityForSlot(deriveSlot(workspacePath(), "codex"));
   await runHeartbeatLoop({
     heartbeatOnce: HEARTBEAT_ONCE,
     heartbeatSeconds: HEARTBEAT_SECONDS,
