@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { MessageRecord, ThreadRecord } from "@/types";
 import {
   decisionLensSummary,
+  firstLine,
   intentBadge,
   isArtifactMessage,
   isOpenAskMessage,
@@ -187,5 +188,28 @@ describe("normalizedArtifacts", () => {
 
   test("returns an empty array for a blank string", () => {
     expect(normalizedArtifacts("")).toEqual([]);
+  });
+});
+
+// Mirrors tests/test_composer_intent.py's coverage of summaries.first_line
+// so the frontend and backend derivations stay provably in sync.
+describe("firstLine", () => {
+  test("takes the first non-empty line, trimmed", () => {
+    expect(firstLine("\n\n  Ship the fix  \nmore body")).toBe("Ship the fix");
+  });
+
+  test("is null for nothing", () => {
+    expect(firstLine(null)).toBeNull();
+    expect(firstLine(undefined)).toBeNull();
+    expect(firstLine("")).toBeNull();
+    expect(firstLine("   \n  \n ")).toBeNull();
+  });
+
+  test("caps a long line at 120 characters including a single trailing ellipsis", () => {
+    const line = "x".repeat(400);
+    const result = firstLine(line);
+    expect(result).not.toBeNull();
+    expect(result?.length).toBe(120);
+    expect(result?.endsWith("…")).toBe(true);
   });
 });

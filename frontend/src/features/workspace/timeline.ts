@@ -1,6 +1,7 @@
 // Ported verbatim from the Vue app's useAgentCollabWorkspace.ts
 // `timelineMilestones` computed.
 import type { MessageRecord, ThreadRecord, TimelineMilestone } from "@/types";
+import { firstLine } from "./selectors";
 
 export function buildTimelineMilestones(thread: ThreadRecord, messages: MessageRecord[]): TimelineMilestone[] {
   const milestones: TimelineMilestone[] = [
@@ -10,6 +11,10 @@ export function buildTimelineMilestones(thread: ThreadRecord, messages: MessageR
   for (const message of messages) {
     const summary = (message.summary || "").trim();
     const details = (message.details || "").trim();
+    // The composer never sends an authored summary, so the milestone label
+    // is derived here, display-only, the same way the delivery boundary
+    // derives it server-side (see summaries.first_line) -- never stored.
+    const derivedSummary = summary || firstLine(details) || "";
 
     if (summary.startsWith("Created follow-up thread:")) {
       milestones.push({
@@ -25,7 +30,7 @@ export function buildTimelineMilestones(thread: ThreadRecord, messages: MessageR
     if (message.action_requested) {
       milestones.push({
         kind: "action",
-        title: summary || "Action requested",
+        title: derivedSummary || "Action requested",
         copy: message.action_requested,
         at: message.created_at,
         targetMessageId: message.id,
@@ -33,10 +38,14 @@ export function buildTimelineMilestones(thread: ThreadRecord, messages: MessageR
       continue;
     }
 
-    if (summary && summary !== "No summary" && (details.length >= 140 || summary.length >= 36 || message.artifacts.length > 0)) {
+    if (
+      derivedSummary &&
+      derivedSummary !== "No summary" &&
+      (details.length >= 140 || derivedSummary.length >= 36 || message.artifacts.length > 0)
+    ) {
       milestones.push({
         kind: "decision",
-        title: summary,
+        title: derivedSummary,
         copy: details || "Decision point",
         at: message.created_at,
         targetMessageId: message.id,

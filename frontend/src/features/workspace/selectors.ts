@@ -125,3 +125,23 @@ export function normalizedTags(value: string): string[] {
     .map((item) => item.trim())
     .filter(Boolean);
 }
+
+// Mirrors `first_line` in src/agent_collab/summaries.py: the first non-empty
+// line, trimmed, capped at SUMMARY_MAX_LENGTH characters including a single
+// trailing "…". Display-only -- callers must never write the result back
+// onto a message record or send it to the API; the backend already derives
+// and owns the persisted-nowhere short form for delivery.
+const SUMMARY_MAX_LENGTH = 120;
+
+export function firstLine(text: string | null | undefined): string | null {
+  if (!text) return null;
+  for (const rawLine of text.split(/\r\n|\r|\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.length > SUMMARY_MAX_LENGTH) {
+      return `${line.slice(0, SUMMARY_MAX_LENGTH - 1).trimEnd()}…`;
+    }
+    return line;
+  }
+  return null;
+}

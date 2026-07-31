@@ -91,6 +91,39 @@ describe("buildTimelineMilestones", () => {
     });
   });
 
+  test("derives the decision milestone title from the first line of details when summary is null (browser composer)", () => {
+    const message = makeMessage({
+      id: "m6",
+      summary: null,
+      details: "Ship the new onboarding flow behind a flag\nRolling out gradually starting Monday.",
+    });
+    const milestones = buildTimelineMilestones(makeThread(), [message]);
+    expect(milestones[1]).toEqual({
+      kind: "decision",
+      title: "Ship the new onboarding flow behind a flag",
+      copy: "Ship the new onboarding flow behind a flag\nRolling out gradually starting Monday.",
+      at: message.created_at,
+      targetMessageId: "m6",
+    });
+  });
+
+  test("derives the action milestone title from the first line of details when summary is null (browser composer)", () => {
+    const message = makeMessage({
+      id: "m7",
+      summary: null,
+      details: "Need a review before this ships\nSecond line of context.",
+      action_requested: "please review",
+    });
+    const milestones = buildTimelineMilestones(makeThread(), [message]);
+    expect(milestones[1]).toEqual({
+      kind: "action",
+      title: "Need a review before this ships",
+      copy: "please review",
+      at: message.created_at,
+      targetMessageId: "m7",
+    });
+  });
+
   test("skips a plain short message with no artifacts, action, or follow-up", () => {
     const message = makeMessage({ id: "m5", summary: "ok", details: "" });
     const milestones = buildTimelineMilestones(makeThread(), [message]);
