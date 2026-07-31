@@ -126,7 +126,7 @@ class MessageRecord(BaseModel):
     thread_id: str
     author: MessageAuthor
     author_avatar: str | None = None
-    summary: str
+    summary: str | None = None
     details: str
     action_requested: str | None = None
     artifacts: list[str] = Field(default_factory=list)

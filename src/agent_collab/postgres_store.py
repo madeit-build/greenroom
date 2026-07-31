@@ -134,7 +134,7 @@ class PostgresCollaborationStore:
                         author TEXT NOT NULL,
                         author_avatar TEXT,
                         author_handle TEXT,
-                        summary TEXT NOT NULL,
+                        summary TEXT,
                         details TEXT NOT NULL,
                         action_requested TEXT,
                         artifacts_json JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -296,6 +296,11 @@ class PostgresCollaborationStore:
                     """
                     ALTER TABLE threads
                     ADD COLUMN IF NOT EXISTS decided_by TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE messages ALTER COLUMN summary DROP NOT NULL
                     """
                 )
 
