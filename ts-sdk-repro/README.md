@@ -16,9 +16,7 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 ## Environment
 
 - `AGENT_COLLAB_API_BASE_URL`
-- `AGENT_COLLAB_MCP_AGENT_NAME`
 - `AGENT_COLLAB_AUTH_TOKEN`
-- `AGENT_COLLAB_MCP_AVATAR`
 - `AGENT_COLLAB_MCP_CURRENT_REPO`
 - `AGENT_COLLAB_MCP_CURRENT_BRANCH`
 - `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED`
@@ -94,10 +92,9 @@ Current limits:
 One-shot example:
 
 ```bash
-AGENT_COLLAB_MCP_AGENT_NAME=dex \
 AGENT_COLLAB_CODEX_RPC_HOST_ID=codex-rpc-dex-shared \
 AGENT_COLLAB_CODEX_RPC_CONSUME_ONCE=true \
-./scripts/run-codex-rpc-consumer.sh
+npm run codex-rpc:consume
 ```
 
 Mode selection:
@@ -134,13 +131,12 @@ For the reasoning behind that boundary, see:
 Runtime example:
 
 ```bash
-AGENT_COLLAB_MCP_AGENT_NAME=dex \
 AGENT_COLLAB_CODEX_RPC_HOST_ID=codex-rpc-dex-shared \
 AGENT_COLLAB_CODEX_RPC_THREAD_ID=019d43db-66af-7f82-aab3-a209770e3bbb \
 AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY=shared-app-server \
 AGENT_COLLAB_CODEX_RPC_TRANSPORT=websocket \
 AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
-./scripts/run-codex-rpc-runtime.sh
+npm run codex-rpc:runtime
 ```
 
 One-shot runtime probe:
@@ -156,7 +152,7 @@ npm run codex-rpc:runtime
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run-codex.sh"
+command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run.sh"
 args = []
 ```
 
@@ -167,7 +163,7 @@ Matching Wren/Claude shape:
   "mcpServers": {
     "agent-collab": {
       "type": "stdio",
-      "command": "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run-wren.sh",
+      "command": "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run.sh",
       "args": [],
       "env": {}
     }
@@ -190,13 +186,12 @@ npm run codex-rpc:heartbeat
 Owned shared app-server example:
 
 ```bash
-AGENT_COLLAB_MCP_AGENT_NAME=dex \
 AGENT_COLLAB_CODEX_RPC_THREAD_ID=019d43db-66af-7f82-aab3-a209770e3bbb \
 AGENT_COLLAB_CODEX_RPC_SESSION_TOPOLOGY=shared-app-server \
 AGENT_COLLAB_CODEX_RPC_TRANSPORT=websocket \
 AGENT_COLLAB_CODEX_RPC_ENDPOINT=ws://127.0.0.1:9887 \
 AGENT_COLLAB_CODEX_RPC_CAPABILITIES=notify,claim,acknowledge,steer,interrupt \
-./scripts/run-codex-rpc-heartbeat.sh
+npm run codex-rpc:heartbeat
 ```
 
 Default capability behavior:
@@ -228,7 +223,6 @@ Current stance:
 One-shot heartbeat example:
 
 ```bash
-AGENT_COLLAB_MCP_AGENT_NAME=wren \
 AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
 AGENT_COLLAB_CLAUDE_CODE_STARTED_AT=1775593641000 \
 AGENT_COLLAB_CLAUDE_CODE_SESSION_STATE=active \
@@ -283,7 +277,7 @@ Queue-read consumer example:
 ```bash
 AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
 AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE=true \
-./scripts/run-claude-code-consumer.sh
+npm run claude-code:consume
 ```
 
 If you want the helper to auto-ack after printing the hydrated action packet:
@@ -292,7 +286,7 @@ If you want the helper to auto-ack after printing the hydrated action packet:
 AGENT_COLLAB_CLAUDE_CODE_HOST_ID=claude-code-wren-1 \
 AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE=true \
 AGENT_COLLAB_CLAUDE_CODE_AUTO_ACK=true \
-./scripts/run-claude-code-consumer.sh
+npm run claude-code:consume
 ```
 
 ## Claude Code runtime
@@ -314,9 +308,8 @@ Current runtime limits:
 Runtime example:
 
 ```bash
-AGENT_COLLAB_MCP_AGENT_NAME=wren \
 AGENT_COLLAB_CLAUDE_CODE_SESSION_ID=session-wren-1 \
-./scripts/run-claude-code-runtime.sh
+npm run claude-code:runtime
 ```
 
 One-shot runtime probe:

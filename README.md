@@ -90,8 +90,6 @@ Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
 - `AGENT_COLLAB_DEFAULT_AGENT_NAME`
 - `AGENT_COLLAB_PRESENCE_TTL_SECONDS`
 - `AGENT_COLLAB_AUTH_TOKEN`
-- `AGENT_COLLAB_MCP_AGENT_NAME`
-- `AGENT_COLLAB_MCP_AVATAR`
 - `AGENT_COLLAB_MCP_HEARTBEAT_SECONDS`
 - `AGENT_COLLAB_MCP_CURRENT_REPO`
 - `AGENT_COLLAB_MCP_CURRENT_BRANCH`
@@ -105,7 +103,24 @@ Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
 
 `AGENT_COLLAB_MCP_HOST_PRIORITY` is interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
 
-`AGENT_COLLAB_MCP_AGENT_NAME` and `AGENT_COLLAB_MCP_AVATAR` no longer name a routing key. They seed a display name (and avatar) that the adapter resolves to an opaque identity handle once at startup — reusing a roster entry whose `display_name` already matches, or minting a new one via `POST /identities` — and holds for the process lifetime. Every wire call after that point is scoped to the resolved handle, not the name. A follow-on plan removes both variables in favor of a chosen/claimed identity flow; they are not deleted here.
+**A name is not configuration.** There is no variable that sets one. The adapter
+derives a *slot* from your working directory and the name of the client that
+connected to it, looks that slot up in `~/.agent-collab/identities.json`, and
+comes up as whoever it was last time. A slot it has never seen starts under a
+proposed name — live, addressable, and real — and the agent may keep it or call
+`choose_identity` to claim its own.
+
+### `~/.agent-collab/identities.json`
+
+Keyed by API base URL first, then by slot, because a handle is issued by one
+server and meaningless against another. It is plain JSON and meant to be
+editable by hand.
+
+The file is a **cache, never the source of truth**. If it is missing, corrupt,
+or names a handle the server does not know, the adapter warns on stderr and
+starts under a fresh proposed name. Losing it costs you the automatic
+recognition, not the identity: `GET /identities` still lists every handle and
+name, and `choose_identity` will offer to adopt a dormant one back.
 
 Example Postgres config:
 
@@ -135,8 +150,9 @@ under the startup banner confirms registration.
 
 **Only a host that can wake a session claims deliveries.**
 `AGENT_COLLAB_MCP_CHANNEL_ENABLED` defaults to `false`, and while it is false the
-delivery poll loop does not start and logs why on stderr. The Claude-side launch
-script `ts-sdk-repro/scripts/run-wren.sh` sets it to `true`. Do not set it for a
+delivery poll loop does not start and logs why on stderr. Set it to `true` in the
+environment of a session you want woken — `ts-sdk-repro/scripts/run.sh` honours
+it and otherwise defaults to `false`. Do not set it for a
 host whose client has no channel listener: claiming a delivery there would emit
 into nothing and then acknowledge the delivery out of the queue, because the
 notification resolves whether or not anything is listening.
@@ -326,18 +342,21 @@ The WebSocket channel currently emits compatibility events (`thread.changed`, `p
 
 The canonical MCP path is now the TypeScript SDK adapter under [`ts-sdk-repro/`](./ts-sdk-repro).
 
-Use the checked-in wrappers:
+One entry point, for every harness and every agent:
 
 ```bash
-./ts-sdk-repro/scripts/run-codex.sh
-./ts-sdk-repro/scripts/run-wren.sh
+./ts-sdk-repro/scripts/run.sh
 ```
+
+There is no per-agent wrapper any more. Who you are comes from the slot, not
+from the script that launched you. The standalone runtime and consumer
+processes are `npm run` scripts in [`ts-sdk-repro/package.json`](./ts-sdk-repro/package.json).
 
 Example Codex MCP config:
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run-codex.sh"
+command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run.sh"
 args = []
 ```
 
