@@ -1,4 +1,4 @@
-import { AGENT_NAME } from "./config.js";
+import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { DELIVERY_STATUS_ACKNOWLEDGED, DELIVERY_STATUS_CLAIMED, STATE_IDLE } from "./constants.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseBooleanEnv, parseIntegerEnv, requiredEnv } from "./env.js";
@@ -8,6 +8,7 @@ import {
   claimDeliveryForHost,
   releaseDeliveryForHost
 } from "./helpers.js";
+import { currentIdentity, resolveIdentity } from "./identity.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_DELIVERY_POLL_SECONDS", 5);
 const CONSUME_ONCE = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE", false);
@@ -18,7 +19,7 @@ let stopPolling: (() => void) | null = null;
 
 const consumeOnce = withInFlightGuard(async (): Promise<void> => {
   try {
-    const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
+    const delivery = await claimDeliveryForHost(currentIdentity().handle, HOST_ID);
     if (!delivery) {
       console.log(JSON.stringify({
         ok: true,
@@ -30,7 +31,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
     }
 
     try {
-      const packet = await buildDeliveryActionPacketForHost(AGENT_NAME, HOST_ID, delivery);
+      const packet = await buildDeliveryActionPacketForHost(currentIdentity().handle, HOST_ID, delivery);
 
       if (!AUTO_ACK) {
         console.log(JSON.stringify({
@@ -42,7 +43,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
         return;
       }
 
-      const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
+      const acknowledged = await acknowledgeDeliveryForHost(currentIdentity().handle, HOST_ID, delivery.id);
       console.log(JSON.stringify({
         ok: true,
         mode: DELIVERY_STATUS_ACKNOWLEDGED,
@@ -51,7 +52,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
         delivery: acknowledged
       }));
     } catch (error) {
-      await releaseDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
+      await releaseDeliveryForHost(currentIdentity().handle, HOST_ID, delivery.id);
       throw error;
     }
   } catch (error) {
@@ -71,6 +72,7 @@ function stopPollLoop(): void {
 }
 
 async function main(): Promise<void> {
+  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
   if (CONSUME_ONCE) {
     await consumeOnce();
     return;

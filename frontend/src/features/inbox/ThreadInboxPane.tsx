@@ -30,8 +30,8 @@ export function ThreadInboxPane() {
   });
 
   const visibleThreads = useMemo(
-    () => filteredThreads(threads ?? [], state.currentView, state.agentName),
-    [threads, state.currentView, state.agentName],
+    () => filteredThreads(threads ?? [], state.currentView, state.identityHandle),
+    [threads, state.currentView, state.identityHandle],
   );
 
   const hasActiveFilters = Boolean(state.searchQuery || state.repoFilter || state.branchFilter);
@@ -136,6 +136,7 @@ export function ThreadInboxPane() {
               active={thread.id === state.currentThreadId}
               unreadCount={state.unread[thread.id] ?? 0}
               currentAgentName={state.agentName}
+              currentIdentityHandle={state.identityHandle}
               onSelect={() => selectThread(thread.id)}
             />
           ))}

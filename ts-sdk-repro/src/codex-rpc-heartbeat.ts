@@ -1,5 +1,6 @@
-import { AGENT_NAME } from "./config.js";
+import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity, resolveIdentity } from "./identity.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -24,8 +25,14 @@ import type {
 
 const HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_SECONDS", 30);
 const HEARTBEAT_ONCE = parseBooleanEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_ONCE", false);
-const HOST_ID = process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${AGENT_NAME}-${process.pid}`;
-const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT_NAME} Codex RPC`;
+// A handle-derived host id/display name is only knowable after
+// resolveIdentity() runs in main(), so these cannot be module-level consts.
+function hostId(): string {
+  return process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${currentIdentity().handle}-${process.pid}`;
+}
+function displayName(): string {
+  return process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${currentIdentity().displayName} Codex RPC`;
+}
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
 const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
 const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? TRANSPORT_IN_PROCESS) as CodexRpcTransport;
@@ -75,13 +82,13 @@ function parseCapabilities(metadata: CodexRpcHostMetadata): HostCapability[] {
 async function sendCodexRpcHeartbeat(): Promise<HostRegistrationRecord> {
   const metadata = buildMetadata();
   const capabilities = parseCapabilities(metadata);
-  return apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+  return apiFetch<HostRegistrationRecord>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts/heartbeat`, {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify({
-      host_id: HOST_ID,
+      host_id: hostId(),
       host_type: HOST_TYPE_CODEX_RPC,
-      display_name: DISPLAY_NAME,
+      display_name: displayName(),
       capabilities,
       metadata,
       priority: PRIORITY
@@ -90,12 +97,13 @@ async function sendCodexRpcHeartbeat(): Promise<HostRegistrationRecord> {
 }
 
 async function main(): Promise<void> {
+  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
   await runHeartbeatLoop({
     heartbeatOnce: HEARTBEAT_ONCE,
     heartbeatSeconds: HEARTBEAT_SECONDS,
     sendHeartbeat: sendCodexRpcHeartbeat,
     buildHeartbeatPayload: (record) => ({
-      agent_name: record.agent_name,
+      agent_handle: record.agent_handle,
       host_id: record.host_id,
       host_type: record.host_type,
       status: record.status,

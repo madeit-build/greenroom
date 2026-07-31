@@ -5,6 +5,7 @@ import type {
   BridgeEventRecord,
   BridgeRuntimeConfigRecord,
   BridgeStatusRecord,
+  IdentityRecord,
   PresenceRecord,
   SessionConfig,
   ThreadDetail,
@@ -55,6 +56,25 @@ export function usePresence() {
   return useQuery({
     queryKey: queryKeys.presence(),
     queryFn: () => apiFetch<PresenceRecord[]>("/presence", { identity }),
+  });
+}
+
+// The identity roster (handle -> display_name/avatar). PresenceRecord and
+// AgentDeliveryRecord only carry the opaque handle now, so anywhere the UI
+// needs to show a human a name for one of those, it resolves it through this
+// roster rather than rendering the handle itself.
+export function useIdentityRoster() {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: queryKeys.identityRoster(),
+    queryFn: () => apiFetch<IdentityRecord[]>("/identities", { identity }),
+    // Presence changes invalidate this roster roughly once per 15s heartbeat
+    // cycle (useLiveUpdates.ts, useHeartbeatPresence's onSuccess) — that
+    // invalidation forces a refetch regardless of staleTime, so this doesn't
+    // gate that. What it does gate: a second component mounting this same
+    // query moments after the first shouldn't trigger its own redundant
+    // fetch-on-mount while the roster is still fresh.
+    staleTime: 10_000,
   });
 }
 

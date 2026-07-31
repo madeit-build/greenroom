@@ -121,6 +121,9 @@ export function reducer(state: WorkspaceState, action: WorkspaceAction): Workspa
     case "SET_SELECTED_BRIDGE_AGENT":
       return { ...state, selectedBridgeAgentName: action.value };
 
+    case "SET_IDENTITY_HANDLE":
+      return { ...state, identityHandle: action.value };
+
     case "PUSH_BROWSER_NOTIFICATION":
       return {
         ...state,

@@ -20,6 +20,7 @@ const createdThread: ThreadRecord = {
   updated_at: "2026-07-18T00:00:00.000Z",
   latest_message_at: null,
   last_message_author: null,
+  last_message_author_handle: null,
   message_count: 0,
   has_action_requested: false,
   latest_message_mentions: [],

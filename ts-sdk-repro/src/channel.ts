@@ -98,9 +98,11 @@ export function buildChannelPayload(
   if (packet.delivery.message_id) {
     meta.message_id = packet.delivery.message_id;
   }
-  // The sender is a display label, not a routing key. Routing stays on
-  // agent_name; a later spec separates addressable from self-chosen identity
-  // and should not have to unpick this format.
+  // The sender is a display label, not a routing key: `messages.author` is the
+  // display-name snapshot taken when the message was written, and it is never
+  // revised. Routing is the opaque identity handle, which never appears here --
+  // that separation is what the identity-handle work landed, so nothing
+  // downstream has to unpick this format to find out who to reply to.
   if (packet.message?.author) {
     meta.sender = packet.message.author;
   }

@@ -33,7 +33,7 @@ test("explicit targeted mention always pokes", () => {
             details: "Hey @dex can you review this?",
         },
     });
-    const derived = deriveSignal(event, "dex", ["dex", "wren"]);
+    const derived = deriveSignal(event, "dex", ["dex", "wren"], (handle) => handle);
     assert.equal(derived.reason, "targeted-mention");
     assert.equal(derived.shouldNotify, true);
     assert.equal(derived.shouldPoke, true);
@@ -44,7 +44,7 @@ test("broadcast mention always pokes", () => {
             details: "@all please sanity check this rollout.",
         },
     });
-    const derived = deriveSignal(event, "dex", ["dex", "wren"]);
+    const derived = deriveSignal(event, "dex", ["dex", "wren"], (handle) => handle);
     assert.equal(derived.reason, "broadcast-mention");
     assert.equal(derived.shouldNotify, true);
     assert.equal(derived.shouldPoke, true);
@@ -58,7 +58,7 @@ test("action requested without explicit mention does not poke", () => {
             action_requested: "Review the latest thread flow.",
         },
     });
-    const derived = deriveSignal(event, "dex", ["dex", "wren"]);
+    const derived = deriveSignal(event, "dex", ["dex", "wren"], (handle) => handle);
     assert.equal(derived.reason, "action-requested");
     assert.equal(derived.shouldNotify, true);
     assert.equal(derived.shouldPoke, false);

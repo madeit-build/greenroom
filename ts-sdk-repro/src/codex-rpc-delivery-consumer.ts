@@ -1,5 +1,6 @@
-import { AGENT_NAME } from "./config.js";
+import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity, resolveIdentity } from "./identity.js";
 import {
   DELIVERY_MODE_START,
   DELIVERY_MODE_STEER,
@@ -83,7 +84,7 @@ function selectDeliveryMode(
 }
 
 async function listHosts(): Promise<HostRegistrationRecord[]> {
-  return apiFetch<HostRegistrationRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts`, {
+  return apiFetch<HostRegistrationRecord[]>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts`, {
     headers: authHeaders()
   });
 }
@@ -167,7 +168,7 @@ async function deliverViaCodexRpc(host: HostRegistrationRecord, delivery: AgentD
 
 const consumeOnce = withInFlightGuard(async (): Promise<void> => {
   try {
-    const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
+    const delivery = await claimDeliveryForHost(currentIdentity().handle, HOST_ID);
     if (!delivery) {
       return;
     }
@@ -175,7 +176,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
     try {
       const host = await getCurrentCodexRpcHost();
       const result = await deliverViaCodexRpc(host, delivery);
-      await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
+      await acknowledgeDeliveryForHost(currentIdentity().handle, HOST_ID, delivery.id);
       console.log(JSON.stringify({
         ok: true,
         delivery_id: delivery.id,
@@ -184,7 +185,7 @@ const consumeOnce = withInFlightGuard(async (): Promise<void> => {
         mode: result.mode
       }));
     } catch (error) {
-      await releaseDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
+      await releaseDeliveryForHost(currentIdentity().handle, HOST_ID, delivery.id);
       throw error;
     }
   } catch (error) {
@@ -204,6 +205,7 @@ function stopPollLoop(): void {
 }
 
 async function main(): Promise<void> {
+  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
   if (CONSUME_ONCE) {
     await consumeOnce();
     return;

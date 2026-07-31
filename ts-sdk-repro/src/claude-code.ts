@@ -1,5 +1,5 @@
-import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity } from "./identity.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -23,7 +23,11 @@ import type {
 } from "./types.js";
 
 export const CLAUDE_CODE_HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_SECONDS", 30);
-export const CLAUDE_CODE_DISPLAY_NAME = process.env.AGENT_COLLAB_CLAUDE_CODE_DISPLAY_NAME ?? `${AGENT_NAME} Claude Code`;
+// A handle-derived display name is only knowable after resolveIdentity() runs,
+// so this cannot be a module-level const computed at import time.
+export function claudeCodeDisplayName(): string {
+  return process.env.AGENT_COLLAB_CLAUDE_CODE_DISPLAY_NAME ?? `${currentIdentity().displayName} Claude Code`;
+}
 export const CLAUDE_CODE_PRIORITY = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_PRIORITY", 120);
 export const CLAUDE_CODE_CLIENT = process.env.AGENT_COLLAB_CLAUDE_CODE_CLIENT ?? DEFAULT_CLAUDE_CODE_CLIENT;
 export const CLAUDE_CODE_TRANSPORT = (process.env.AGENT_COLLAB_CLAUDE_CODE_TRANSPORT ?? TRANSPORT_STDIO) as ClaudeCodeTransport;
@@ -102,9 +106,9 @@ export async function buildClaudeCodeMetadata(): Promise<ClaudeCodeHostMetadata>
 
 export function buildClaudeCodeHostId(sessionId: string | undefined, pid: number | undefined): string {
   if (sessionId) {
-    return `claude-${AGENT_NAME}-${sessionId}`;
+    return `claude-${currentIdentity().handle}-${sessionId}`;
   }
-  return `claude-code-${AGENT_NAME}-${pid ?? process.pid}`;
+  return `claude-code-${currentIdentity().handle}-${pid ?? process.pid}`;
 }
 
 export async function resolveClaudeCodeHostId(): Promise<string> {
@@ -135,13 +139,13 @@ export function parseClaudeCodeCapabilities(): HostCapability[] {
 export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord> {
   const metadata = await buildClaudeCodeMetadata();
   const hostId = await resolveClaudeCodeHostId();
-  return apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+  return apiFetch<HostRegistrationRecord>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts/heartbeat`, {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify({
       host_id: hostId,
       host_type: HOST_TYPE_CLAUDE_CODE,
-      display_name: CLAUDE_CODE_DISPLAY_NAME,
+      display_name: claudeCodeDisplayName(),
       capabilities: parseClaudeCodeCapabilities(),
       metadata,
       priority: CLAUDE_CODE_PRIORITY
@@ -151,7 +155,7 @@ export async function sendClaudeCodeHeartbeat(): Promise<HostRegistrationRecord>
 
 export function buildClaudeCodeHeartbeatPayload(record: HostRegistrationRecord): Record<string, unknown> {
   return {
-    agent_name: record.agent_name,
+    agent_handle: record.agent_handle,
     host_id: record.host_id,
     host_type: record.host_type,
     status: record.status,

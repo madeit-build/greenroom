@@ -9,6 +9,8 @@ import App from "./App";
 const markReadSpy = vi.fn();
 let threadsData: unknown[] = [];
 let threadDetail: unknown = undefined;
+let presenceData: unknown[] = [];
+let identityRosterData: unknown[] = [];
 
 // Heartbeat spies: `mutate` matches real react-query behaviour by staying a
 // stable reference across renders, while the wrapper object below it is
@@ -25,7 +27,8 @@ vi.mock("@/lib/api/queries", () => ({
   useSessionConfig: () => ({ data: undefined }),
   useThreads: () => ({ data: threadsData }),
   useThread: () => ({ data: threadDetail }),
-  usePresence: () => ({ data: [] }),
+  usePresence: () => ({ data: presenceData }),
+  useIdentityRoster: () => ({ data: identityRosterData }),
   useBridgeStatus: () => ({ data: [] }),
   useBridgeConfig: () => ({ data: undefined }),
   useBridgeEvents: () => ({ data: [] }),
@@ -37,6 +40,7 @@ vi.mock("@/lib/api/mutations", () => ({
   useDecideThread: () => ({ mutate: vi.fn(), isPending: false }),
   useMarkRead: () => ({ mutate: markReadSpy }),
   useSaveBridgeConfig: () => ({ mutate: vi.fn(), isPending: false }),
+  useClaimIdentity: () => ({ mutate: vi.fn(), isPending: false }),
   useHeartbeatPresence: () => ({ mutate: heartbeatPresenceSpy }),
   useHeartbeatHost: () => ({ mutate: heartbeatHostSpy }),
   useClaimDelivery: () => ({ mutateAsync: vi.fn().mockRejectedValue(new Error("No pending delivery found")) }),
@@ -72,6 +76,8 @@ describe("App shell", () => {
   afterEach(() => {
     threadsData = [];
     threadDetail = undefined;
+    presenceData = [];
+    identityRosterData = [];
     markReadSpy.mockClear();
     heartbeatPresenceSpy.mockClear();
     heartbeatHostSpy.mockClear();
@@ -101,6 +107,38 @@ describe("App shell", () => {
     renderWithProviders(<App />);
 
     await waitFor(() => expect(markReadSpy).toHaveBeenCalledWith("m2"));
+  });
+
+  test("a presence entry missing from the identity roster never renders its raw handle", () => {
+    // The roster hasn't caught up with this identity yet (its own first
+    // heartbeat, before the roster invalidation lands) — a real, if brief,
+    // window this regresses to unless the fallback stays handle-free.
+    presenceData = [
+      { agent_handle: "agt_1111111111111111", client_type: "browser", status: "online", avatar: null,
+        current_repo: null, current_branch: null, last_seen_at: "2026-07-19T09:00:00Z" },
+    ];
+    identityRosterData = [];
+
+    renderWithProviders(<App />);
+
+    expect(document.body.innerHTML).not.toContain("agt_");
+    expect(screen.getByTitle("resolving name… • online")).toBeInTheDocument();
+  });
+
+  test("a presence entry resolved through the roster shows its display name, not its handle", () => {
+    presenceData = [
+      { agent_handle: "agt_1111111111111111", client_type: "browser", status: "online", avatar: null,
+        current_repo: null, current_branch: null, last_seen_at: "2026-07-19T09:00:00Z" },
+    ];
+    identityRosterData = [
+      { handle: "agt_1111111111111111", display_name: "wren", avatar: null, provisional: false,
+        created_at: "2026-07-19T09:00:00Z", renamed_at: null, last_seen_slot: null },
+    ];
+
+    renderWithProviders(<App />);
+
+    expect(document.body.innerHTML).not.toContain("agt_");
+    expect(screen.getByTitle("wren • online")).toBeInTheDocument();
   });
 
   test("heartbeats fire once on mount, once per interval, and a re-render does not add an extra one", async () => {

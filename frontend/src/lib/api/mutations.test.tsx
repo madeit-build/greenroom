@@ -4,7 +4,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { WorkspaceProvider } from "@/state/workspace/context";
-import { useDecideThread } from "./mutations";
+import { useDecideThread, useHeartbeatPresence } from "./mutations";
 
 function buildWrapper(queryClient: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -39,5 +39,31 @@ describe("useDecideThread", () => {
       expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["thread-lineage", "t1"] });
     });
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["thread", "t1"] });
+  });
+});
+
+describe("useHeartbeatPresence", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  test("invalidates the identity roster alongside presence — a locally-minted identity's first heartbeat is when its roster row can appear", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ agent_handle: "agt_1111111111111111" }), { status: 200 }),
+      ),
+    );
+
+    const { result } = renderHook(() => useHeartbeatPresence(), { wrapper: buildWrapper(queryClient) });
+    result.current.mutate({ client_type: "browser", current_repo: null, current_branch: null, avatar: "🪡" });
+
+    await waitFor(() => {
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["identities", "roster"] });
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["presence"] });
   });
 });

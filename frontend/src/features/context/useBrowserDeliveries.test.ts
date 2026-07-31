@@ -10,7 +10,7 @@ import type { DeliveryLoopContext } from "./useBrowserDeliveries";
 function delivery(overrides: Partial<AgentDeliveryRecord> = {}): AgentDeliveryRecord {
   return {
     id: "d1",
-    agent_name: "agent",
+    agent_handle: "agt_1111111111111111",
     host_id: "browser-1",
     host_type: "browser",
     reason: "mention",

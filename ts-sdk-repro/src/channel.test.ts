@@ -13,7 +13,7 @@ function packet(overrides: Record<string, unknown> = {}): DeliveryActionPacket {
   // delivery object instead of merging into it.
   const delivery = {
     id: "d_44",
-    agent_name: "wren",
+    agent_handle: "wren",
     host_id: "host-1",
     host_type: "claude-code",
     reason: "targeted_mention",

@@ -20,6 +20,12 @@ export interface LiveMessageContext {
 export function handleLiveMessage(payload: LiveMessagePayload, ctx: LiveMessageContext): void {
   if (payload.type === "presence.updated" || payload.type === "presence.changed") {
     ctx.invalidate(["presence"]);
+    // The set of live identities can change alongside presence (a newly
+    // minted identity's first heartbeat is exactly this event) — the
+    // identity roster (App.tsx resolves presence display names through it)
+    // needs the same refresh signal, or a tab that was already open shows
+    // that identity's handle in place of a name for the rest of the session.
+    ctx.invalidate(["identities", "roster"]);
     return;
   }
 

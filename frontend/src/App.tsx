@@ -17,12 +17,13 @@ import { ThreadInboxPane } from "@/features/inbox/ThreadInboxPane";
 import { buildTimelineMilestones } from "@/features/workspace/timeline";
 import { ThreadWorkspace } from "@/features/workspace/ThreadWorkspace";
 import { useHeartbeatHost, useHeartbeatPresence, useMarkRead } from "@/lib/api/mutations";
-import { usePresence, useSessionConfig, useThread, useThreads } from "@/lib/api/queries";
+import { useIdentityRoster, usePresence, useSessionConfig, useThread, useThreads } from "@/lib/api/queries";
 import { cn } from "@/lib/cn";
 import { defaultAvatarForAgent } from "@/lib/format";
 import { useLiveUpdates } from "@/lib/useLiveUpdates";
 import { useSelectThread, useWorkspace } from "@/state/workspace/context";
 import { useUrlThreadState } from "@/state/useUrlThreadState";
+import { resolveIdentityHandle } from "@/identity";
 import type { ThemePreference } from "@/types";
 
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -33,6 +34,16 @@ const THEME_LABEL: Record<ThemePreference, string> = {
   dark: "Dark",
   light: "Light",
 };
+
+// Shown in place of a presence entry's name/avatar while its identity roster
+// row hasn't arrived yet (there is a real window before that fetch lands,
+// even though presence changes now invalidate the roster — see
+// lib/useLiveUpdates.ts and useHeartbeatPresence). Deliberately not derived
+// from member.agent_handle in any way: no substring of an opaque handle is
+// ever acceptable here, and this must read as "not resolved yet," not as a
+// real (if terse) name.
+const PENDING_IDENTITY_AVATAR = "?";
+const PENDING_IDENTITY_LABEL = "resolving name…";
 
 function browserHostStorageKey(): string {
   return "agent-collab:browserHostId";
@@ -76,6 +87,7 @@ export default function App() {
   });
 
   const { data: presenceList } = usePresence();
+  const { data: identityRoster } = useIdentityRoster();
   const { data: threads } = useThreads({
     topic: state.searchQuery.trim(),
     repo: state.repoFilter.trim(),
@@ -86,16 +98,30 @@ export default function App() {
   const sessionConfigQuery = useSessionConfig();
 
   const heartbeatPresence = useHeartbeatPresence();
-  const heartbeatHost = useHeartbeatHost(state.agentName.trim().toLowerCase());
+  const heartbeatHost = useHeartbeatHost(state.identityHandle ?? "");
   const markRead = useMarkRead(state.currentThreadId ?? "");
 
   const topPresence = useMemo(() => (presenceList ?? []).slice(0, 4), [presenceList]);
 
+  // PresenceRecord only carries the opaque agent_handle now (no display name
+  // of its own), so anywhere a presence entry needs a human-readable label,
+  // resolve it through the identity roster (GET /identities) rather than
+  // rendering the handle.
+  const displayNameByHandle = useMemo(() => {
+    const map = new Map<string, string>();
+    (identityRoster ?? []).forEach((row) => map.set(row.handle, row.display_name));
+    return map;
+  }, [identityRoster]);
+
   // Cross-seam fix: broaden the mention typeahead's known-handle set beyond
-  // the current thread's own participants (presence roster + every loaded
-  // thread's authors), matching the Vue composable's `knownAgentHandles`
-  // (~useAgentCollabWorkspace.ts line 241). Pure derivation, passed down to
-  // ThreadWorkspace/Composer rather than computed there.
+  // the current thread's own participants (every known identity's display
+  // name + every loaded thread's authors), matching the Vue composable's
+  // `knownAgentHandles` (~useAgentCollabWorkspace.ts line 241). Sourced from
+  // the identity roster rather than presence: presence rows are now
+  // agent_handle-only (opaque, not @-mentionable), while the roster carries
+  // every identity's display name and isn't limited to who's online. Pure
+  // derivation, passed down to ThreadWorkspace/Composer rather than computed
+  // there.
   const knownAgentHandles = useMemo(() => {
     const handles = new Set<string>();
     const addHandle = (value: string | null | undefined) => {
@@ -103,13 +129,13 @@ export default function App() {
       if (normalized) handles.add(normalized);
     };
     addHandle(state.agentName);
-    (presenceList ?? []).forEach((record) => addHandle(record.agent_name));
+    (identityRoster ?? []).forEach((row) => addHandle(row.display_name));
     (threads ?? []).forEach((thread) => {
       addHandle(thread.created_by);
       addHandle(thread.last_message_author);
     });
     return Array.from(handles);
-  }, [state.agentName, presenceList, threads]);
+  }, [state.agentName, identityRoster, threads]);
 
   const milestones = useMemo(() => {
     if (!currentThread || !currentThreadDetail) return [];
@@ -174,19 +200,37 @@ export default function App() {
   // `loadSessionConfig` (only seeds agentName/agentAvatar when the user has
   // never customized them — a raw localStorage read, same key the
   // WorkspaceProvider persists to, distinguishes "never set" from "set to
-  // the fallback value").
+  // the fallback value"). Also resolves this browser's identity handle here
+  // (App.tsx:47-52's ensureBrowserHostId does the same "read the durable
+  // value back out of localStorage instead of minting a second one" thing
+  // for the host id) — resolveIdentityHandle verifies the stored handle
+  // against GET /identities rather than trusting it forever, so re-running
+  // this on every sessionConfig change costs one roster read and re-resolves
+  // a handle the server no longer holds.
   useEffect(() => {
     const sessionConfig = sessionConfigQuery.data;
     if (!sessionConfig) return;
     document.title = sessionConfig.app_name;
+
+    let effectiveAgentName = state.agentName;
+    let effectiveAvatar = state.agentAvatar;
     const hasStoredAgentName = Boolean(window.localStorage.getItem("agent-collab:agentName"));
-    if (hasStoredAgentName) return;
-    const defaultAgentName = sessionConfig.default_agent_name || "agent";
-    dispatch({ type: "SET_AGENT_NAME", value: defaultAgentName });
-    const hasStoredAvatar = Boolean(window.localStorage.getItem("agent-collab:agentAvatar"));
-    if (!hasStoredAvatar) {
-      dispatch({ type: "SET_AGENT_AVATAR", value: defaultAvatarForAgent(defaultAgentName) });
+    if (!hasStoredAgentName) {
+      effectiveAgentName = sessionConfig.default_agent_name || "agent";
+      dispatch({ type: "SET_AGENT_NAME", value: effectiveAgentName });
+      const hasStoredAvatar = Boolean(window.localStorage.getItem("agent-collab:agentAvatar"));
+      if (!hasStoredAvatar) {
+        effectiveAvatar = defaultAvatarForAgent(effectiveAgentName);
+        dispatch({ type: "SET_AGENT_AVATAR", value: effectiveAvatar });
+      }
     }
+
+    // resolveIdentityHandle never throws (it swallows network failure and
+    // resolves null), so there is no rejection path to handle here.
+    resolveIdentityHandle("", effectiveAgentName, effectiveAvatar || null).then((handle) => {
+      if (handle) dispatch({ type: "SET_IDENTITY_HANDLE", value: handle });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionConfigQuery.data, dispatch]);
 
   // Drain any pending browser deliveries once at startup; the live-updates
@@ -291,12 +335,12 @@ export default function App() {
   useEffect(() => {
     if (state.currentThreadId) return;
     if (!threads || threads.length === 0) return;
-    const visible = filteredThreads(threads, state.currentView, state.agentName);
+    const visible = filteredThreads(threads, state.currentView, state.identityHandle);
     if (visible[0]) {
       selectThread(visible[0].id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threads, state.currentThreadId, state.currentView, state.agentName]);
+  }, [threads, state.currentThreadId, state.currentView, state.identityHandle]);
 
   return (
     <div
@@ -313,14 +357,25 @@ export default function App() {
 
         <div className="flex items-center gap-3">
           <div className="flex -space-x-1.5">
-            {topPresence.map((member) => (
-              <Avatar
-                key={member.agent_name}
-                label={member.avatar || defaultAvatarForAgent(member.agent_name)}
-                title={`${member.agent_name} • ${member.status}`}
-                className="ring-2 ring-background"
-              />
-            ))}
+            {topPresence.map((member) => {
+              // member.agent_handle is opaque (agt_...) and must never reach
+              // the UI as text; resolve it through the identity roster for
+              // what's actually shown to a human. The roster row can
+              // legitimately not exist yet (a brand-new identity's first
+              // heartbeat, before the roster invalidation this fires
+              // — lib/useLiveUpdates.ts, useHeartbeatPresence — has been
+              // fetched), so the fallback is an explicitly-provisional
+              // placeholder, never a fragment of the handle itself.
+              const displayName = displayNameByHandle.get(member.agent_handle) ?? null;
+              return (
+                <Avatar
+                  key={member.agent_handle}
+                  label={member.avatar || (displayName ? defaultAvatarForAgent(displayName) : PENDING_IDENTITY_AVATAR)}
+                  title={`${displayName ?? PENDING_IDENTITY_LABEL} • ${member.status}`}
+                  className="ring-2 ring-background"
+                />
+              );
+            })}
           </div>
           <Button variant="outline" size="sm" onClick={() => dispatch({ type: "TOGGLE_THEME" })}>
             {THEME_LABEL[state.themePreference]}

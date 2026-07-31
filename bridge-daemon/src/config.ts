@@ -8,6 +8,7 @@ export type PokeMode = "off" | "command";
 export interface BridgeConfig {
   websocketUrl: string;
   appBaseUrl: string;
+  apiBaseUrl: string;
   agentName: string;
   configPath: string;
   statePath: string;
@@ -23,6 +24,11 @@ export interface BridgeConfig {
 
 const defaultWebsocketUrl = "ws://127.0.0.1:8060/ws";
 const defaultAppBaseUrl = "http://127.0.0.1:8060/";
+// Same env var name the backend and ts-sdk-repro already use for the HTTP
+// API origin (no trailing slash - see ts-sdk-repro/src/config.ts). Kept
+// distinct from appBaseUrl above, which is the browser-facing deep-link base
+// and may legitimately point somewhere else (e.g. a dev server port).
+const defaultApiBaseUrl = "http://127.0.0.1:8060";
 const repoDataDir = resolve(fileURLToPath(new URL("../../data/", import.meta.url)));
 
 function parseNotifyMode(input: string | undefined): NotifyMode {
@@ -92,6 +98,7 @@ export function loadConfig(): BridgeConfig {
   return {
     websocketUrl: String(fileOverrides.websocket_url || fileOverrides.websocketUrl || process.env.AGENT_COLLAB_BRIDGE_URL || defaultWebsocketUrl),
     appBaseUrl: String(fileOverrides.app_base_url || fileOverrides.appBaseUrl || process.env.AGENT_COLLAB_BRIDGE_APP_URL || defaultAppBaseUrl),
+    apiBaseUrl: (process.env.AGENT_COLLAB_API_BASE_URL ?? defaultApiBaseUrl).trim() || defaultApiBaseUrl,
     agentName: effectiveAgentName,
     configPath,
     statePath,

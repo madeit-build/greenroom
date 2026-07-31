@@ -10,6 +10,18 @@ export interface SessionConfig {
   app_name: string;
 }
 
+// GET /identities roster row / POST /identities mint response. The one place
+// that maps an opaque handle back to the display name a human should see.
+export interface IdentityRecord {
+  handle: string;
+  display_name: string;
+  avatar: string | null;
+  provisional: boolean;
+  created_at: string;
+  renamed_at: string | null;
+  last_seen_slot: string | null;
+}
+
 export interface ThreadRecord {
   id: string;
   topic: string;
@@ -23,6 +35,11 @@ export interface ThreadRecord {
   updated_at: string;
   latest_message_at: string | null;
   last_message_author: string | null;
+  // Routing handle paired with the display snapshot above — the rename-proof
+  // "is this mine" comparison (workflowSignal/filteredThreads) reads this
+  // field and only this field; last_message_author is a display snapshot
+  // and must not be used for that comparison (see task-8-report.md).
+  last_message_author_handle: string | null;
   message_count: number;
   has_action_requested: boolean;
   latest_message_mentions: string[];
@@ -49,7 +66,7 @@ export interface MessageRecord {
 
 export interface AgentDeliveryRecord {
   id: string;
-  agent_name: string;
+  agent_handle: string;
   host_id: string;
   host_type: string;
   reason: string;
@@ -72,7 +89,7 @@ export interface ThreadDetail {
 }
 
 export interface PresenceRecord {
-  agent_name: string;
+  agent_handle: string;
   client_type: string;
   status: string;
   avatar: string | null;

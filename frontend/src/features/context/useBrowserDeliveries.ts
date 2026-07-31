@@ -62,18 +62,21 @@ export function maybeFireBrowserNotification(
 export function useBrowserDeliveries(): { consume: () => Promise<void> } {
   const { state, dispatch } = useWorkspace();
   const [browserHostId] = usePersistentState<string>("browserHostId", () => `browser-${crypto.randomUUID()}`);
-  const agent = state.agentName.trim().toLowerCase();
+  // Deliveries route on the resolved identity handle now, not the display
+  // name; the empty-string fallback keeps these hooks callable before
+  // resolution finishes (rules of hooks), same as before agentName landed.
+  const identityHandle = state.identityHandle ?? "";
 
-  const claimDelivery = useClaimDelivery(agent);
-  const ackDelivery = useAckDelivery(agent);
-  const releaseDelivery = useReleaseDelivery(agent);
+  const claimDelivery = useClaimDelivery(identityHandle);
+  const ackDelivery = useAckDelivery(identityHandle);
+  const releaseDelivery = useReleaseDelivery(identityHandle);
 
   const inFlightRef = useRef(false);
   const currentThreadIdRef = useRef(state.currentThreadId);
   currentThreadIdRef.current = state.currentThreadId;
 
   const consume = useCallback(async () => {
-    if (inFlightRef.current || !agent) return;
+    if (inFlightRef.current || !identityHandle) return;
     inFlightRef.current = true;
     try {
       await consumeBrowserDeliveries({
@@ -101,7 +104,7 @@ export function useBrowserDeliveries(): { consume: () => Promise<void> } {
     } finally {
       inFlightRef.current = false;
     }
-  }, [agent, browserHostId, claimDelivery, ackDelivery, releaseDelivery, dispatch]);
+  }, [identityHandle, browserHostId, claimDelivery, ackDelivery, releaseDelivery, dispatch]);
 
   return { consume };
 }

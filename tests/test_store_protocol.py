@@ -39,3 +39,15 @@ def test_get_thread_returns_a_thread_record_on_both_stores() -> None:
         assert get_type_hints(store_class.get_thread)["return"] == get_type_hints(
             CollaborationStoreProtocol.get_thread
         )["return"]
+
+
+def test_the_protocol_declares_the_identity_methods() -> None:
+    names = protocol_method_names()
+    for method in (
+        "mint_identity",
+        "get_identity",
+        "get_identity_by_display_name",
+        "list_identities",
+        "claim_display_name",
+    ):
+        assert method in names, method

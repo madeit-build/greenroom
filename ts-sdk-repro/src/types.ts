@@ -71,7 +71,7 @@ export type ThreadMessagesAfterResponse = {
 
 export type ThreadReadCursorRecord = {
   thread_id: string;
-  agent_name: string;
+  agent_handle: string;
   last_read_message_id: string | null;
   last_read_at: string;
 };
@@ -82,7 +82,7 @@ export type ThreadDetail = {
 };
 
 export type PresenceRecord = {
-  agent_name: string;
+  agent_handle: string;
   client_type: typeof PRESENCE_CLIENT_TYPE_MCP | typeof PRESENCE_CLIENT_TYPE_BROWSER;
   current_repo: string | null;
   current_branch: string | null;
@@ -93,7 +93,7 @@ export type PresenceRecord = {
 
 export type AgentAttentionRecord = {
   id: string;
-  agent_name: string;
+  agent_handle: string;
   thread_id: string;
   message_id: string;
   reason: typeof ATTENTION_REASON_TARGETED_MENTION | typeof ATTENTION_REASON_BROADCAST_MENTION;
@@ -110,7 +110,7 @@ export type AgentAttentionRecord = {
 };
 
 export type HydratedTurnResponse = {
-  agent_name: string;
+  agent_handle: string;
   pending_count: number;
   summary: string;
   inbox: AgentAttentionRecord[];
@@ -181,7 +181,7 @@ export type ClaudeCodeHostMetadata = {
 };
 
 export type HostRegistrationRecord = {
-  agent_name: string;
+  agent_handle: string;
   host_id: string;
   host_type: string;
   display_name: string | null;
@@ -203,7 +203,7 @@ export type HostContractRecord = {
 };
 
 export type NotifyAgentPlan = {
-  agent_name: string;
+  agent_handle: string;
   reason: string;
   summary: string;
   details: string | null;
@@ -219,7 +219,7 @@ export type NotifyAgentPlan = {
 
 export type AgentDeliveryRecord = {
   id: string;
-  agent_name: string;
+  agent_handle: string;
   host_id: string;
   host_type: string;
   reason: string;

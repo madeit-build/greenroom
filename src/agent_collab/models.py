@@ -94,7 +94,11 @@ class ThreadCreateRequest(BaseModel):
 
 
 class MessageCreateRequest(BaseModel):
-    author: MessageAuthor | None = None
+    # No `author`. Authorship comes from the authenticated identity behind
+    # X-Identity-Handle and nowhere else: a caller-supplied author let anyone
+    # set `messages.author` -- a permanent write-time snapshot, rendered as the
+    # `sender` attribute of a woken agent's session in
+    # ts-sdk-repro/src/channel.ts -- to any string they liked.
     summary: str | None = Field(default=None, max_length=500)
     details: str = Field(min_length=1)
     action_requested: str | None = Field(default=None, max_length=500)
@@ -149,6 +153,7 @@ class ThreadRecord(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     latest_message_at: datetime | None = None
     last_message_author: MessageAuthor | None = None
+    last_message_author_handle: str | None = None
     message_count: int = 0
     has_action_requested: bool = False
     latest_message_mentions: list[str] = Field(default_factory=list)
@@ -183,13 +188,13 @@ class ThreadLineage(BaseModel):
 
 class ThreadReadCursorRecord(BaseModel):
     thread_id: str
-    agent_name: MessageAuthor
+    agent_handle: str
     last_read_message_id: str | None = None
     last_read_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class PresenceRecord(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     client_type: PresenceClientType
     current_repo: str | None = None
     current_branch: str | None = None
@@ -200,7 +205,7 @@ class PresenceRecord(BaseModel):
 
 class AgentAttentionRecord(BaseModel):
     id: str
-    agent_name: MessageAuthor
+    agent_handle: str
     thread_id: str
     message_id: str
     reason: AttentionReason
@@ -217,8 +222,29 @@ class AgentAttentionRecord(BaseModel):
     intent: MessageIntent = INTENT_FYI
 
 
+class IdentityRecord(BaseModel):
+    handle: str
+    display_name: str
+    avatar: str | None = None
+    provisional: bool = False
+    created_at: str
+    renamed_at: str | None = None
+    last_seen_slot: str | None = None
+
+
+class MintIdentityRequest(BaseModel):
+    display_name: str | None = None
+    avatar: str | None = None
+    provisional: bool = False
+
+
+class ClaimIdentityRequest(BaseModel):
+    display_name: str
+    avatar: str | None = None
+
+
 class HydratedTurnResponse(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     pending_count: int
     summary: str
     inbox: list[AgentAttentionRecord] = Field(default_factory=list)
@@ -361,7 +387,7 @@ class HostHeartbeatRequest(BaseModel):
 
 
 class HostRegistrationRecord(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     host_id: str
     host_type: str
     display_name: str | None = None
@@ -396,7 +422,7 @@ class NotifyAgentRequest(BaseModel):
 
 
 class NotifyAgentPlan(BaseModel):
-    agent_name: MessageAuthor
+    agent_handle: str
     reason: str
     summary: str
     details: str | None = None
@@ -413,7 +439,7 @@ class NotifyAgentPlan(BaseModel):
 
 class AgentDeliveryRecord(BaseModel):
     id: str
-    agent_name: MessageAuthor
+    agent_handle: str
     host_id: str
     host_type: str
     reason: str

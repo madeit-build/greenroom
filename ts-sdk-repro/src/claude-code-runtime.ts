@@ -1,4 +1,5 @@
-import { AGENT_NAME } from "./config.js";
+import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
+import { currentIdentity, resolveIdentity } from "./identity.js";
 import {
   buildClaudeCodeHeartbeatPayload,
   CLAUDE_CODE_METADATA_BASENAME,
@@ -40,13 +41,13 @@ class ClaudeCodeRuntime {
   private readonly consumeOnce = withInFlightGuard(async (): Promise<void> => {
     try {
       const hostId = await resolveClaudeCodeHostId();
-      const delivery = await claimDeliveryForHost(AGENT_NAME, hostId);
+      const delivery = await claimDeliveryForHost(currentIdentity().handle, hostId);
       if (!delivery) {
         return;
       }
 
       try {
-        const packet = await buildDeliveryActionPacketForHost(AGENT_NAME, hostId, delivery);
+        const packet = await buildDeliveryActionPacketForHost(currentIdentity().handle, hostId, delivery);
         if (!AUTO_ACK) {
           console.log(JSON.stringify({
             ok: true,
@@ -57,7 +58,7 @@ class ClaudeCodeRuntime {
           return;
         }
 
-        const acknowledged = await acknowledgeDeliveryForHost(AGENT_NAME, hostId, delivery.id);
+        const acknowledged = await acknowledgeDeliveryForHost(currentIdentity().handle, hostId, delivery.id);
         console.log(JSON.stringify({
           ok: true,
           mode: DELIVERY_STATUS_ACKNOWLEDGED,
@@ -66,7 +67,7 @@ class ClaudeCodeRuntime {
           delivery: acknowledged
         }));
       } catch (error) {
-        await releaseDeliveryForHost(AGENT_NAME, hostId, delivery.id);
+        await releaseDeliveryForHost(currentIdentity().handle, hostId, delivery.id);
         throw error;
       }
     } catch (error) {
@@ -75,6 +76,7 @@ class ClaudeCodeRuntime {
   });
 
   async start(): Promise<void> {
+    await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
     await this.sendAndLogHeartbeat(RUNTIME_ONCE ? HEARTBEAT_MODE_ONCE : HEARTBEAT_MODE_STARTUP);
 
     if (RUNTIME_ONCE) {

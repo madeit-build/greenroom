@@ -37,7 +37,7 @@ function claimedPacket(): DeliveryActionPacket {
     thread: null,
     delivery: {
       id: "d_44",
-      agent_name: "wren",
+      agent_handle: "wren",
       host_id: "host-1",
       host_type: "claude-code",
       reason: "targeted_mention",

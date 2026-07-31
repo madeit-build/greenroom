@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CHANNEL_INSTRUCTIONS } from "./channel.js";
+import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
+import { resolveIdentity } from "./identity.js";
 import { registerCoreTools } from "./register-core-tools.js";
 import { registerHostDeliveryTools } from "./register-host-delivery-tools.js";
 import { registerInboxTools } from "./register-inbox-tools.js";
@@ -37,6 +39,7 @@ registerResources(server);
 async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
   startHeartbeatLoop();
   startDeliveryPollLoop(server);
 }

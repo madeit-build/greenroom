@@ -15,8 +15,8 @@
             ],
             "title": "Acknowledged At"
           },
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "cleared_at": {
@@ -116,7 +116,7 @@
         },
         "required": [
           "id",
-          "agent_name",
+          "agent_handle",
           "thread_id",
           "message_id",
           "reason",
@@ -154,8 +154,8 @@
             ],
             "title": "Action Requested"
           },
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "claimed_at": {
@@ -269,7 +269,7 @@
         },
         "required": [
           "id",
-          "agent_name",
+          "agent_handle",
           "host_id",
           "host_type",
           "reason",
@@ -591,6 +591,30 @@
         "title": "BridgeStatusRecord",
         "type": "object"
       },
+      "ClaimIdentityRequest": {
+        "properties": {
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "title": "ClaimIdentityRequest",
+        "type": "object"
+      },
       "DecideThreadRequest": {
         "properties": {
           "message_id": {
@@ -761,8 +785,8 @@
       },
       "HostRegistrationRecord": {
         "properties": {
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "capabilities": {
@@ -817,7 +841,7 @@
           }
         },
         "required": [
-          "agent_name",
+          "agent_handle",
           "host_id",
           "host_type"
         ],
@@ -826,8 +850,8 @@
       },
       "HydratedTurnResponse": {
         "properties": {
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "inbox": {
@@ -847,11 +871,72 @@
           }
         },
         "required": [
-          "agent_name",
+          "agent_handle",
           "pending_count",
           "summary"
         ],
         "title": "HydratedTurnResponse",
+        "type": "object"
+      },
+      "IdentityRecord": {
+        "properties": {
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
+          "last_seen_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen Slot"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "renamed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed At"
+          }
+        },
+        "required": [
+          "handle",
+          "display_name",
+          "created_at"
+        ],
+        "title": "IdentityRecord",
         "type": "object"
       },
       "MessageCreateRequest": {
@@ -997,6 +1082,39 @@
         "title": "MessageRecord",
         "type": "object"
       },
+      "MintIdentityRequest": {
+        "properties": {
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          }
+        },
+        "title": "MintIdentityRequest",
+        "type": "object"
+      },
       "NotifyAgentPlan": {
         "properties": {
           "action_requested": {
@@ -1010,8 +1128,8 @@
             ],
             "title": "Action Requested"
           },
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "details": {
@@ -1106,7 +1224,7 @@
           }
         },
         "required": [
-          "agent_name",
+          "agent_handle",
           "reason",
           "summary"
         ],
@@ -1233,8 +1351,8 @@
             ],
             "title": "Action Requested"
           },
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "deliveries": {
@@ -1336,7 +1454,7 @@
           }
         },
         "required": [
-          "agent_name",
+          "agent_handle",
           "reason",
           "summary"
         ],
@@ -1398,8 +1516,8 @@
       },
       "PresenceRecord": {
         "properties": {
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "avatar": {
@@ -1459,7 +1577,7 @@
           }
         },
         "required": [
-          "agent_name",
+          "agent_handle",
           "client_type"
         ],
         "title": "PresenceRecord",
@@ -1676,8 +1794,8 @@
       },
       "ThreadReadCursorRecord": {
         "properties": {
-          "agent_name": {
-            "title": "Agent Name",
+          "agent_handle": {
+            "title": "Agent Handle",
             "type": "string"
           },
           "last_read_at": {
@@ -1703,7 +1821,7 @@
         },
         "required": [
           "thread_id",
-          "agent_name"
+          "agent_handle"
         ],
         "title": "ThreadReadCursorRecord",
         "type": "object"
@@ -1771,6 +1889,17 @@
               }
             ],
             "title": "Last Message Author"
+          },
+          "last_message_author_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Author Handle"
           },
           "latest_message_at": {
             "anyOf": [
@@ -1963,879 +2092,6 @@
         "summary": "Home"
       }
     },
-    "/agents/{agent_name}/deliveries": {
-      "get": {
-        "operationId": "list_agent_deliveries_agents__agent_name__deliveries_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^(pending|claimed|acknowledged)$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "host_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Host Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AgentDeliveryRecord"
-                  },
-                  "title": "Response List Agent Deliveries Agents  Agent Name  Deliveries Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Agent Deliveries"
-      }
-    },
-    "/agents/{agent_name}/deliveries/claim": {
-      "post": {
-        "operationId": "claim_agent_delivery_agents__agent_name__deliveries_claim_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "host_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Host Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentDeliveryRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Claim Agent Delivery"
-      }
-    },
-    "/agents/{agent_name}/deliveries/{delivery_id}/ack": {
-      "post": {
-        "operationId": "acknowledge_agent_delivery_agents__agent_name__deliveries__delivery_id__ack_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "delivery_id",
-            "required": true,
-            "schema": {
-              "title": "Delivery Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "host_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Host Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentDeliveryRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Acknowledge Agent Delivery"
-      }
-    },
-    "/agents/{agent_name}/deliveries/{delivery_id}/release": {
-      "post": {
-        "operationId": "release_agent_delivery_agents__agent_name__deliveries__delivery_id__release_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "delivery_id",
-            "required": true,
-            "schema": {
-              "title": "Delivery Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "host_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Host Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentDeliveryRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Release Agent Delivery"
-      }
-    },
-    "/agents/{agent_name}/hosts": {
-      "get": {
-        "operationId": "list_agent_hosts_agents__agent_name__hosts_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/HostRegistrationRecord"
-                  },
-                  "title": "Response List Agent Hosts Agents  Agent Name  Hosts Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Agent Hosts"
-      }
-    },
-    "/agents/{agent_name}/hosts/heartbeat": {
-      "post": {
-        "operationId": "heartbeat_host_registration_agents__agent_name__hosts_heartbeat_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HostHeartbeatRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostRegistrationRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Heartbeat Host Registration"
-      }
-    },
-    "/agents/{agent_name}/hydrate-turn": {
-      "get": {
-        "operationId": "hydrate_agent_turn_agents__agent_name__hydrate_turn_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 5,
-              "maximum": 20,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HydratedTurnResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Hydrate Agent Turn"
-      }
-    },
-    "/agents/{agent_name}/inbox": {
-      "get": {
-        "operationId": "list_agent_inbox_agents__agent_name__inbox_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AgentAttentionRecord"
-                  },
-                  "title": "Response List Agent Inbox Agents  Agent Name  Inbox Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Agent Inbox"
-      }
-    },
-    "/agents/{agent_name}/inbox/{attention_id}/ack": {
-      "post": {
-        "operationId": "acknowledge_agent_inbox_item_agents__agent_name__inbox__attention_id__ack_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "attention_id",
-            "required": true,
-            "schema": {
-              "title": "Attention Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentAttentionRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Acknowledge Agent Inbox Item"
-      }
-    },
-    "/agents/{agent_name}/notify": {
-      "post": {
-        "operationId": "notify_agent_agents__agent_name__notify_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotifyAgentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotifyAgentResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Notify Agent"
-      }
-    },
-    "/agents/{agent_name}/notify/plan": {
-      "post": {
-        "operationId": "plan_agent_notification_agents__agent_name__notify_plan_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_name",
-            "required": true,
-            "schema": {
-              "title": "Agent Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Name"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotifyAgentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotifyAgentPlan"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Plan Agent Notification"
-      }
-    },
     "/bridge/config": {
       "get": {
         "operationId": "bridge_config_bridge_config_get",
@@ -2880,7 +2136,7 @@
         "parameters": [
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2891,7 +2147,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3135,6 +2391,1018 @@
         "summary": "List Hosts"
       }
     },
+    "/identities": {
+      "get": {
+        "operationId": "list_identities_identities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IdentityRecord"
+                  },
+                  "title": "Response List Identities Identities Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Identities"
+      },
+      "post": {
+        "operationId": "mint_identity_identities_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MintIdentityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mint Identity"
+      }
+    },
+    "/identities/{handle}/claim": {
+      "post": {
+        "operationId": "claim_identity_identities__handle__claim_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimIdentityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Identity"
+      }
+    },
+    "/identities/{handle}/deliveries": {
+      "get": {
+        "operationId": "list_agent_deliveries_identities__handle__deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(pending|claimed|acknowledged)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentDeliveryRecord"
+                  },
+                  "title": "Response List Agent Deliveries Identities  Handle  Deliveries Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Deliveries"
+      }
+    },
+    "/identities/{handle}/deliveries/claim": {
+      "post": {
+        "operationId": "claim_agent_delivery_identities__handle__deliveries_claim_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Host Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDeliveryRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Agent Delivery"
+      }
+    },
+    "/identities/{handle}/deliveries/{delivery_id}/ack": {
+      "post": {
+        "operationId": "acknowledge_agent_delivery_identities__handle__deliveries__delivery_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "title": "Delivery Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDeliveryRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Agent Delivery"
+      }
+    },
+    "/identities/{handle}/deliveries/{delivery_id}/release": {
+      "post": {
+        "operationId": "release_agent_delivery_identities__handle__deliveries__delivery_id__release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "title": "Delivery Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDeliveryRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Agent Delivery"
+      }
+    },
+    "/identities/{handle}/hosts": {
+      "get": {
+        "operationId": "list_agent_hosts_identities__handle__hosts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HostRegistrationRecord"
+                  },
+                  "title": "Response List Agent Hosts Identities  Handle  Hosts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Hosts"
+      }
+    },
+    "/identities/{handle}/hosts/heartbeat": {
+      "post": {
+        "operationId": "heartbeat_host_registration_identities__handle__hosts_heartbeat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostHeartbeatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostRegistrationRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Heartbeat Host Registration"
+      }
+    },
+    "/identities/{handle}/hydrate-turn": {
+      "get": {
+        "operationId": "hydrate_agent_turn_identities__handle__hydrate_turn_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HydratedTurnResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hydrate Agent Turn"
+      }
+    },
+    "/identities/{handle}/inbox": {
+      "get": {
+        "operationId": "list_agent_inbox_identities__handle__inbox_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentAttentionRecord"
+                  },
+                  "title": "Response List Agent Inbox Identities  Handle  Inbox Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Inbox"
+      }
+    },
+    "/identities/{handle}/inbox/{attention_id}/ack": {
+      "post": {
+        "operationId": "acknowledge_agent_inbox_item_identities__handle__inbox__attention_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attention_id",
+            "required": true,
+            "schema": {
+              "title": "Attention Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttentionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Agent Inbox Item"
+      }
+    },
+    "/identities/{handle}/notify": {
+      "post": {
+        "operationId": "notify_agent_identities__handle__notify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyAgentResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notify Agent"
+      }
+    },
+    "/identities/{handle}/notify/plan": {
+      "post": {
+        "operationId": "plan_agent_notification_identities__handle__notify_plan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyAgentPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan Agent Notification"
+      }
+    },
     "/presence": {
       "get": {
         "operationId": "list_presence_presence_get",
@@ -3163,7 +3431,7 @@
         "parameters": [
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3174,7 +3442,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3373,7 +3641,7 @@
         "parameters": [
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3384,7 +3652,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3493,7 +3761,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3504,7 +3772,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3574,7 +3842,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3585,7 +3853,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3710,7 +3978,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3721,7 +3989,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3807,7 +4075,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3818,7 +4086,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {
@@ -3879,7 +4147,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Name",
+            "name": "X-Identity-Handle",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3890,7 +4158,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Name"
+              "title": "X-Identity-Handle"
             }
           },
           {

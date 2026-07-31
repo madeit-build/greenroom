@@ -1,5 +1,6 @@
-import { AGENT_NAME } from "./config.js";
+import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity, resolveIdentity } from "./identity.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -52,8 +53,14 @@ import type {
 
 const HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_SECONDS", 30);
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS", 5);
-const HOST_ID = process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${AGENT_NAME}-${process.pid}`;
-const DISPLAY_NAME = process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${AGENT_NAME} Codex RPC`;
+// A handle-derived host id/display name is only knowable after
+// resolveIdentity() runs in start(), so these cannot be module-level consts.
+function hostId(): string {
+  return process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${currentIdentity().handle}-${process.pid}`;
+}
+function displayName(): string {
+  return process.env.AGENT_COLLAB_CODEX_RPC_DISPLAY_NAME ?? `${currentIdentity().displayName} Codex RPC`;
+}
 const PRIORITY = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_PRIORITY", 150);
 const CLIENT = process.env.AGENT_COLLAB_CODEX_RPC_CLIENT ?? "codex-tui";
 const TRANSPORT = (process.env.AGENT_COLLAB_CODEX_RPC_TRANSPORT ?? TRANSPORT_WEBSOCKET) as CodexRpcTransport;
@@ -155,19 +162,19 @@ function selectDeliveryMode(
 }
 
 async function listHosts(): Promise<HostRegistrationRecord[]> {
-  return apiFetch<HostRegistrationRecord[]>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts`, {
+  return apiFetch<HostRegistrationRecord[]>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts`, {
     headers: authHeaders()
   });
 }
 
 async function getCurrentCodexRpcHost(): Promise<HostRegistrationRecord> {
   const hosts = await listHosts();
-  const host = hosts.find((candidate) => candidate.host_id === HOST_ID);
+  const host = hosts.find((candidate) => candidate.host_id === hostId());
   if (!host) {
-    throw new Error(`No host registration found for host_id=${HOST_ID}`);
+    throw new Error(`No host registration found for host_id=${hostId()}`);
   }
   if (host.host_type !== HOST_TYPE_CODEX_RPC) {
-    throw new Error(`Host ${HOST_ID} is ${host.host_type}, expected codex-rpc`);
+    throw new Error(`Host ${hostId()} is ${host.host_type}, expected codex-rpc`);
   }
   return host;
 }
@@ -193,6 +200,7 @@ class CodexRpcRuntime {
       throw new Error(`codex-rpc runtime currently supports websocket transport only, got ${TRANSPORT}`);
     }
 
+    await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
     await this.connect();
     await this.sendHeartbeat(HEARTBEAT_MODE_STARTUP);
 
@@ -405,13 +413,13 @@ class CodexRpcRuntime {
 
     const metadata = buildMetadata(this.state);
     const capabilities = parseCapabilities(metadata);
-    const record = await apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+    const record = await apiFetch<HostRegistrationRecord>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts/heartbeat`, {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
-        host_id: HOST_ID,
+        host_id: hostId(),
         host_type: HOST_TYPE_CODEX_RPC,
-        display_name: DISPLAY_NAME,
+        display_name: displayName(),
         capabilities,
         metadata,
         priority: PRIORITY
@@ -456,7 +464,7 @@ class CodexRpcRuntime {
     }
     this.pollInFlight = true;
     try {
-      const delivery = await claimDeliveryForHost(AGENT_NAME, HOST_ID);
+      const delivery = await claimDeliveryForHost(currentIdentity().handle, hostId());
       if (!delivery) {
         return;
       }
@@ -465,19 +473,19 @@ class CodexRpcRuntime {
         const host = await getCurrentCodexRpcHost();
         const result = await this.deliver(host, delivery);
         if (shouldPostVisibleAttention(delivery)) {
-          await postVisibleAttentionMessageForDelivery(AGENT_NAME, HOST_ID, delivery);
+          await postVisibleAttentionMessageForDelivery(currentIdentity().handle, hostId(), delivery);
         }
-        await acknowledgeDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
+        await acknowledgeDeliveryForHost(currentIdentity().handle, hostId(), delivery.id);
         console.log(JSON.stringify({
           ok: true,
           delivery_id: delivery.id,
-          host_id: HOST_ID,
+          host_id: hostId(),
           thread_id: THREAD_ID,
           active_turn_id: this.state.activeTurnId ?? null,
           mode: result.mode
         }));
       } catch (error) {
-        await releaseDeliveryForHost(AGENT_NAME, HOST_ID, delivery.id);
+        await releaseDeliveryForHost(currentIdentity().handle, hostId(), delivery.id);
         throw error;
       }
     } catch (error) {

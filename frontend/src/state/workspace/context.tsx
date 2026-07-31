@@ -78,9 +78,9 @@ export function useWorkspace(): WorkspaceContextValue {
   return context;
 }
 
-export function useIdentity(): { name: string; token: string } {
+export function useIdentity(): { handle: string | null; token: string } {
   const { state } = useWorkspace();
-  return { name: state.agentName, token: state.agentToken };
+  return { handle: state.identityHandle, token: state.agentToken };
 }
 
 // The single, canonical way to change the selected thread. Dispatches

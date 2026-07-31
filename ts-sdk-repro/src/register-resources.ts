@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { buildStatusPayload, currentHostId, fetchCurrentHostDeliveries, firstTemplateParam } from "./helpers.js";
+import { currentIdentity } from "./identity.js";
 import type { HostRegistrationRecord, HydratedTurnResponse, PresenceRecord, ThreadDetail } from "./types.js";
 
 export function registerResources(server: McpServer): void {
@@ -88,7 +88,7 @@ export function registerResources(server: McpServer): void {
             uri: uri.href,
             mimeType: "application/json",
             text: JSON.stringify({
-              agentName: AGENT_NAME,
+              agentHandle: currentIdentity().handle,
               hostId: currentHostId(),
               deliveries
             })
@@ -129,7 +129,7 @@ export function registerResources(server: McpServer): void {
       mimeType: "application/json"
     },
     async (uri) => {
-      const packet = await apiFetch<HydratedTurnResponse>(`/agents/${encodeURIComponent(AGENT_NAME)}/hydrate-turn`, {
+      const packet = await apiFetch<HydratedTurnResponse>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hydrate-turn`, {
         headers: authHeaders()
       });
       return {

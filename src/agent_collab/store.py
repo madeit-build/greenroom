@@ -1,9 +1,10 @@
 import json
 import sqlite3
+import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Any, Iterator, Protocol
 from uuid import uuid4
 
 from agent_collab.constants import (
@@ -18,6 +19,7 @@ from agent_collab.models import (
     HostHeartbeatRequest,
     HostRegistrationRecord,
     HydratedTurnResponse,
+    IdentityRecord,
     MessageCreateRequest,
     MessageAuthor,
     MessageRecord,
@@ -37,6 +39,13 @@ from agent_collab.models import (
     default_avatar_for_agent,
 )
 from agent_collab.host_contracts import host_supports_required_capabilities, select_notification_hosts
+from agent_collab.identity import (
+    InvalidDisplayNameError,
+    legacy_name_substitute,
+    new_handle,
+    normalize_avatar,
+    normalize_display_name,
+)
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 
 
@@ -46,6 +55,75 @@ class InvalidThreadReferenceError(ValueError):
 
 class ThreadAlreadyDecidedError(Exception):
     """A decided thread cannot be decided again; supersede it instead."""
+
+
+class DisplayNameTakenError(Exception):
+    """A display name is held by another identity."""
+
+    def __init__(self, holder: "IdentityRecord") -> None:
+        # The message is surfaced verbatim as a 409 detail, so it must not print
+        # the holder's handle: a handle is a routing key, meaningless to whoever
+        # asked for the name and not theirs to be told. The holder stays on the
+        # exception for callers that genuinely need it.
+        super().__init__(
+            f"{holder.display_name!r} is already held by another identity. Pick another name."
+        )
+        self.holder = holder
+
+
+class MigrationReport:
+    """What the one-way `agent_name` -> `agent_handle` migration did, summarised
+    to stderr once it has run.
+
+    A migration that cannot be undone must not be silent: it mints identities,
+    rewrites routing rows, merges rows that collide under normalization, and
+    substitutes names the mention grammar refuses. Every one of those is a
+    decision the operator would otherwise have no record of. Shared by both
+    stores deliberately -- the two run the same migration and should report it
+    in the same words -- but it holds no SQL and no store state.
+    """
+
+    def __init__(self, store_label: str) -> None:
+        self.store_label = store_label
+        self.minted: list[str] = []
+        self.substituted: list[tuple[str, str]] = []
+        self.rewritten: dict[str, int] = {}
+        self.unmapped: dict[str, list[str]] = {}
+        self.merged: list[tuple[str, str, str]] = []
+
+    def rewrote(self, table: str, rows: int) -> None:
+        self.rewritten[table] = self.rewritten.get(table, 0) + rows
+
+    def could_not_map(self, table: str, raw_name: str) -> None:
+        self.unmapped.setdefault(table, []).append(raw_name)
+
+    def merged_row(self, table: str, dropped: str, kept: str) -> None:
+        self.merged.append((table, dropped, kept))
+
+    def emit(self) -> None:
+        lines = [f"[agent-collab] identity-handle migration ({self.store_label}):"]
+        lines.append(f"  identities minted: {len(self.minted)}")
+        for display_name in sorted(self.minted):
+            lines.append(f"    minted {display_name!r}")
+        for original, substitute in self.substituted:
+            lines.append(
+                f"    substituted {original!r} -> {substitute!r} "
+                "(reserved or unmentionable under the naming grammar)"
+            )
+        for table in sorted(self.rewritten):
+            lines.append(f"  rows rewritten in {table}: {self.rewritten[table]}")
+        for table, dropped, kept in self.merged:
+            lines.append(
+                f"  merged in {table}: dropped the row for {dropped!r}, "
+                f"kept the more recent row for {kept!r}"
+            )
+        for table in sorted(self.unmapped):
+            for raw_name in self.unmapped[table]:
+                lines.append(
+                    f"  LEFT UNMAPPED in {table}: {raw_name!r} did not normalize to a name; "
+                    "its rows still carry the raw value"
+                )
+        print("\n".join(lines), file=sys.stderr)
 
 
 class CollaborationStoreProtocol(Protocol):
@@ -67,7 +145,7 @@ class CollaborationStoreProtocol(Protocol):
         thread_id: str,
         request: MessageCreateRequest,
         *,
-        author: MessageAuthor,
+        author_handle: str,
     ) -> MessageRecord | None: ...
     def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None: ...
     def decide_thread(
@@ -88,31 +166,48 @@ class CollaborationStoreProtocol(Protocol):
         self,
         thread_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         last_read_message_id: str | None = None,
     ) -> ThreadReadCursorRecord | None: ...
     def heartbeat_presence(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: PresenceHeartbeatRequest,
     ) -> PresenceRecord: ...
     def list_presence(self, *, ttl_seconds: int) -> list[PresenceRecord]: ...
-    def list_agent_attention(self, *, agent_name: MessageAuthor) -> list[AgentAttentionRecord]: ...
-    def acknowledge_agent_attention(self, attention_id: str, *, agent_name: MessageAuthor) -> AgentAttentionRecord | None: ...
-    def hydrate_turn(self, *, agent_name: MessageAuthor, limit: int = 5) -> HydratedTurnResponse: ...
+    def list_agent_attention(self, *, agent_handle: str) -> list[AgentAttentionRecord]: ...
+    def acknowledge_agent_attention(self, attention_id: str, *, agent_handle: str) -> AgentAttentionRecord | None: ...
+    def hydrate_turn(self, *, agent_handle: str, limit: int = 5) -> HydratedTurnResponse: ...
     def heartbeat_host_registration(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: HostHeartbeatRequest,
     ) -> HostRegistrationRecord: ...
-    def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]: ...
-    def known_agent_names(self) -> set[str]: ...
+    def list_hosts(self, *, ttl_seconds: int, agent_handle: str | None = None) -> list[HostRegistrationRecord]: ...
+    def known_display_name_handles(self) -> dict[str, str]: ...
+    def mint_identity(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> IdentityRecord: ...
+    def get_identity(self, handle: str) -> IdentityRecord | None: ...
+    def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None: ...
+    def list_identities(self) -> list[IdentityRecord]: ...
+    def claim_display_name(
+        self,
+        handle: str,
+        *,
+        display_name: str,
+        avatar: str | None,
+    ) -> IdentityRecord: ...
     def enqueue_agent_notification(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: NotifyAgentRequest,
         ttl_seconds: int,
         claim_ttl_seconds: int = 60,
@@ -120,26 +215,26 @@ class CollaborationStoreProtocol(Protocol):
     def list_agent_deliveries(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         status: str | None = None,
         host_id: str | None = None,
         claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]: ...
     def claim_agent_delivery(
-        self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
+        self, *, agent_handle: str, host_id: str, claim_ttl_seconds: int = 60
     ) -> AgentDeliveryRecord | None: ...
     def acknowledge_agent_delivery(
         self,
         delivery_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None: ...
     def release_agent_delivery(
         self,
         delivery_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None: ...
 
@@ -162,6 +257,12 @@ class CollaborationStore:
 
     def _initialize(self) -> None:
         with self._connect() as connection:
+            # Tables are created first, using the final (post-migration)
+            # column names throughout. `_ensure_columns` then runs before any
+            # index is created: on a fresh database every routing table
+            # already has `agent_handle` and the migration is a no-op; on a
+            # database carrying the old `agent_name` shape, this is the step
+            # that renames the column before an index tries to reference it.
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS threads (
@@ -177,6 +278,7 @@ class CollaborationStore:
                     updated_at TEXT NOT NULL,
                     latest_message_at TEXT,
                     last_message_author TEXT,
+                    last_message_author_handle TEXT,
                     message_count INTEGER NOT NULL DEFAULT 0,
                     parent_thread_id TEXT,
                     source_message_id TEXT,
@@ -190,6 +292,7 @@ class CollaborationStore:
                     thread_id TEXT NOT NULL,
                     author TEXT NOT NULL,
                     author_avatar TEXT,
+                    author_handle TEXT,
                     summary TEXT NOT NULL,
                     details TEXT NOT NULL,
                     action_requested TEXT,
@@ -199,42 +302,27 @@ class CollaborationStore:
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 );
 
-                CREATE INDEX IF NOT EXISTS messages_thread_created_idx
-                ON messages(thread_id, created_at);
-
-                CREATE INDEX IF NOT EXISTS threads_status_updated_idx
-                ON threads(status, updated_at DESC);
-
-                CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
-                ON threads(repo, branch, updated_at DESC);
-
                 CREATE TABLE IF NOT EXISTS thread_read_cursors (
                     thread_id TEXT NOT NULL,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     last_read_message_id TEXT,
                     last_read_at TEXT NOT NULL,
-                    PRIMARY KEY(thread_id, agent_name),
+                    PRIMARY KEY(thread_id, agent_handle),
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 );
 
-                CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
-                ON thread_read_cursors(agent_name, last_read_at DESC);
-
                 CREATE TABLE IF NOT EXISTS presence (
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     client_type TEXT NOT NULL,
                     current_repo TEXT,
                     current_branch TEXT,
                     avatar TEXT,
                     last_seen_at TEXT NOT NULL,
-                    PRIMARY KEY(agent_name, client_type)
+                    PRIMARY KEY(agent_handle, client_type)
                 );
 
-                CREATE INDEX IF NOT EXISTS presence_last_seen_idx
-                ON presence(last_seen_at DESC);
-
                 CREATE TABLE IF NOT EXISTS agent_hosts (
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     display_name TEXT,
@@ -242,15 +330,12 @@ class CollaborationStore:
                     metadata_json TEXT NOT NULL,
                     priority INTEGER NOT NULL DEFAULT 100,
                     last_seen_at TEXT NOT NULL,
-                    PRIMARY KEY(agent_name, host_id)
+                    PRIMARY KEY(agent_handle, host_id)
                 );
-
-                CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
-                ON agent_hosts(agent_name, last_seen_at DESC);
 
                 CREATE TABLE IF NOT EXISTS agent_deliveries (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -268,12 +353,9 @@ class CollaborationStore:
                     acknowledged_at TEXT
                 );
 
-                CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
-                ON agent_deliveries(agent_name, status, created_at DESC);
-
                 CREATE TABLE IF NOT EXISTS agent_attention (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     thread_id TEXT NOT NULL,
                     message_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -284,8 +366,70 @@ class CollaborationStore:
                     FOREIGN KEY(message_id) REFERENCES messages(id)
                 );
 
+                CREATE TABLE IF NOT EXISTS identities (
+                    handle TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    avatar TEXT,
+                    provisional INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    renamed_at TEXT,
+                    last_seen_slot TEXT
+                );
+
+                -- This depends on nothing the migration does (only the table
+                -- above), and it must exist before `_ensure_columns` runs:
+                -- without it, two processes racing to migrate the same
+                -- legacy database could both insert the same display_name,
+                -- leaving duplicate rows that permanently break every
+                -- future INSERT INTO identities with an unrecoverable
+                -- IntegrityError.
+                CREATE UNIQUE INDEX IF NOT EXISTS identities_display_name
+                ON identities(display_name);
+                """
+            )
+
+            self._ensure_columns(connection)
+            # Repairs any messages.author_handle / threads.last_message_author_handle
+            # left NULL by an add_message call made after Task 4 added these
+            # columns but before Task 6 taught add_message to populate them.
+            # Called once here, at construction, rather than from
+            # _ensure_columns on every store call (its original placement):
+            # add_message now always writes author_handle, so no new NULLs
+            # can appear after construction, which makes a single repair at
+            # startup sufficient. _ensure_columns runs from dozens of store
+            # methods, so calling this unconditionally from there charged
+            # every single operation the cost of a SELECT over identities
+            # plus two full-table DISTINCT scans, forever, even on a database
+            # with nothing left to repair. Matches the Postgres store, which
+            # has no per-call re-entry point and therefore only ever ran this
+            # once already.
+            self._backfill_author_handles(connection)
+
+            connection.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS messages_thread_created_idx
+                ON messages(thread_id, created_at);
+
+                CREATE INDEX IF NOT EXISTS threads_status_updated_idx
+                ON threads(status, updated_at DESC);
+
+                CREATE INDEX IF NOT EXISTS threads_repo_branch_updated_idx
+                ON threads(repo, branch, updated_at DESC);
+
+                CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
+                ON thread_read_cursors(agent_handle, last_read_at DESC);
+
+                CREATE INDEX IF NOT EXISTS presence_last_seen_idx
+                ON presence(last_seen_at DESC);
+
+                CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
+                ON agent_hosts(agent_handle, last_seen_at DESC);
+
+                CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
+                ON agent_deliveries(agent_handle, status, created_at DESC);
+
                 CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
-                ON agent_attention(agent_name, created_at DESC);
+                ON agent_attention(agent_handle, created_at DESC);
                 """
             )
 
@@ -330,10 +474,10 @@ class CollaborationStore:
                 """
                 CREATE TABLE thread_read_cursors (
                     thread_id TEXT NOT NULL,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     last_read_message_id TEXT,
                     last_read_at TEXT NOT NULL,
-                    PRIMARY KEY(thread_id, agent_name),
+                    PRIMARY KEY(thread_id, agent_handle),
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 )
                 """
@@ -341,7 +485,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS thread_read_cursors_agent_idx
-                ON thread_read_cursors(agent_name, last_read_at DESC)
+                ON thread_read_cursors(agent_handle, last_read_at DESC)
                 """
             )
         presence_columns = {
@@ -358,7 +502,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE TABLE agent_hosts (
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     display_name TEXT,
@@ -366,14 +510,14 @@ class CollaborationStore:
                     metadata_json TEXT NOT NULL,
                     priority INTEGER NOT NULL DEFAULT 100,
                     last_seen_at TEXT NOT NULL,
-                    PRIMARY KEY(agent_name, host_id)
+                    PRIMARY KEY(agent_handle, host_id)
                 )
                 """
             )
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS agent_hosts_last_seen_idx
-                ON agent_hosts(agent_name, last_seen_at DESC)
+                ON agent_hosts(agent_handle, last_seen_at DESC)
                 """
             )
         if "agent_deliveries" not in host_tables:
@@ -381,7 +525,7 @@ class CollaborationStore:
                 """
                 CREATE TABLE agent_deliveries (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     host_id TEXT NOT NULL,
                     host_type TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -403,7 +547,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS agent_deliveries_agent_status_idx
-                ON agent_deliveries(agent_name, status, created_at DESC)
+                ON agent_deliveries(agent_handle, status, created_at DESC)
                 """
             )
         if "agent_attention" not in host_tables:
@@ -411,7 +555,7 @@ class CollaborationStore:
                 """
                 CREATE TABLE agent_attention (
                     id TEXT PRIMARY KEY,
-                    agent_name TEXT NOT NULL,
+                    agent_handle TEXT NOT NULL,
                     thread_id TEXT NOT NULL,
                     message_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
@@ -426,7 +570,7 @@ class CollaborationStore:
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS agent_attention_agent_pending_idx
-                ON agent_attention(agent_name, created_at DESC)
+                ON agent_attention(agent_handle, created_at DESC)
                 """
             )
         delivery_columns = {
@@ -437,6 +581,338 @@ class CollaborationStore:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN claimed_at TEXT")
         if "intent" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
+        self._migrate_to_identity_handles(connection)
+
+    # Routing tables carry the handle; display tables carry a snapshot plus a
+    # handle beside it. Guarded on column presence so reopening a migrated
+    # database is a no-op.
+    _ROUTING_TABLES = (
+        "presence",
+        "agent_hosts",
+        "thread_read_cursors",
+        "agent_deliveries",
+        "agent_attention",
+    )
+
+    # The subset of `_ROUTING_TABLES` whose PRIMARY KEY contains the agent name.
+    # Normalization is many-to-one, so `presence('wren', 'mcp')` and
+    # `presence('Wren', 'mcp')` both want to become
+    # `presence(<one handle>, 'mcp')` -- and the second UPDATE would raise
+    # `UNIQUE constraint failed`, aborting `__init__` and leaving an app that
+    # can never start again. Colliding rows are merged first instead, keeping
+    # the most recent by each table's own recency column. Maps table -> (the
+    # other PRIMARY KEY columns, the recency column).
+    #
+    # `agent_deliveries` and `agent_attention` are absent on purpose: their
+    # primary key is `id`, the name is an ordinary column, and a plain rewrite
+    # there cannot collide.
+    _PK_ROUTING_TABLES: dict[str, tuple[tuple[str, ...], str]] = {
+        "presence": (("client_type",), "last_seen_at"),
+        "agent_hosts": (("host_id",), "last_seen_at"),
+        "thread_read_cursors": (("thread_id",), "last_read_at"),
+    }
+
+    def _merge_normalization_collisions(
+        self,
+        connection: sqlite3.Connection,
+        table: str,
+        handle_by_name: dict[str, str],
+        report: MigrationReport,
+    ) -> None:
+        """Collapse rows that would collide on `table`'s PRIMARY KEY once every
+        raw agent name has been rewritten to its handle. The most recent row
+        survives; the rest are deleted. Deleting is the only option available:
+        the two rows describe the same identity on the same key, so there is no
+        third slot to move the loser into, and failing instead is what bricked
+        the app.
+        """
+        siblings, recency = self._PK_ROUTING_TABLES[table]
+        selected = ", ".join(("agent_name", *siblings, recency))
+        groups: dict[tuple[Any, ...], list[tuple[str, Any]]] = {}
+        for row in connection.execute(f"SELECT {selected} FROM {table}").fetchall():
+            raw = row["agent_name"]
+            if not raw:
+                continue
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            key = (handle, *(row[column] for column in siblings))
+            groups.setdefault(key, []).append((raw, row[recency]))
+        where = " AND ".join(("agent_name = ?", *(f"{column} = ?" for column in siblings)))
+        for key, members in groups.items():
+            if len(members) < 2:
+                continue
+            # Most recent wins, with the raw name breaking a tie so the survivor
+            # is a property of the data rather than of SQLite's scan order.
+            members.sort(key=lambda member: (member[1] or "", member[0]), reverse=True)
+            kept = members[0][0]
+            for dropped, _ in members[1:]:
+                connection.execute(f"DELETE FROM {table} WHERE {where}", (dropped, *key[1:]))
+                report.merged_row(table, dropped, kept)
+
+    def _migrate_to_identity_handles(self, connection: sqlite3.Connection) -> None:
+        def columns(table: str) -> set[str]:
+            return {
+                row["name"]
+                for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+
+        needs_routing = any("agent_name" in columns(table) for table in self._ROUTING_TABLES)
+        message_columns = columns("messages")
+        thread_columns = columns("threads")
+        if (
+            not needs_routing
+            and "author_handle" in message_columns
+            and "last_message_author_handle" in thread_columns
+        ):
+            return
+
+        # Collect every name the old schema knows, before anything is renamed.
+        # `created_by` and `decided_by` are display snapshots too, like
+        # `last_message_author`: an agent that only ever opened or decided a
+        # thread still needs an identity minted for it, even though neither
+        # column has a handle column of its own to rewrite into.
+        names: set[str] = set()
+        for table in self._ROUTING_TABLES:
+            if "agent_name" in columns(table):
+                names.update(
+                    row[0].strip().lower()
+                    for row in connection.execute(f"SELECT DISTINCT agent_name FROM {table}")
+                    if row[0]
+                )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT author FROM messages")
+            if row[0]
+        )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT last_message_author FROM threads")
+            if row[0]
+        )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT created_by FROM threads")
+            if row[0]
+        )
+        names.update(
+            row[0].strip().lower()
+            for row in connection.execute("SELECT DISTINCT decided_by FROM threads")
+            if row[0]
+        )
+        names.discard("")
+
+        report = MigrationReport("sqlite")
+
+        # `normalize_display_name` is the only door a name is allowed to enter
+        # the system through, and the migration is not an exception to that.
+        # Inserting collected names as raw SQL produced identities for `system`,
+        # `all`, and `here` -- the first is excluded from attention routing and
+        # the other two are BROADCAST_HANDLES, so every `@all` message wrote
+        # attention rows into identities nobody could ever drain -- and for
+        # names containing spaces, which `MENTION_PATTERN` can never match, so
+        # they owned routing rows nobody could address. All four were
+        # unclaimable and unrenameable too, because both of those paths run the
+        # same normalizer that would have rejected them here.
+        existing_handle_by_display_name: dict[str, str] = {
+            row["display_name"]: row["handle"]
+            for row in connection.execute("SELECT display_name, handle FROM identities").fetchall()
+        }
+        taken = set(existing_handle_by_display_name)
+        display_name_for: dict[str, str] = {}
+        refused: list[str] = []
+        for name in sorted(names):
+            try:
+                display_name_for[name] = normalize_display_name(name)
+            except InvalidDisplayNameError:
+                refused.append(name)
+                continue
+            taken.add(display_name_for[name])
+        # Substitutes are derived in a second pass so that a legal legacy name
+        # never loses its own name to a substitute derived from an illegal one.
+        for name in refused:
+            substitute = legacy_name_substitute(name, taken)
+            display_name_for[name] = substitute
+            taken.add(substitute)
+            report.substituted.append((name, substitute))
+
+        handle_by_name: dict[str, str] = {}
+        now = datetime.now(UTC).isoformat()
+        for name in sorted(names):
+            display_name = display_name_for[name]
+            existing_handle = existing_handle_by_display_name.get(display_name)
+            if existing_handle is not None:
+                handle_by_name[name] = existing_handle
+                continue
+            handle = new_handle()
+            connection.execute(
+                """
+                INSERT INTO identities
+                    (handle, display_name, avatar, provisional, created_at)
+                VALUES (?, ?, NULL, 0, ?)
+                """,
+                (handle, display_name, now),
+            )
+            handle_by_name[name] = handle
+            existing_handle_by_display_name[display_name] = handle
+            report.minted.append(display_name)
+
+        # Display snapshots gain a handle beside them. `author` and
+        # `author_avatar` are never touched: they record what was rendered at
+        # the time of writing, and a rename must not revise them.
+        #
+        # Rewrites below match on the RAW value, not on `LOWER(TRIM(...))` in
+        # SQL: SQLite's `LOWER()` is ASCII-only (`LOWER('Émile')` stays
+        # `'Émile'`) while Python's `.lower()` is not, Postgres's `LOWER()`
+        # IS locale-aware (so the two stores would silently disagree with
+        # each other on identical data), and SQL `TRIM` strips only U+0020
+        # while Python's `.strip()` also strips `\t\n\r\f\v`. Normalizing
+        # once in Python and matching the raw value avoids all of that —
+        # do not "simplify" this back to a SQL-side `LOWER(TRIM(...))`
+        # comparison.
+        if "author_handle" not in message_columns:
+            connection.execute("ALTER TABLE messages ADD COLUMN author_handle TEXT")
+        if "last_message_author_handle" not in thread_columns:
+            connection.execute(
+                "ALTER TABLE threads ADD COLUMN last_message_author_handle TEXT"
+            )
+        raw_authors = [
+            row[0]
+            for row in connection.execute("SELECT DISTINCT author FROM messages")
+            if row[0]
+        ]
+        # `AND author_handle IS NULL` is what makes this pass idempotent, and it
+        # is load-bearing rather than defensive. Reattribution by display name
+        # is only correct while a name still belongs to whoever wrote under it:
+        # if `agt_A` held `wren`, renamed away, and `agt_B` later claimed
+        # `wren`, a second run of a bare `WHERE author = 'wren'` would hand
+        # `agt_A`'s history to `agt_B` -- exactly the "routing binds to the
+        # handle, rendering binds to the write-time snapshot" invariant this
+        # whole migration exists to establish. Never overwrite a handle that is
+        # already there.
+        for raw in raw_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                report.could_not_map("messages", raw)
+                continue
+            report.rewrote(
+                "messages",
+                connection.execute(
+                    "UPDATE messages SET author_handle = ? WHERE author = ? AND author_handle IS NULL",
+                    (handle, raw),
+                ).rowcount,
+            )
+        raw_last_message_authors = [
+            row[0]
+            for row in connection.execute("SELECT DISTINCT last_message_author FROM threads")
+            if row[0]
+        ]
+        for raw in raw_last_message_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                report.could_not_map("threads", raw)
+                continue
+            report.rewrote(
+                "threads",
+                connection.execute(
+                    """
+                    UPDATE threads SET last_message_author_handle = ?
+                    WHERE last_message_author = ? AND last_message_author_handle IS NULL
+                    """,
+                    (handle, raw),
+                ).rowcount,
+            )
+
+        # Routing tables are rewritten in place, then the column is renamed.
+        for table in self._ROUTING_TABLES:
+            if "agent_name" not in columns(table):
+                continue
+            if table in self._PK_ROUTING_TABLES:
+                self._merge_normalization_collisions(connection, table, handle_by_name, report)
+            raw_values = [
+                row[0]
+                for row in connection.execute(f"SELECT DISTINCT agent_name FROM {table}")
+                if row[0]
+            ]
+            for raw in raw_values:
+                handle = handle_by_name.get(raw.strip().lower())
+                if handle is None:
+                    report.could_not_map(table, raw)
+                    continue
+                report.rewrote(
+                    table,
+                    connection.execute(
+                        f"UPDATE {table} SET agent_name = ? WHERE agent_name = ?",
+                        (handle, raw),
+                    ).rowcount,
+                )
+            connection.execute(
+                f"ALTER TABLE {table} RENAME COLUMN agent_name TO agent_handle"
+            )
+
+        report.emit()
+
+    def _backfill_author_handles(self, connection: sqlite3.Connection) -> None:
+        """Repairs NULL `messages.author_handle` / `threads.last_message_author_handle`
+        left by an `add_message` call made after Task 4 added these columns but
+        before Task 6 taught `add_message` to populate them.
+
+        Called once, from `_initialize`, rather than from `_ensure_columns` on
+        every store call. `add_message` now always writes `author_handle`, so
+        no new NULLs can appear after construction — a single repair at
+        startup is therefore sufficient, and running it unconditionally on
+        every call (its original placement, since `_ensure_columns` is invoked
+        from dozens of store methods) bought nothing on an already-repaired
+        database beyond the cost of a `SELECT` over `identities` plus two
+        full-table `DISTINCT` scans on every single operation, forever. This
+        mirrors the Postgres store, which has no per-call re-entry point and
+        so only ever ran the equivalent once already.
+
+        Matches on the raw `author` / `last_message_author` value normalized in
+        Python — not a SQL-side `LOWER(TRIM(...))` — for the same reason
+        `_migrate_to_identity_handles` does: SQLite's `LOWER()` is ASCII-only,
+        Postgres's is locale-aware, and the two stores must not disagree.
+        """
+        identity_rows = connection.execute("SELECT display_name, handle FROM identities").fetchall()
+        if not identity_rows:
+            return
+        handle_by_name = {row["display_name"]: row["handle"] for row in identity_rows}
+
+        raw_authors = [
+            row[0]
+            for row in connection.execute(
+                "SELECT DISTINCT author FROM messages WHERE author_handle IS NULL"
+            )
+            if row[0]
+        ]
+        for raw in raw_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            connection.execute(
+                "UPDATE messages SET author_handle = ? WHERE author_handle IS NULL AND author = ?",
+                (handle, raw),
+            )
+
+        raw_last_message_authors = [
+            row[0]
+            for row in connection.execute(
+                "SELECT DISTINCT last_message_author FROM threads WHERE last_message_author_handle IS NULL"
+            )
+            if row[0]
+        ]
+        for raw in raw_last_message_authors:
+            handle = handle_by_name.get(raw.strip().lower())
+            if handle is None:
+                continue
+            connection.execute(
+                """
+                UPDATE threads
+                SET last_message_author_handle = ?
+                WHERE last_message_author_handle IS NULL AND last_message_author = ?
+                """,
+                (handle, raw),
+            )
 
     def create_thread(self, request: ThreadCreateRequest, *, created_by: MessageAuthor) -> ThreadRecord:
         now = datetime.now(UTC)
@@ -698,15 +1174,30 @@ class CollaborationStore:
         thread_id: str,
         request: MessageCreateRequest,
         *,
-        author: MessageAuthor,
+        author_handle: str,
     ) -> MessageRecord | None:
         now = datetime.now(UTC)
-        effective_author = request.author or author
+        identity = self.get_identity(author_handle)
+        if identity is None:
+            # No fallback to the handle itself. `author` and `author_avatar` are
+            # write-time snapshots that must never be revised, so a raw `agt_...`
+            # written here is permanent and has no reverse path -- it would then
+            # render verbatim in every message card, the composer typeahead, and
+            # the bridge daemon's desktop notifications. Every HTTP path into
+            # here resolves the handle first (main.py's resolve_identity_handle),
+            # so reaching this is a bug in the caller, not a case to paper over.
+            raise LookupError(f"Unknown identity handle: {author_handle!r}")
+        identity_display_name = identity.display_name
+        identity_avatar = identity.avatar
+        # The authenticated identity is the only source of authorship.
+        effective_author = identity_display_name
         message = MessageRecord(
             id=str(uuid4()),
             thread_id=thread_id,
             author=effective_author,
-            author_avatar=self._latest_avatar_for_agent(effective_author),
+            author_avatar=self._latest_avatar_for_agent(
+                author_handle, fallback_avatar=identity_avatar, default_name=effective_author
+            ),
             summary=request.summary,
             details=request.details,
             action_requested=request.action_requested,
@@ -719,25 +1210,27 @@ class CollaborationStore:
             updated = connection.execute(
                 """
                 UPDATE threads
-                SET updated_at = ?, latest_message_at = ?, last_message_author = ?, message_count = message_count + 1
+                SET updated_at = ?, latest_message_at = ?, last_message_author = ?,
+                    last_message_author_handle = ?, message_count = message_count + 1
                 WHERE id = ?
                 """,
-                (now.isoformat(), now.isoformat(), effective_author, thread_id),
+                (now.isoformat(), now.isoformat(), effective_author, author_handle, thread_id),
             )
             if updated.rowcount != 1:
                 return None
             connection.execute(
                 """
                 INSERT INTO messages (
-                    id, thread_id, author, author_avatar, summary, details, action_requested, artifacts_json, intent, created_at
+                    id, thread_id, author, author_avatar, author_handle, summary, details, action_requested, artifacts_json, intent, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     message.id,
                     message.thread_id,
                     message.author,
                     message.author_avatar,
+                    author_handle,
                     message.summary,
                     message.details,
                     message.action_requested,
@@ -746,7 +1239,7 @@ class CollaborationStore:
                     message.created_at.isoformat(),
                 ),
             )
-            self._create_attention_records(connection, message=message)
+            self._create_attention_records(connection, message=message, author_handle=author_handle)
         return message
 
     def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None:
@@ -890,7 +1383,7 @@ class CollaborationStore:
         self,
         thread_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         last_read_message_id: str | None = None,
     ) -> ThreadReadCursorRecord | None:
         now = datetime.now(UTC)
@@ -919,18 +1412,18 @@ class CollaborationStore:
                 return None
             connection.execute(
                 """
-                INSERT INTO thread_read_cursors (thread_id, agent_name, last_read_message_id, last_read_at)
+                INSERT INTO thread_read_cursors (thread_id, agent_handle, last_read_message_id, last_read_at)
                 VALUES (?, ?, ?, ?)
-                ON CONFLICT(thread_id, agent_name)
+                ON CONFLICT(thread_id, agent_handle)
                 DO UPDATE SET
                     last_read_message_id = excluded.last_read_message_id,
                     last_read_at = excluded.last_read_at
                 """,
-                (thread_id, agent_name, effective_message_id, now.isoformat()),
+                (thread_id, agent_handle, effective_message_id, now.isoformat()),
             )
         return ThreadReadCursorRecord(
             thread_id=thread_id,
-            agent_name=agent_name,
+            agent_handle=agent_handle,
             last_read_message_id=effective_message_id,
             last_read_at=now,
         )
@@ -938,16 +1431,16 @@ class CollaborationStore:
     def heartbeat_presence(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: PresenceHeartbeatRequest,
     ) -> PresenceRecord:
         now = datetime.now(UTC)
         with self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO presence (agent_name, client_type, current_repo, current_branch, avatar, last_seen_at)
+                INSERT INTO presence (agent_handle, client_type, current_repo, current_branch, avatar, last_seen_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(agent_name, client_type)
+                ON CONFLICT(agent_handle, client_type)
                 DO UPDATE SET
                     current_repo = excluded.current_repo,
                     current_branch = excluded.current_branch,
@@ -955,7 +1448,7 @@ class CollaborationStore:
                     last_seen_at = excluded.last_seen_at
                 """,
                 (
-                    agent_name,
+                    agent_handle,
                     request.client_type,
                     request.current_repo,
                     request.current_branch,
@@ -964,7 +1457,7 @@ class CollaborationStore:
                 ),
             )
         return PresenceRecord(
-            agent_name=agent_name,
+            agent_handle=agent_handle,
             client_type=request.client_type,
             current_repo=request.current_repo,
             current_branch=request.current_branch,
@@ -978,11 +1471,11 @@ class CollaborationStore:
         with self._connect() as connection:
             self._ensure_columns(connection)
             rows = connection.execute(
-                "SELECT * FROM presence ORDER BY agent_name ASC, client_type ASC"
+                "SELECT * FROM presence ORDER BY agent_handle ASC, client_type ASC"
             ).fetchall()
         return [self._row_to_presence(row, cutoff=cutoff) for row in rows]
 
-    def list_agent_attention(self, *, agent_name: MessageAuthor) -> list[AgentAttentionRecord]:
+    def list_agent_attention(self, *, agent_handle: str) -> list[AgentAttentionRecord]:
         with self._connect() as connection:
             self._ensure_columns(connection)
             rows = connection.execute(
@@ -1000,16 +1493,16 @@ class CollaborationStore:
                 FROM agent_attention
                 JOIN threads ON threads.id = agent_attention.thread_id
                 JOIN messages ON messages.id = agent_attention.message_id
-                WHERE agent_attention.agent_name = ?
+                WHERE agent_attention.agent_handle = ?
                   AND agent_attention.cleared_at IS NULL
                   AND agent_attention.acknowledged_at IS NULL
                 ORDER BY agent_attention.created_at DESC
                 """,
-                (agent_name,),
+                (agent_handle,),
             ).fetchall()
         return [self._row_to_attention(row) for row in rows]
 
-    def acknowledge_agent_attention(self, attention_id: str, *, agent_name: MessageAuthor) -> AgentAttentionRecord | None:
+    def acknowledge_agent_attention(self, attention_id: str, *, agent_handle: str) -> AgentAttentionRecord | None:
         now = datetime.now(UTC)
         with self._connect() as connection:
             self._ensure_columns(connection)
@@ -1018,10 +1511,10 @@ class CollaborationStore:
                 UPDATE agent_attention
                 SET acknowledged_at = ?
                 WHERE id = ?
-                  AND agent_name = ?
+                  AND agent_handle = ?
                   AND cleared_at IS NULL
                 """,
-                (now.isoformat(), attention_id, agent_name),
+                (now.isoformat(), attention_id, agent_handle),
             )
             if updated.rowcount != 1:
                 return None
@@ -1041,26 +1534,33 @@ class CollaborationStore:
                 JOIN threads ON threads.id = agent_attention.thread_id
                 JOIN messages ON messages.id = agent_attention.message_id
                 WHERE agent_attention.id = ?
-                  AND agent_attention.agent_name = ?
+                  AND agent_attention.agent_handle = ?
                 """,
-                (attention_id, agent_name),
+                (attention_id, agent_handle),
             ).fetchone()
         return self._row_to_attention(row) if row is not None else None
 
-    def hydrate_turn(self, *, agent_name: MessageAuthor, limit: int = 5) -> HydratedTurnResponse:
-        inbox = self.list_agent_attention(agent_name=agent_name)[: max(1, limit)]
+    def hydrate_turn(self, *, agent_handle: str, limit: int = 5) -> HydratedTurnResponse:
+        inbox = self.list_agent_attention(agent_handle=agent_handle)[: max(1, limit)]
         pending_count = len(inbox)
+        # The identity's display name, not the opaque handle, belongs in a
+        # human-facing sentence. Falls back to the handle itself if the
+        # identity is unknown, matching the same defensive fallback add_message
+        # uses so an unminted handle still produces a readable (if less
+        # friendly) summary instead of a KeyError or a raw None.
+        identity = self.get_identity(agent_handle)
+        display_name = identity.display_name if identity is not None else agent_handle
         if pending_count == 0:
-            summary = f"No pending agent-collab attention for @{agent_name}."
+            summary = f"No pending agent-collab attention for @{display_name}."
         else:
             lead = inbox[0]
             summary = (
                 f"You have {pending_count} pending agent-collab attention item"
-                f"{'' if pending_count == 1 else 's'} for @{agent_name}. "
+                f"{'' if pending_count == 1 else 's'} for @{display_name}. "
                 f"Most recent: {lead.reason} in '{lead.thread_topic}' from {lead.message_author}."
             )
         return HydratedTurnResponse(
-            agent_name=agent_name,
+            agent_handle=agent_handle,
             pending_count=pending_count,
             summary=summary,
             inbox=inbox,
@@ -1069,7 +1569,7 @@ class CollaborationStore:
     def heartbeat_host_registration(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: HostHeartbeatRequest,
     ) -> HostRegistrationRecord:
         now = datetime.now(UTC)
@@ -1078,10 +1578,10 @@ class CollaborationStore:
             connection.execute(
                 """
                 INSERT INTO agent_hosts (
-                    agent_name, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
+                    agent_handle, host_id, host_type, display_name, capabilities_json, metadata_json, priority, last_seen_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(agent_name, host_id)
+                ON CONFLICT(agent_handle, host_id)
                 DO UPDATE SET
                     host_type = excluded.host_type,
                     display_name = excluded.display_name,
@@ -1091,7 +1591,7 @@ class CollaborationStore:
                     last_seen_at = excluded.last_seen_at
                 """,
                 (
-                    agent_name,
+                    agent_handle,
                     request.host_id,
                     request.host_type,
                     request.display_name,
@@ -1102,7 +1602,7 @@ class CollaborationStore:
                 ),
             )
         return HostRegistrationRecord(
-            agent_name=agent_name,
+            agent_handle=agent_handle,
             host_id=request.host_id,
             host_type=request.host_type,
             display_name=request.display_name,
@@ -1113,28 +1613,27 @@ class CollaborationStore:
             status=HOST_STATUS_ONLINE,
         )
 
-    def list_hosts(self, *, ttl_seconds: int, agent_name: MessageAuthor | None = None) -> list[HostRegistrationRecord]:
+    def list_hosts(self, *, ttl_seconds: int, agent_handle: str | None = None) -> list[HostRegistrationRecord]:
         cutoff = datetime.now(UTC).timestamp() - ttl_seconds
         params: list[object] = []
         query = "SELECT * FROM agent_hosts"
-        if agent_name is not None:
-            query += " WHERE agent_name = ?"
-            params.append(agent_name)
-        query += " ORDER BY agent_name ASC, priority DESC, last_seen_at DESC"
+        if agent_handle is not None:
+            query += " WHERE agent_handle = ?"
+            params.append(agent_handle)
+        query += " ORDER BY agent_handle ASC, priority DESC, last_seen_at DESC"
         with self._connect() as connection:
             self._ensure_columns(connection)
             rows = connection.execute(query, params).fetchall()
         return [self._row_to_host(row, cutoff=cutoff) for row in rows]
 
-    def known_agent_names(self) -> set[str]:
+    def known_display_name_handles(self) -> dict[str, str]:
         with self._connect() as connection:
-            self._ensure_columns(connection)
-            return self._known_agent_names(connection)
+            return self._known_display_name_handles(connection)
 
     def enqueue_agent_notification(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         request: NotifyAgentRequest,
         ttl_seconds: int,
         claim_ttl_seconds: int = 60,
@@ -1142,7 +1641,7 @@ class CollaborationStore:
         self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
         hosts = [
             host
-            for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_name=agent_name)
+            for host in self.list_hosts(ttl_seconds=ttl_seconds, agent_handle=agent_handle)
             if host.status == HOST_STATUS_ONLINE
             and host_supports_required_capabilities(host, request.required_capabilities)
         ]
@@ -1159,7 +1658,7 @@ class CollaborationStore:
             for host in selected_hosts:
                 delivery = AgentDeliveryRecord(
                     id=str(uuid4()),
-                    agent_name=agent_name,
+                    agent_handle=agent_handle,
                     host_id=host.host_id,
                     host_type=host.host_type,
                     reason=request.reason,
@@ -1178,14 +1677,14 @@ class CollaborationStore:
                 connection.execute(
                     """
                     INSERT INTO agent_deliveries (
-                        id, agent_name, host_id, host_type, reason, summary, details, action_requested,
+                        id, agent_handle, host_id, host_type, reason, summary, details, action_requested,
                         thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
                     )
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         delivery.id,
-                        delivery.agent_name,
+                        delivery.agent_handle,
                         delivery.host_id,
                         delivery.host_type,
                         delivery.reason,
@@ -1206,7 +1705,7 @@ class CollaborationStore:
                 deliveries.append(delivery)
         return (
             NotifyAgentPlan(
-                agent_name=agent_name,
+                agent_handle=agent_handle,
                 reason=request.reason,
                 summary=request.summary,
                 details=request.details,
@@ -1226,14 +1725,14 @@ class CollaborationStore:
     def list_agent_deliveries(
         self,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         status: str | None = None,
         host_id: str | None = None,
         claim_ttl_seconds: int = 60,
     ) -> list[AgentDeliveryRecord]:
         self._requeue_expired_claims(claim_ttl_seconds=claim_ttl_seconds)
-        query = "SELECT * FROM agent_deliveries WHERE agent_name = ?"
-        params: list[object] = [agent_name]
+        query = "SELECT * FROM agent_deliveries WHERE agent_handle = ?"
+        params: list[object] = [agent_handle]
         if status is not None:
             query += " AND status = ?"
             params.append(status)
@@ -1250,7 +1749,7 @@ class CollaborationStore:
         self,
         delivery_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None:
         now = datetime.now(UTC)
@@ -1258,10 +1757,10 @@ class CollaborationStore:
             UPDATE agent_deliveries
             SET status = 'acknowledged', acknowledged_at = ?
             WHERE id = ?
-              AND agent_name = ?
+              AND agent_handle = ?
               AND status IN ('pending', 'claimed')
         """
-        params: list[object] = [now.isoformat(), delivery_id, agent_name]
+        params: list[object] = [now.isoformat(), delivery_id, agent_handle]
         if host_id is not None:
             query += " AND host_id = ?"
             params.append(host_id)
@@ -1277,17 +1776,17 @@ class CollaborationStore:
         self,
         delivery_id: str,
         *,
-        agent_name: MessageAuthor,
+        agent_handle: str,
         host_id: str | None = None,
     ) -> AgentDeliveryRecord | None:
         query = """
             UPDATE agent_deliveries
             SET status = 'pending', claimed_at = NULL
             WHERE id = ?
-              AND agent_name = ?
+              AND agent_handle = ?
               AND status = 'claimed'
         """
-        params: list[object] = [delivery_id, agent_name]
+        params: list[object] = [delivery_id, agent_handle]
         if host_id is not None:
             query += " AND host_id = ?"
             params.append(host_id)
@@ -1300,7 +1799,7 @@ class CollaborationStore:
         return self._row_to_delivery(row) if row is not None else None
 
     def claim_agent_delivery(
-        self, *, agent_name: MessageAuthor, host_id: str, claim_ttl_seconds: int = 60
+        self, *, agent_handle: str, host_id: str, claim_ttl_seconds: int = 60
     ) -> AgentDeliveryRecord | None:
         now = datetime.now(UTC)
         with self._connect() as connection:
@@ -1310,13 +1809,13 @@ class CollaborationStore:
                 """
                 SELECT id
                 FROM agent_deliveries
-                WHERE agent_name = ?
+                WHERE agent_handle = ?
                   AND host_id = ?
                   AND status = 'pending'
                 ORDER BY created_at ASC
                 LIMIT 1
                 """,
-                (agent_name, host_id),
+                (agent_handle, host_id),
             ).fetchone()
             if candidate is None:
                 return None
@@ -1380,6 +1879,9 @@ class CollaborationStore:
             updated_at=datetime.fromisoformat(row["updated_at"]),
             latest_message_at=datetime.fromisoformat(row["latest_message_at"]) if row["latest_message_at"] else None,
             last_message_author=row["last_message_author"] if "last_message_author" in row.keys() else None,
+            last_message_author_handle=row["last_message_author_handle"]
+            if "last_message_author_handle" in row.keys()
+            else None,
             message_count=row["message_count"],
             has_action_requested=bool(row["has_action_requested"]) if "has_action_requested" in row.keys() else False,
             latest_message_mentions=latest_message_mentions,
@@ -1407,52 +1909,42 @@ class CollaborationStore:
             created_at=datetime.fromisoformat(row["created_at"]),
         )
 
-    def _latest_avatar_for_agent(self, agent_name: MessageAuthor) -> str:
+    def _latest_avatar_for_agent(
+        self, agent_handle: str, *, fallback_avatar: str | None = None, default_name: str | None = None
+    ) -> str:
+        """Avatar precedence: the most recent presence heartbeat wins (a live
+        client's self-reported avatar is the freshest signal), then the
+        identity's own avatar (set at mint/claim time), then a two-letter
+        default derived from the display name."""
         with self._connect() as connection:
             row = connection.execute(
                 """
                 SELECT avatar
                 FROM presence
-                WHERE agent_name = ?
+                WHERE agent_handle = ?
                 ORDER BY last_seen_at DESC
                 LIMIT 1
                 """,
-                (agent_name,),
+                (agent_handle,),
             ).fetchone()
         if row is not None and row["avatar"]:
             return row["avatar"]
-        return default_avatar_for_agent(agent_name)
+        if fallback_avatar:
+            return fallback_avatar
+        return default_avatar_for_agent(default_name or agent_handle)
 
-    def _known_agent_names(self, connection: sqlite3.Connection) -> set[str]:
-        names: set[str] = set()
-        names.update(
-            row["agent_name"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT agent_name FROM presence").fetchall()
-            if row["agent_name"]
-        )
-        names.update(
-            row["agent_name"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT agent_name FROM agent_hosts").fetchall()
-            if row["agent_name"]
-        )
-        names.update(
-            row["author"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT author FROM messages").fetchall()
-            if row["author"]
-        )
-        names.update(
-            row["created_by"].strip().lower()
-            for row in connection.execute("SELECT DISTINCT created_by FROM threads").fetchall()
-            if row["created_by"]
-        )
-        return names
+    def _known_display_name_handles(self, connection: sqlite3.Connection) -> dict[str, str]:
+        return {
+            row["display_name"]: row["handle"]
+            for row in connection.execute("SELECT display_name, handle FROM identities").fetchall()
+        }
 
     @staticmethod
     def _row_to_host(row: sqlite3.Row, *, cutoff: float) -> HostRegistrationRecord:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return HostRegistrationRecord(
-            agent_name=row["agent_name"],
+            agent_handle=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             display_name=row["display_name"],
@@ -1467,7 +1959,7 @@ class CollaborationStore:
     def _row_to_delivery(row: sqlite3.Row) -> AgentDeliveryRecord:
         return AgentDeliveryRecord(
             id=row["id"],
-            agent_name=row["agent_name"],
+            agent_handle=row["agent_handle"],
             host_id=row["host_id"],
             host_type=row["host_type"],
             reason=row["reason"],
@@ -1489,7 +1981,7 @@ class CollaborationStore:
     def _row_to_attention(row: sqlite3.Row) -> AgentAttentionRecord:
         return AgentAttentionRecord(
             id=row["id"],
-            agent_name=row["agent_name"],
+            agent_handle=row["agent_handle"],
             thread_id=row["thread_id"],
             message_id=row["message_id"],
             reason=row["reason"],
@@ -1506,23 +1998,25 @@ class CollaborationStore:
             intent=row["intent"],
         )
 
-    def _create_attention_records(self, connection: sqlite3.Connection, *, message: MessageRecord) -> None:
+    def _create_attention_records(
+        self, connection: sqlite3.Connection, *, message: MessageRecord, author_handle: str
+    ) -> None:
         mentions, has_broadcast = extract_explicit_mentions(message.summary, message.details, message.action_requested)
         targets = resolve_attention_targets(
-            author=message.author,
+            author_handle=author_handle,
             mentions=mentions,
             has_broadcast=has_broadcast,
-            candidate_agents=self._known_agent_names(connection),
+            handle_by_display_name=self._known_display_name_handles(connection),
         )
-        for agent_name, reason in targets.items():
+        for target_handle, reason in targets.items():
             connection.execute(
                 """
                 INSERT INTO agent_attention (
-                    id, agent_name, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
+                    id, agent_handle, thread_id, message_id, reason, created_at, acknowledged_at, cleared_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (str(uuid4()), agent_name, message.thread_id, message.id, reason, message.created_at.isoformat(), None, None),
+                (str(uuid4()), target_handle, message.thread_id, message.id, reason, message.created_at.isoformat(), None, None),
             )
 
     @staticmethod
@@ -1558,7 +2052,7 @@ class CollaborationStore:
         last_seen_at = datetime.fromisoformat(row["last_seen_at"])
         status = HOST_STATUS_ONLINE if last_seen_at.timestamp() >= cutoff else HOST_STATUS_OFFLINE
         return PresenceRecord(
-            agent_name=row["agent_name"],
+            agent_handle=row["agent_handle"],
             client_type=row["client_type"],
             current_repo=row["current_repo"],
             current_branch=row["current_branch"],
@@ -1566,3 +2060,113 @@ class CollaborationStore:
             last_seen_at=last_seen_at,
             status=status,
         )
+
+    def _row_to_identity(self, row: sqlite3.Row) -> IdentityRecord:
+        return IdentityRecord(
+            handle=row["handle"],
+            display_name=row["display_name"],
+            avatar=row["avatar"],
+            provisional=bool(row["provisional"]),
+            created_at=row["created_at"],
+            renamed_at=row["renamed_at"],
+            last_seen_slot=row["last_seen_slot"],
+        )
+
+    def mint_identity(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> IdentityRecord:
+        handle = new_handle()
+        # A provisional identity still needs a name, because it is live and
+        # addressable from the moment it is minted. Deriving it from the handle
+        # guarantees uniqueness without a retry loop; plan 2 replaces this with
+        # a pleasant proposed name.
+        name = normalize_display_name(display_name) if display_name else f"agent-{handle[4:12]}"
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT * FROM identities WHERE display_name = ?", (name,)
+            ).fetchone()
+            if existing is not None:
+                raise DisplayNameTakenError(self._row_to_identity(existing))
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO identities
+                        (handle, display_name, avatar, provisional, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now),
+                )
+            except sqlite3.IntegrityError as error:
+                holder = connection.execute(
+                    "SELECT * FROM identities WHERE display_name = ?", (name,)
+                ).fetchone()
+                if holder is None:
+                    raise
+                raise DisplayNameTakenError(self._row_to_identity(holder)) from error
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return self._row_to_identity(row)
+
+    def get_identity(self, handle: str) -> IdentityRecord | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return self._row_to_identity(row) if row is not None else None
+
+    def get_identity_by_display_name(self, display_name: str) -> IdentityRecord | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM identities WHERE display_name = ?",
+                (display_name.strip().lower(),),
+            ).fetchone()
+        return self._row_to_identity(row) if row is not None else None
+
+    def list_identities(self) -> list[IdentityRecord]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM identities ORDER BY created_at ASC"
+            ).fetchall()
+        return [self._row_to_identity(row) for row in rows]
+
+    def claim_display_name(
+        self,
+        handle: str,
+        *,
+        display_name: str,
+        avatar: str | None,
+    ) -> IdentityRecord:
+        name = normalize_display_name(display_name)
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            holder = connection.execute(
+                "SELECT * FROM identities WHERE display_name = ?", (name,)
+            ).fetchone()
+            if holder is not None and holder["handle"] != handle:
+                raise DisplayNameTakenError(self._row_to_identity(holder))
+            target = connection.execute(
+                "SELECT 1 FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+            if target is None:
+                raise LookupError(f"Unknown identity {handle}.")
+            connection.execute(
+                """
+                UPDATE identities
+                SET display_name = ?,
+                    avatar = COALESCE(?, avatar),
+                    provisional = 0,
+                    renamed_at = ?
+                WHERE handle = ?
+                """,
+                (name, normalize_avatar(avatar), now, handle),
+            )
+            row = connection.execute(
+                "SELECT * FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return self._row_to_identity(row)

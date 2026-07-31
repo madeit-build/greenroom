@@ -1,10 +1,11 @@
-import { AGENT_NAME, HEARTBEAT_SECONDS, HOST_ID } from "./config.js";
+import { HEARTBEAT_SECONDS } from "./config.js";
 import {
   ATTENTION_REASON_BROADCAST_MENTION,
   ATTENTION_REASON_TARGETED_MENTION,
   DELIVERY_STATUS_VALUES
 } from "./constants.js";
 import { apiFetch, authHeaders } from "./api.js";
+import { currentIdentity, hostId } from "./identity.js";
 import type { AgentDeliveryRecord, DeliveryActionPacket, ThreadDetail } from "./types.js";
 
 export function firstTemplateParam(value: string | string[]): string {
@@ -12,7 +13,7 @@ export function firstTemplateParam(value: string | string[]): string {
 }
 
 export function currentHostId(): string {
-  return HOST_ID;
+  return hostId();
 }
 
 export async function buildDeliveryActionPacketForHost(
@@ -52,7 +53,7 @@ export async function buildDeliveryActionPacket(
 }
 
 export async function fetchCurrentHostDeliveries(
-  agentName = AGENT_NAME,
+  agentName = currentIdentity().handle,
   status?: typeof DELIVERY_STATUS_VALUES[number]
 ): Promise<AgentDeliveryRecord[]> {
   const params = new URLSearchParams({
@@ -62,7 +63,7 @@ export async function fetchCurrentHostDeliveries(
     params.set("status", status);
   }
   return apiFetch<AgentDeliveryRecord[]>(
-    `/agents/${encodeURIComponent(agentName)}/deliveries?${params.toString()}`,
+    `/identities/${encodeURIComponent(agentName)}/deliveries?${params.toString()}`,
     { headers: authHeaders() }
   );
 }
@@ -70,7 +71,7 @@ export async function fetchCurrentHostDeliveries(
 export async function claimDeliveryForHost(agentName: string, hostId: string): Promise<AgentDeliveryRecord | null> {
   try {
     return await apiFetch<AgentDeliveryRecord>(
-      `/agents/${encodeURIComponent(agentName)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
+      `/identities/${encodeURIComponent(agentName)}/deliveries/claim?host_id=${encodeURIComponent(hostId)}`,
       {
         method: "POST",
         headers: authHeaders()
@@ -90,7 +91,7 @@ export async function acknowledgeDeliveryForHost(
   deliveryId: string
 ): Promise<AgentDeliveryRecord> {
   return apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(hostId)}`,
+    `/identities/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(hostId)}`,
     {
       method: "POST",
       headers: authHeaders()
@@ -104,7 +105,7 @@ export async function releaseDeliveryForHost(
   deliveryId: string
 ): Promise<AgentDeliveryRecord> {
   return apiFetch<AgentDeliveryRecord>(
-    `/agents/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(hostId)}`,
+    `/identities/${encodeURIComponent(agentName)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(hostId)}`,
     {
       method: "POST",
       headers: authHeaders()
@@ -138,7 +139,7 @@ export async function postVisibleAttentionMessageForDelivery(
     method: "POST",
     headers: {
       ...authHeaders(),
-      "X-Agent-Name": agentName
+      "X-Identity-Handle": agentName
     },
     body: JSON.stringify({
       summary,
@@ -151,7 +152,7 @@ export async function postVisibleAttentionMessageForDelivery(
 export function buildStatusPayload(health: { status: string }) {
   return {
     apiBaseUrl: process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127.0.0.1:8060",
-    agentName: AGENT_NAME,
+    agentName: currentIdentity().displayName,
     heartbeatSeconds: HEARTBEAT_SECONDS,
     health
   };

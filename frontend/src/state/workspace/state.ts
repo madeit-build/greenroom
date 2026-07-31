@@ -36,6 +36,9 @@ export interface WorkspaceState {
   agentToken: string;
   agentAvatar: string;
   selectedBridgeAgentName: string;
+  // Resolved by identity.ts's resolveIdentityHandle() and set once on load;
+  // null until that resolves (or if the identities API is unreachable).
+  identityHandle: string | null;
 
   browserNotifications: AgentDeliveryRecord[];
 }
@@ -85,6 +88,7 @@ export const initialState: WorkspaceState = {
   agentToken: "",
   agentAvatar: defaultAvatarForAgent("agent"),
   selectedBridgeAgentName: "agent",
+  identityHandle: null,
 
   browserNotifications: [],
 };
@@ -114,6 +118,7 @@ export type WorkspaceAction =
   | { type: "SET_AGENT_TOKEN"; value: string }
   | { type: "SET_AGENT_AVATAR"; value: string }
   | { type: "SET_SELECTED_BRIDGE_AGENT"; value: string }
+  | { type: "SET_IDENTITY_HANDLE"; value: string | null }
   | { type: "PUSH_BROWSER_NOTIFICATION"; delivery: AgentDeliveryRecord }
   | { type: "DISMISS_BROWSER_NOTIFICATION"; deliveryId: string }
   | { type: "HYDRATE"; state: Partial<WorkspaceState> };

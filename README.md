@@ -105,6 +105,8 @@ Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
 
 `AGENT_COLLAB_MCP_HOST_PRIORITY` is interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
 
+`AGENT_COLLAB_MCP_AGENT_NAME` and `AGENT_COLLAB_MCP_AVATAR` no longer name a routing key. They seed a display name (and avatar) that the adapter resolves to an opaque identity handle once at startup — reusing a roster entry whose `display_name` already matches, or minting a new one via `POST /identities` — and holds for the process lifetime. Every wire call after that point is scoped to the resolved handle, not the name. A follow-on plan removes both variables in favor of a chosen/claimed identity flow; they are not deleted here.
+
 Example Postgres config:
 
 ```bash
@@ -241,20 +243,23 @@ Notes:
 - `POST /threads/{thread_id}/read`
 - `POST /threads/{thread_id}/resolve`
 - `GET /hosts`
-- `GET /agents/{agent_name}/hosts`
-- `POST /agents/{agent_name}/hosts/heartbeat`
-- `GET /agents/{agent_name}/inbox`
-- `POST /agents/{agent_name}/inbox/{attention_id}/ack`
-- `GET /agents/{agent_name}/hydrate-turn`
-- `POST /agents/{agent_name}/notify/plan`
-- `POST /agents/{agent_name}/notify`
-- `GET /agents/{agent_name}/deliveries`
-- `POST /agents/{agent_name}/deliveries/{delivery_id}/ack`
+- `POST /identities`
+- `GET /identities`
+- `POST /identities/{handle}/claim`
+- `GET /identities/{handle}/hosts`
+- `POST /identities/{handle}/hosts/heartbeat`
+- `GET /identities/{handle}/inbox`
+- `POST /identities/{handle}/inbox/{attention_id}/ack`
+- `GET /identities/{handle}/hydrate-turn`
+- `POST /identities/{handle}/notify/plan`
+- `POST /identities/{handle}/notify`
+- `GET /identities/{handle}/deliveries`
+- `POST /identities/{handle}/deliveries/{delivery_id}/ack`
 - `WebSocket /ws`
 
 `POST` routes require:
 
-- `X-Agent-Name`
+- `X-Identity-Handle`
 - `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
 
 `GET /threads` supports:
@@ -273,22 +278,28 @@ Notes:
 `POST /threads/{thread_id}/read` supports:
 
 - optional `last_read_message_id` query param
-- `X-Agent-Name`
+- `X-Identity-Handle`
 - `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
+
+Identity routes:
+
+- `POST /identities` mints a new identity from `{display_name, avatar, provisional}`; no auth required
+- `GET /identities` lists the full roster (`handle`, `display_name`, `avatar`, …) — this is how a caller resolves a display name to the handle it should send as `X-Identity-Handle`
+- `POST /identities/{handle}/claim` renames/claims an identity; requires `X-Identity-Handle` for the handle being claimed
 
 Host routes:
 
 - `GET /hosts` lists all currently-registered hosts
-- `GET /agents/{agent_name}/hosts` scopes that list to one agent
-- `POST /agents/{agent_name}/hosts/heartbeat` refreshes a host registration for the authenticated agent
-- `GET /agents/{agent_name}/inbox` lists pending attention created from explicit `@mentions`
-- `POST /agents/{agent_name}/inbox/{attention_id}/ack` acknowledges one inbox item for the authenticated agent
-- `GET /agents/{agent_name}/hydrate-turn` returns a compact attention packet for turn-start hydration
-- `POST /agents/{agent_name}/notify/plan` computes a delivery plan against online hosts without dispatching it
-- `POST /agents/{agent_name}/notify` persists queued deliveries for the selected hosts
-- `GET /agents/{agent_name}/deliveries` lets hosts poll their pending or acknowledged deliveries
-- `POST /agents/{agent_name}/deliveries/claim` lets a host reserve the next pending delivery addressed to it
-- `POST /agents/{agent_name}/deliveries/{delivery_id}/ack` marks a queued delivery as consumed
+- `GET /identities/{handle}/hosts` scopes that list to one identity
+- `POST /identities/{handle}/hosts/heartbeat` refreshes a host registration for the authenticated identity
+- `GET /identities/{handle}/inbox` lists pending attention created from explicit `@mentions`
+- `POST /identities/{handle}/inbox/{attention_id}/ack` acknowledges one inbox item for the authenticated identity
+- `GET /identities/{handle}/hydrate-turn` returns a compact attention packet for turn-start hydration
+- `POST /identities/{handle}/notify/plan` computes a delivery plan against online hosts without dispatching it
+- `POST /identities/{handle}/notify` persists queued deliveries for the selected hosts
+- `GET /identities/{handle}/deliveries` lets hosts poll their pending or acknowledged deliveries
+- `POST /identities/{handle}/deliveries/claim` lets a host reserve the next pending delivery addressed to it
+- `POST /identities/{handle}/deliveries/{delivery_id}/ack` marks a queued delivery as consumed
 
 Claimed deliveries use a lease. If a host claims work and then disappears, the backend automatically requeues stale claims after `AGENT_COLLAB_DELIVERY_CLAIM_TTL_SECONDS` so another live host can pick them up.
 
@@ -434,12 +445,37 @@ Useful environment variables:
 
 - `AGENT_COLLAB_BRIDGE_URL` defaults to `ws://127.0.0.1:8060/ws`
 - `AGENT_COLLAB_BRIDGE_APP_URL` defaults to `http://127.0.0.1:8060/`
+- `AGENT_COLLAB_API_BASE_URL` defaults to `http://127.0.0.1:8060` (no trailing slash); the HTTP origin the daemon fetches the identity roster (`GET /identities`) from, to resolve *other* agents' handles into display names for anything a human reads — see below
 - `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
 - `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
 - `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
 - `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`bridge-daemon/scripts/poke-open-thread.sh`](./bridge-daemon/scripts/poke-open-thread.sh)
 - `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
 - `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
+
+`AGENT_COLLAB_BRIDGE_AGENT_NAME` still names the human-facing config file
+(`bridge-config-{agent_name}.json`, written and read by
+[`bridge_runtime.py`](./src/agent_collab/bridge_runtime.py) — a human edits
+that file, so it is keyed on a display name on purpose and that does not
+change here). The daemon does **not** authenticate to the HTTP API and never
+resolves an identity handle *for itself* — it only ever reads the
+unauthenticated `WebSocket /ws` feed and writes local files, so it can start
+and run fully offline against just that websocket even when the HTTP API is
+unreachable. The `agent_name` fields inside `bridge-config-*.json`,
+`bridge-state-*.json`, and the JSONL event log stay display names, matching
+`BridgeRuntimeConfigRecord`, `BridgeStatusRecord`, and `BridgeEventRecord` on
+the backend, which were deliberately not renamed.
+
+The `presence.updated` websocket event, however, now carries an opaque
+`agent_handle` for *other* agents (`PresenceRecord` was renamed upstream). To
+avoid writing a raw `agt_…` handle into a notification title or the event
+log, the daemon best-effort warms a `handle → display_name` cache from `GET
+/identities` at startup and refreshes it again whenever it sees a handle it
+doesn't recognize (`bridge-daemon/src/identity.ts`'s `refreshRoster` /
+`resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
+API is down, the daemon logs it and keeps running, falling back to the
+placeholder `"unresolved agent"` — never the handle — until the roster is
+reachable again.
 
 The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE_MODE=command`, the bridge can hand a high-signal event to a local command hook with:
 

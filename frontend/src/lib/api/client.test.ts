@@ -9,10 +9,12 @@ describe("apiFetch", () => {
       new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const result = await apiFetch<{ ok: boolean }>("/threads", { identity: { name: "wren", token: "t" } });
+    const result = await apiFetch<{ ok: boolean }>("/threads", {
+      identity: { handle: "agt_1111111111111111", token: "t" },
+    });
     expect(result).toEqual({ ok: true });
     const headers = new Headers(fetchMock.mock.calls[0][1].headers);
-    expect(headers.get("X-Agent-Name")).toBe("wren");
+    expect(headers.get("X-Identity-Handle")).toBe("agt_1111111111111111");
     expect(headers.get("X-Agent-Token")).toBe("t");
   });
 

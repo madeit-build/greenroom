@@ -1,9 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
 import { DELIVERY_STATUS_VALUES, MESSAGE_INTENT_DESCRIPTION, MESSAGE_INTENT_VALUES } from "./constants.js";
 import { buildDeliveryActionPacket, currentHostId, fetchCurrentHostDeliveries } from "./helpers.js";
+import { currentIdentity } from "./identity.js";
 import type {
   AgentDeliveryRecord,
   HostContractRecord,
@@ -57,8 +57,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName }) => {
-      const suffix = agentName ? `?agent_name=${encodeURIComponent(agentName)}` : "";
-      const path = agentName ? `/agents/${encodeURIComponent(agentName)}/hosts` : `/hosts${suffix}`;
+      // `/hosts` takes no query string: scoping to one agent is the
+      // `/identities/{handle}/hosts` route, not a filter parameter.
+      const path = agentName ? `/identities/${encodeURIComponent(agentName)}/hosts` : "/hosts";
       const hosts = await apiFetch<HostRegistrationRecord[]>(path);
       return {
         content: [{ type: "text", text: JSON.stringify(hosts) }],
@@ -82,7 +83,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ hostId, hostType, displayName, capabilities, metadata, priority }) => {
-      const host = await apiFetch<HostRegistrationRecord>(`/agents/${encodeURIComponent(AGENT_NAME)}/hosts/heartbeat`, {
+      const host = await apiFetch<HostRegistrationRecord>(`/identities/${encodeURIComponent(currentIdentity().handle)}/hosts/heartbeat`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -121,7 +122,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, intent, fanout }) => {
-      const plan = await apiFetch<NotifyAgentPlan>(`/agents/${encodeURIComponent(agentName)}/notify/plan`, {
+      const plan = await apiFetch<NotifyAgentPlan>(`/identities/${encodeURIComponent(agentName)}/notify/plan`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -164,7 +165,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName, reason, summary, details, actionRequested, threadId, messageId, threadUrl, requiredCapabilities, intent, fanout }) => {
-      const result = await apiFetch<NotifyAgentResult>(`/agents/${encodeURIComponent(agentName)}/notify`, {
+      const result = await apiFetch<NotifyAgentResult>(`/identities/${encodeURIComponent(agentName)}/notify`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -199,13 +200,13 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName, status, hostId }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const params = new URLSearchParams();
       if (status) params.set("status", status);
       if (hostId) params.set("host_id", hostId);
       const suffix = params.toString() ? `?${params.toString()}` : "";
       const deliveries = await apiFetch<AgentDeliveryRecord[]>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries${suffix}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries${suffix}`,
         { headers: authHeaders() }
       );
       return {
@@ -226,12 +227,12 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName, status }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const deliveries = await fetchCurrentHostDeliveries(effectiveAgent, status);
       return {
         content: [{ type: "text", text: JSON.stringify(deliveries) }],
         structuredContent: {
-          agentName: effectiveAgent,
+          agentHandle: effectiveAgent,
           hostId: currentHostId(),
           deliveries
         }
@@ -250,10 +251,10 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ hostId, agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const effectiveHostId = hostId ?? currentHostId();
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(effectiveHostId)}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(effectiveHostId)}`,
         {
           method: "POST",
           headers: authHeaders()
@@ -276,9 +277,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
         {
           method: "POST",
           headers: authHeaders()
@@ -304,9 +305,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/claim?host_id=${encodeURIComponent(currentHostId())}`,
         {
           method: "POST",
           headers: authHeaders()
@@ -332,10 +333,10 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ deliveryId, hostId, agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const suffix = hostId ? `?host_id=${encodeURIComponent(hostId)}` : "";
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/ack${suffix}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/ack${suffix}`,
         {
           method: "POST",
           headers: authHeaders()
@@ -359,9 +360,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ deliveryId, agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentHostId())}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/ack?host_id=${encodeURIComponent(currentHostId())}`,
         {
           method: "POST",
           headers: authHeaders()
@@ -389,10 +390,10 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ deliveryId, hostId, agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const suffix = hostId ? `?host_id=${encodeURIComponent(hostId)}` : "";
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/release${suffix}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/release${suffix}`,
         {
           method: "POST",
           headers: authHeaders()
@@ -416,9 +417,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ deliveryId, agentName }) => {
-      const effectiveAgent = agentName ?? AGENT_NAME;
+      const effectiveAgent = agentName ?? currentIdentity().handle;
       const delivery = await apiFetch<AgentDeliveryRecord>(
-        `/agents/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentHostId())}`,
+        `/identities/${encodeURIComponent(effectiveAgent)}/deliveries/${encodeURIComponent(deliveryId)}/release?host_id=${encodeURIComponent(currentHostId())}`,
         {
           method: "POST",
           headers: authHeaders()

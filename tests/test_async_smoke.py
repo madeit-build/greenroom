@@ -2,13 +2,23 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+import agent_collab.main as main_module
 from agent_collab.main import app
+from agent_collab.store import CollaborationStore
 
 
 def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
+    app.dependency_overrides = {}
+    main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
+    main_module.BRIDGE_DATA_DIR = tmp_path
     client = TestClient(app)
-    dex_headers = {"X-Agent-Name": "dex"}
-    wren_headers = {"X-Agent-Name": "wren"}
+
+    # X-Identity-Handle carries a handle the server issued, never a name the
+    # caller picked: every write route resolves it and 404s an unknown one.
+    dex = client.post("/identities", json={"display_name": "dex"}).json()["handle"]
+    wren = client.post("/identities", json={"display_name": "wren"}).json()["handle"]
+    dex_headers = {"X-Identity-Handle": dex}
+    wren_headers = {"X-Identity-Handle": wren}
 
     thread_response = client.post(
         "/threads",
@@ -22,7 +32,7 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
     thread_id = thread_response.json()["id"]
 
     host_response = client.post(
-        "/agents/dex/hosts/heartbeat",
+        f"/identities/{dex}/hosts/heartbeat",
         json={
             "host_id": "browser-local",
             "host_type": "browser",
@@ -42,7 +52,7 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
         websocket.send_text("ready")
 
         notify_response = client.post(
-            "/agents/dex/notify",
+            f"/identities/{dex}/notify",
             json={
                 "reason": "targeted-mention",
                 "summary": "Need Dex to notice this thread.",

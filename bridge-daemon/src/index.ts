@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import { loadConfig } from "./config.js";
 import { appendEventLog } from "./event-log.js";
 import { deriveSignal } from "./heuristics.js";
+import { UNRESOLVED_DISPLAY_NAME, refreshRoster, resolveDisplayName, warmRosterCache } from "./identity.js";
 import { notify } from "./notifier.js";
 import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
@@ -113,7 +114,18 @@ async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
     return;
   }
 
-  const derived = deriveSignal(payload, config.agentName, config.directMentionNames);
+  if (payload.type === "presence.updated" && resolveDisplayName(payload.presence.agent_handle) === UNRESOLVED_DISPLAY_NAME) {
+    // Best-effort: a new identity may have minted after startup. Refresh once
+    // so this (or at least the next) presence title resolves to a name
+    // instead of falling back to the placeholder.
+    try {
+      await refreshRoster(config.apiBaseUrl);
+    } catch (error) {
+      console.error("[bridge] failed to refresh identity roster", error);
+    }
+  }
+
+  const derived = deriveSignal(payload, config.agentName, config.directMentionNames, resolveDisplayName);
   if (processedEventKeys.has(derived.eventKey)) {
     return;
   }
@@ -229,4 +241,16 @@ function connect(): void {
   });
 }
 
-connect();
+async function main(): Promise<void> {
+  const config = loadConfig();
+  // Best-effort only: warmRosterCache() never rejects, so an unreachable
+  // HTTP API cannot stop the daemon from connecting to the websocket feed,
+  // which is the only thing it actually depends on to function.
+  await warmRosterCache(config.apiBaseUrl);
+  connect();
+}
+
+main().catch((error) => {
+  console.error("[bridge] unexpected startup error", error);
+  process.exit(1);
+});

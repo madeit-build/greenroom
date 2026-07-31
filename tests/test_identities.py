@@ -1,0 +1,440 @@
+import sqlite3
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+import agent_collab.main as main_module
+from agent_collab.identity import InvalidDisplayNameError
+from agent_collab.main import app
+from agent_collab.store import CollaborationStore, DisplayNameTakenError
+
+
+def build_store(tmp_path: Path) -> CollaborationStore:
+    return CollaborationStore(tmp_path / "agent-collab.sqlite3")
+
+
+def test_minting_without_a_name_produces_a_provisional_identity(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(provisional=True)
+    assert identity.handle.startswith("agt_")
+    assert identity.provisional is True
+    assert identity.display_name
+
+
+def test_minting_with_a_name_holds_that_name(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="Wren", avatar="🪡")
+    assert identity.display_name == "wren"
+    assert identity.avatar == "🪡"
+    assert identity.provisional is False
+    assert store.get_identity_by_display_name("wren").handle == identity.handle
+
+
+def test_a_second_identity_cannot_hold_a_taken_name(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    first = store.mint_identity(display_name="wren")
+    second = store.mint_identity(provisional=True)
+    with pytest.raises(DisplayNameTakenError) as excinfo:
+        store.claim_display_name(second.handle, display_name="wren", avatar=None)
+    assert excinfo.value.holder.handle == first.handle
+
+
+def test_claiming_your_own_name_is_a_no_op(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren", avatar="🪡")
+    again = store.claim_display_name(identity.handle, display_name="wren", avatar="🪡")
+    assert again.handle == identity.handle
+    assert again.display_name == "wren"
+
+
+def test_claiming_a_free_name_renames_in_place_and_keeps_the_handle(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(display_name="wren", avatar="🪡")
+    renamed = store.claim_display_name(identity.handle, display_name="mira", avatar="🔍")
+    assert renamed.handle == identity.handle
+    assert renamed.display_name == "mira"
+    assert renamed.avatar == "🔍"
+    assert renamed.provisional is False
+    assert renamed.renamed_at is not None
+    assert store.get_identity_by_display_name("wren") is None
+
+
+def test_claiming_clears_the_provisional_flag(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(provisional=True)
+    claimed = store.claim_display_name(identity.handle, display_name="wren", avatar="🪡")
+    assert claimed.provisional is False
+
+
+def test_an_unmentionable_name_is_refused(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity = store.mint_identity(provisional=True)
+    with pytest.raises(InvalidDisplayNameError):
+        store.claim_display_name(identity.handle, display_name="wren!", avatar=None)
+
+
+def test_list_identities_returns_everything_minted(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    store.mint_identity(display_name="wren")
+    store.mint_identity(display_name="dex")
+    assert {identity.display_name for identity in store.list_identities()} == {"wren", "dex"}
+
+
+def test_claiming_against_an_unknown_handle_raises(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    with pytest.raises(LookupError):
+        store.claim_display_name("agt_0000000000000000", display_name="wren", avatar=None)
+
+
+def test_a_concurrent_mint_of_one_name_raises_display_name_taken(tmp_path: Path) -> None:
+    """The unique index, not the pre-check, is what arbitrates. Simulate the
+    race by inserting the row behind the pre-check's back."""
+    store = build_store(tmp_path)
+    first = store.mint_identity(display_name="wren")
+
+    with pytest.raises(DisplayNameTakenError) as excinfo:
+        store.mint_identity(display_name="wren")
+    assert excinfo.value.holder.handle == first.handle
+
+
+def test_mint_identity_raises_display_name_taken_when_precheck_misses_the_race(
+    tmp_path: Path,
+) -> None:
+    """Directly exercises the except sqlite3.IntegrityError branch in
+    mint_identity: the pre-check SELECT is faked to report the name as free
+    (simulating a concurrent winner slipping in between the check and the
+    INSERT), so the only thing that can catch the collision is the unique
+    index raising IntegrityError on INSERT.
+
+    sqlite3.Connection is a C-level immutable type, so its `execute` method
+    cannot be monkeypatched directly (attribute assignment raises TypeError).
+    Instead we swap in a Connection subclass via sqlite3.connect's `factory`
+    argument, which sqlite3 fully supports."""
+    store = build_store(tmp_path)
+    first = store.mint_identity(display_name="wren")
+
+    precheck_calls = {"count": 0}
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            is_precheck = sql.strip().startswith(
+                "SELECT * FROM identities WHERE display_name = ?"
+            )
+            if is_precheck and precheck_calls["count"] == 0:
+                precheck_calls["count"] += 1
+
+                class _EmptyCursor:
+                    @staticmethod
+                    def fetchone():
+                        return None
+
+                return _EmptyCursor()
+            return super().execute(sql, parameters)
+
+    original_connect = sqlite3.connect
+
+    def fake_connect(database, *args, **kwargs):
+        return original_connect(database, *args, factory=RacingConnection, **kwargs)
+
+    with patch("sqlite3.connect", fake_connect):
+        with pytest.raises(DisplayNameTakenError) as excinfo:
+            store.mint_identity(display_name="wren")
+    assert excinfo.value.holder.handle == first.handle
+
+
+def test_a_noncollision_integrity_error_still_propagates(tmp_path: Path) -> None:
+    """If INSERT fails for a reason other than a display_name collision, the
+    except branch must not disguise it as a DisplayNameTakenError."""
+    store = build_store(tmp_path)
+
+    class FailingInsertConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if sql.strip().startswith("INSERT INTO identities"):
+                raise sqlite3.IntegrityError("simulated non-collision failure")
+            return super().execute(sql, parameters)
+
+    original_connect = sqlite3.connect
+
+    def fake_connect(database, *args, **kwargs):
+        return original_connect(database, *args, factory=FailingInsertConnection, **kwargs)
+
+    with patch("sqlite3.connect", fake_connect):
+        with pytest.raises(sqlite3.IntegrityError):
+            store.mint_identity(display_name="someone-new")
+
+
+# The tests above exercise CollaborationStore directly. The ones below go
+# through the actual HTTP routes (POST /identities, GET /identities,
+# POST /identities/{handle}/claim) instead of calling the store methods they
+# wrap, so a routing mistake -- a wrong path, a missing Depends, a status
+# code mapped to the wrong exception -- shows up here even though the store
+# layer itself is already covered above.
+
+
+def build_client(tmp_path: Path) -> TestClient:
+    app.dependency_overrides = {}
+    main_module.store = CollaborationStore(tmp_path / "agent-collab.sqlite3")
+    main_module.BRIDGE_DATA_DIR = tmp_path
+    return TestClient(app)
+
+
+def test_minting_an_identity_over_http(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    response = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["handle"].startswith("agt_")
+    assert body["display_name"] == "wren"
+
+
+def test_listing_the_roster(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    client.post("/identities", json={"display_name": "wren"})
+    client.post("/identities", json={"display_name": "dex"})
+    names = {row["display_name"] for row in client.get("/identities").json()}
+    assert names == {"wren", "dex"}
+
+
+def test_claiming_a_held_name_is_refused_without_leaking_the_holders_handle(
+    tmp_path: Path,
+) -> None:
+    """A 409 has to say the name is taken. It must not say *who* by: the detail
+    is rendered to whoever asked, and another identity's handle is a routing key
+    that means nothing to them.
+    """
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    other = client.post("/identities", json={"display_name": "dex"}).json()
+    response = client.post(
+        f"/identities/{other['handle']}/claim",
+        json={"display_name": "wren"},
+        headers={"X-Identity-Handle": other["handle"]},
+    )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert "wren" in detail
+    assert wren["handle"] not in detail
+    assert "agt_" not in detail
+
+
+def test_an_unmentionable_name_is_refused_with_the_grammar(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren"}).json()
+    response = client.post(
+        f"/identities/{identity['handle']}/claim",
+        json={"display_name": "wren!"},
+        headers={"X-Identity-Handle": identity["handle"]},
+    )
+    assert response.status_code == 400
+    assert "mentioned" in response.json()["detail"]
+
+
+def test_a_message_is_signed_with_the_name_held_at_the_time(tmp_path: Path) -> None:
+    """The property the column split exists for. Do not delete this test."""
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
+    headers = {"X-Identity-Handle": identity["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "Said a thing", "details": "Said a thing.", "artifacts": []},
+        headers=headers,
+    )
+
+    client.post(
+        f"/identities/{identity['handle']}/claim",
+        json={"display_name": "mira", "avatar": "🔍"},
+        headers=headers,
+    )
+
+    detail = client.get(f"/threads/{thread['id']}").json()
+    assert detail["messages"][0]["author"] == "wren"
+    assert detail["messages"][0]["author_avatar"] == "🪡"
+
+
+def test_a_thread_reports_both_the_author_handle_and_the_display_snapshot(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
+    headers = {"X-Identity-Handle": identity["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "Said a thing", "details": "Some detail.", "artifacts": []},
+        headers=headers,
+    )
+
+    listed = client.get("/threads").json()
+    record = next(row for row in listed if row["id"] == thread["id"])
+    assert record["last_message_author_handle"] == identity["handle"]
+    assert record["last_message_author"] == "wren"
+
+
+def test_a_thread_last_author_handle_survives_a_rename(tmp_path: Path) -> None:
+    """The property the handle/display-name split exists for: a thread's
+    last-author handle must keep pointing at the same identity even after
+    that identity renames, while the display-name snapshot stays frozen at
+    whatever name was held when the message was posted."""
+    client = build_client(tmp_path)
+    identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
+    headers = {"X-Identity-Handle": identity["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "Said a thing", "details": "Some detail.", "artifacts": []},
+        headers=headers,
+    )
+
+    client.post(
+        f"/identities/{identity['handle']}/claim",
+        json={"display_name": "mira", "avatar": "🔍"},
+        headers=headers,
+    )
+
+    listed = client.get("/threads").json()
+    record = next(row for row in listed if row["id"] == thread["id"])
+    assert record["last_message_author_handle"] == identity["handle"]
+    assert record["last_message_author"] == "wren"
+
+
+def test_a_rename_carries_the_inbox(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    dex = client.post("/identities", json={"display_name": "dex"}).json()
+    wren_headers = {"X-Identity-Handle": wren["handle"]}
+    dex_headers = {"X-Identity-Handle": dex["handle"]}
+
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"},
+        headers=dex_headers,
+    ).json()
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "hey @wren", "details": "hey @wren, take a look.", "artifacts": []},
+        headers=dex_headers,
+    )
+    assert len(client.get(f"/identities/{wren['handle']}/inbox", headers=wren_headers).json()) == 1
+
+    client.post(
+        f"/identities/{wren['handle']}/claim",
+        json={"display_name": "mira"},
+        headers=wren_headers,
+    )
+    assert len(client.get(f"/identities/{wren['handle']}/inbox", headers=wren_headers).json()) == 1
+
+
+# --- X-Identity-Handle is a server-issued handle, and the server checks. Until
+# it did, an unminted handle reached the write paths and their display-name
+# fallbacks turned it into permanent snapshot data with no reverse path, and a
+# display name sent in the header authored messages under a name the sender did
+# not hold.
+
+UNMINTED_HANDLE = "agt_deadbeefdeadbeef"
+
+
+def test_an_unminted_handle_is_refused_before_it_can_write(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+
+    response = client.post(
+        "/threads",
+        json={"topic": "T", "summary": "S"},
+        headers={"X-Identity-Handle": UNMINTED_HANDLE},
+    )
+
+    assert response.status_code == 404
+    # And nothing was written under it. `threads.created_by` is a snapshot: a
+    # raw handle landing there could never be corrected.
+    assert client.get("/threads").json() == []
+
+
+def test_a_display_name_in_the_handle_header_is_refused(tmp_path: Path) -> None:
+    """Sending `X-Identity-Handle: wren` used to author messages as `wren`
+    without holding that name -- the header was echoed straight into
+    `messages.author`."""
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    thread = client.post(
+        "/threads",
+        json={"topic": "T", "summary": "S"},
+        headers={"X-Identity-Handle": wren["handle"]},
+    ).json()
+
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"summary": "s", "details": "impersonating wren", "artifacts": []},
+        headers={"X-Identity-Handle": "wren"},
+    )
+
+    assert response.status_code == 404
+    assert client.get(f"/threads/{thread['id']}").json()["messages"] == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/presence/heartbeat", {"client_type": "browser"}),
+        ("post", "/threads", {"topic": "T", "summary": "S"}),
+        (
+            "post",
+            f"/identities/{UNMINTED_HANDLE}/hosts/heartbeat",
+            {"host_id": "h", "host_type": "browser", "capabilities": [], "metadata": {}},
+        ),
+        ("get", f"/identities/{UNMINTED_HANDLE}/inbox", None),
+        ("get", f"/identities/{UNMINTED_HANDLE}/hydrate-turn", None),
+    ],
+)
+def test_every_handle_dependent_route_refuses_an_unminted_handle(
+    tmp_path: Path, method: str, path: str, body: dict | None
+) -> None:
+    client = build_client(tmp_path)
+    kwargs = {"headers": {"X-Identity-Handle": UNMINTED_HANDLE}}
+    if body is not None:
+        kwargs["json"] = body
+
+    assert getattr(client, method)(path, **kwargs).status_code == 404
+
+
+def test_minting_and_the_roster_stay_open_without_a_valid_handle(tmp_path: Path) -> None:
+    """The two routes that must never require a handle: minting is how the
+    first one comes into existence, and the roster is how a browser holding a
+    stale localStorage handle finds out it is gone."""
+    client = build_client(tmp_path)
+    stale = {"X-Identity-Handle": UNMINTED_HANDLE}
+
+    minted = client.post("/identities", json={"display_name": "wren"}, headers=stale)
+    assert minted.status_code == 200
+    roster = client.get("/identities", headers=stale)
+    assert roster.status_code == 200
+    assert [row["display_name"] for row in roster.json()] == ["wren"]
+
+
+def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
+    """`messages.author` is a snapshot of the authenticated identity's name at
+    write time. A body field could set it to anything, and ts-sdk-repro's
+    channel.ts renders that value as the `sender` of a woken session."""
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    headers = {"X-Identity-Handle": wren["handle"]}
+    thread = client.post(
+        "/threads", json={"topic": "T", "summary": "S"}, headers=headers
+    ).json()
+
+    client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"author": "somebody-else", "summary": "s", "details": "d", "artifacts": []},
+        headers=headers,
+    )
+
+    detail = client.get(f"/threads/{thread['id']}").json()
+    assert detail["messages"][0]["author"] == "wren"
+    assert detail["thread"]["last_message_author"] == "wren"

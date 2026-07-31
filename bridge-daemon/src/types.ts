@@ -22,7 +22,11 @@ export interface MessageRecord {
 }
 
 export interface PresenceRecord {
-  agent_name: MessageAuthor;
+  // Renamed from agent_name upstream (src/agent_collab/models.py): this now
+  // carries an opaque agt_... handle, not a display name. Never surface it
+  // directly to a human - resolve it through identity.ts's resolveDisplayName
+  // first (see heuristics.ts).
+  agent_handle: string;
   client_type: "mcp" | "browser";
   current_repo: string | null;
   current_branch: string | null;
