@@ -17,7 +17,7 @@ import { startHeartbeatLoop, stopHeartbeatLoop } from "./heartbeat.js";
 
 const server = new McpServer(
   {
-    name: "agent-collab-ts-sdk",
+    name: "agent-collab-mcp-server",
     version: "0.1.0"
   },
   {

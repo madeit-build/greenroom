@@ -74,7 +74,7 @@ try {
     params: {
       protocolVersion: "2025-03-26",
       capabilities: {},
-      clientInfo: { name: "ts-sdk-smoke", version: "0.1.0" }
+      clientInfo: { name: "mcp-server-smoke", version: "0.1.0" }
     }
   });
   console.log(JSON.stringify(await readMessage(), null, 2));

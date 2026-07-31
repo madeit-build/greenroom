@@ -7,7 +7,7 @@ data/
 docs/wip-notes.md
 node_modules/
 frontend/dist/
-ts-sdk-repro/dist/
+mcp-server/dist/
 *.tsbuildinfo
 frontend/.vitest-localstorage.db*
 .DS_Store
