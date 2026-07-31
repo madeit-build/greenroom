@@ -50,19 +50,19 @@ jobs:
       - name: Build (also typechecks via tsc -b)
         run: npm run build
 
-  ts-sdk-repro:
-    name: TS SDK Adapter Checks
+  mcp-server:
+    name: MCP Server Checks
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: ts-sdk-repro
+        working-directory: mcp-server
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: ts-sdk-repro/package-lock.json
+          cache-dependency-path: mcp-server/package-lock.json
       - run: npm ci
       - name: Build (also typechecks via tsc -p)
         run: npm run build

@@ -48,7 +48,9 @@ export function maybeFireBrowserNotification(
   if (targetsCurrentThread(delivery, currentThreadId)) return;
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
 
-  const notification = new Notification(delivery.summary || "New agent-collab delivery", {
+  const headline = delivery.summary || "New agent-collab delivery";
+  const prefix = delivery.intent === "question" ? "Question: " : delivery.intent === "handoff" ? "Handoff: " : "";
+  const notification = new Notification(`${prefix}${headline}`, {
     body: delivery.details || delivery.action_requested || "Open the thread for context.",
     tag: delivery.id,
   });

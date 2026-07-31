@@ -98,7 +98,7 @@ class MessageCreateRequest(BaseModel):
     # X-Identity-Handle and nowhere else: a caller-supplied author let anyone
     # set `messages.author` -- a permanent write-time snapshot, rendered as the
     # `sender` attribute of a woken agent's session in
-    # ts-sdk-repro/src/channel.ts -- to any string they liked.
+    # mcp-server/src/channel.ts -- to any string they liked.
     summary: str | None = Field(default=None, max_length=500)
     details: str = Field(min_length=1)
     action_requested: str | None = Field(default=None, max_length=500)
@@ -126,7 +126,7 @@ class MessageRecord(BaseModel):
     thread_id: str
     author: MessageAuthor
     author_avatar: str | None = None
-    summary: str
+    summary: str | None = None
     details: str
     action_requested: str | None = None
     artifacts: list[str] = Field(default_factory=list)

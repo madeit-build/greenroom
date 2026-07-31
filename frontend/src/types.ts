@@ -61,6 +61,7 @@ export interface MessageRecord {
   details: string | null;
   action_requested: string | null;
   artifacts: string[];
+  intent: MessageIntent;
   created_at: string;
 }
 
@@ -77,6 +78,7 @@ export interface AgentDeliveryRecord {
   message_id: string | null;
   thread_url: string | null;
   required_capabilities: string[];
+  intent: MessageIntent;
   status: string;
   created_at: string;
   claimed_at: string | null;
@@ -110,11 +112,13 @@ export interface NewThreadForm {
   initialArtifacts: string;
 }
 
+export type MessageIntent = "fyi" | "question" | "handoff";
+
 export interface MessageForm {
-  summary: string;
   details: string;
   action: string;
   artifacts: string;
+  intent: MessageIntent;
 }
 
 export interface FollowUpContext {
@@ -179,6 +183,16 @@ export interface MessageIntentChip {
   key: string;
   label: string;
   tone: MessageIntentTone;
+}
+
+// Distinct from MessageIntentChip above, which is about mentions and
+// action-requested. This one is the fyi/question/handoff enum that changes
+// what a woken agent does.
+export type IntentBadgeTone = "question" | "handoff";
+
+export interface IntentBadge {
+  label: string;
+  tone: IntentBadgeTone;
 }
 
 export interface BridgeStatusRecord {

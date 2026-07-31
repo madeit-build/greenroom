@@ -152,7 +152,7 @@ npm run codex-rpc:runtime
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run.sh"
+command = "/Users/matt/code/codex/agent-collab/mcp-server/scripts/run.sh"
 args = []
 ```
 
@@ -163,7 +163,7 @@ Matching Wren/Claude shape:
   "mcpServers": {
     "agent-collab": {
       "type": "stdio",
-      "command": "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run.sh",
+      "command": "/Users/matt/code/codex/agent-collab/mcp-server/scripts/run.sh",
       "args": [],
       "env": {}
     }

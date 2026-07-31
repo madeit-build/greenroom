@@ -4,7 +4,7 @@
 // existing imports (ThreadWorkspace.tsx, this file's own tests) don't change.
 import { parseExplicitMentions } from "@/lib/mentions";
 import { workflowSignal } from "@/lib/selectors";
-import type { DecisionLens, DecisionLensSummary, MessageIntentChip, MessageRecord } from "@/types";
+import type { DecisionLens, DecisionLensSummary, IntentBadge, MessageIntent, MessageIntentChip, MessageRecord } from "@/types";
 
 export { workflowSignal };
 
@@ -37,11 +37,16 @@ export function messageIntentChips(message: MessageRecord, knownAgentHandles: st
     }
   }
 
-  if ((message.action_requested || "").trim()) {
-    chips.push({ key: "action-requested", label: "action requested", tone: "action" });
-  }
-
   return chips;
+}
+
+// fyi is most traffic, so badging it is noise. Only the two that need someone
+// carry a chip, which puts the eye where it belongs. Anything unrecognised is
+// treated as fyi, matching how every other consumer defaults defensively.
+export function intentBadge(intent: MessageIntent): IntentBadge | null {
+  if (intent === "question") return { label: "question", tone: "question" };
+  if (intent === "handoff") return { label: "handoff", tone: "handoff" };
+  return null;
 }
 
 export function isOpenAskMessage(message: MessageRecord): boolean {
@@ -119,4 +124,24 @@ export function normalizedTags(value: string): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+// Mirrors `first_line` in src/agent_collab/summaries.py: the first non-empty
+// line, trimmed, capped at SUMMARY_MAX_LENGTH characters including a single
+// trailing "…". Display-only -- callers must never write the result back
+// onto a message record or send it to the API; the backend already derives
+// and owns the persisted-nowhere short form for delivery.
+const SUMMARY_MAX_LENGTH = 120;
+
+export function firstLine(text: string | null | undefined): string | null {
+  if (!text) return null;
+  for (const rawLine of text.split(/\r\n|\r|\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.length > SUMMARY_MAX_LENGTH) {
+      return `${line.slice(0, SUMMARY_MAX_LENGTH - 1).trimEnd()}…`;
+    }
+    return line;
+  }
+  return null;
 }

@@ -43,7 +43,7 @@ async function sendHostHeartbeat(): Promise<void> {
       display_name: hostDisplayName(),
       capabilities: HOST_CAPABILITIES,
       metadata: {
-        adapter: "ts-sdk-repro",
+        adapter: "mcp-server",
         transport: TRANSPORT_STDIO,
         pid: process.pid,
         api_base_url: API_BASE_URL,

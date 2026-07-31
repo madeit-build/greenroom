@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import type { MessageRecord, ThreadRecord } from "@/types";
 import {
   decisionLensSummary,
+  firstLine,
+  intentBadge,
   isArtifactMessage,
   isOpenAskMessage,
   lensMessages,
@@ -23,6 +25,7 @@ function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
     details: null,
     action_requested: null,
     artifacts: [],
+    intent: "fyi",
     created_at: "2026-07-18T10:00:00.000Z",
     ...overrides,
   };
@@ -70,14 +73,31 @@ describe("messageIntentChips", () => {
     expect(chips).toEqual([{ key: "@all", label: "@all", tone: "broadcast" }]);
   });
 
-  test("adds an action-requested chip when action_requested is set", () => {
-    const message = makeMessage({ action_requested: "ship it" });
-    const chips = messageIntentChips(message, []);
-    expect(chips).toEqual([{ key: "action-requested", label: "action requested", tone: "action" }]);
+  test("action requested is no longer a mention chip", () => {
+    const chips = messageIntentChips(
+      makeMessage({ action_requested: "please review", details: "body" }),
+      [],
+    );
+    expect(chips.find((c) => c.key === "action-requested")).toBeUndefined();
   });
 
   test("returns no chips for a plain message", () => {
     expect(messageIntentChips(makeMessage(), ["wren"])).toEqual([]);
+  });
+});
+
+describe("intentBadge", () => {
+  test("fyi gets no badge", () => {
+    expect(intentBadge("fyi")).toBeNull();
+  });
+
+  test("question and handoff each get a badge", () => {
+    expect(intentBadge("question")).toEqual({ label: "question", tone: "question" });
+    expect(intentBadge("handoff")).toEqual({ label: "handoff", tone: "handoff" });
+  });
+
+  test("an unrecognised intent is treated as fyi", () => {
+    expect(intentBadge("nonsense" as never)).toBeNull();
   });
 });
 
@@ -168,5 +188,28 @@ describe("normalizedArtifacts", () => {
 
   test("returns an empty array for a blank string", () => {
     expect(normalizedArtifacts("")).toEqual([]);
+  });
+});
+
+// Mirrors tests/test_composer_intent.py's coverage of summaries.first_line
+// so the frontend and backend derivations stay provably in sync.
+describe("firstLine", () => {
+  test("takes the first non-empty line, trimmed", () => {
+    expect(firstLine("\n\n  Ship the fix  \nmore body")).toBe("Ship the fix");
+  });
+
+  test("is null for nothing", () => {
+    expect(firstLine(null)).toBeNull();
+    expect(firstLine(undefined)).toBeNull();
+    expect(firstLine("")).toBeNull();
+    expect(firstLine("   \n  \n ")).toBeNull();
+  });
+
+  test("caps a long line at 120 characters including a single trailing ellipsis", () => {
+    const line = "x".repeat(400);
+    const result = firstLine(line);
+    expect(result).not.toBeNull();
+    expect(result?.length).toBe(120);
+    expect(result?.endsWith("…")).toBe(true);
   });
 });

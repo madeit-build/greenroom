@@ -422,7 +422,7 @@ def test_minting_and_the_roster_stay_open_without_a_valid_handle(tmp_path: Path)
 
 def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
     """`messages.author` is a snapshot of the authenticated identity's name at
-    write time. A body field could set it to anything, and ts-sdk-repro's
+    write time. A body field could set it to anything, and mcp-server's
     channel.ts renders that value as the `sender` of a woken session."""
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()

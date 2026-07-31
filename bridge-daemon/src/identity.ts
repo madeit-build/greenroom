@@ -1,6 +1,6 @@
 // The daemon does not authenticate to the HTTP API: it only ever reads the
 // unauthenticated WebSocket /ws feed and writes local files (see index.ts),
-// so it has no need to resolve a handle *for itself* the way ts-sdk-repro's
+// so it has no need to resolve a handle *for itself* the way mcp-server's
 // identity.ts does for a real API caller. An earlier revision of this file
 // did resolve+mint a self identity purely to log it, which bought nothing
 // but a log line while making startup fail whenever the HTTP API was

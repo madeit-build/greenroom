@@ -41,6 +41,7 @@ function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
     details: null,
     action_requested: null,
     artifacts: [],
+    intent: "fyi",
     created_at: "2026-07-18T10:00:00.000Z",
     ...overrides,
   };
@@ -87,6 +88,39 @@ describe("buildTimelineMilestones", () => {
       copy: "why we chose this",
       at: message.created_at,
       targetMessageId: "m4",
+    });
+  });
+
+  test("derives the decision milestone title from the first line of details when summary is null (browser composer)", () => {
+    const message = makeMessage({
+      id: "m6",
+      summary: null,
+      details: "Ship the new onboarding flow behind a flag\nRolling out gradually starting Monday.",
+    });
+    const milestones = buildTimelineMilestones(makeThread(), [message]);
+    expect(milestones[1]).toEqual({
+      kind: "decision",
+      title: "Ship the new onboarding flow behind a flag",
+      copy: "Ship the new onboarding flow behind a flag\nRolling out gradually starting Monday.",
+      at: message.created_at,
+      targetMessageId: "m6",
+    });
+  });
+
+  test("derives the action milestone title from the first line of details when summary is null (browser composer)", () => {
+    const message = makeMessage({
+      id: "m7",
+      summary: null,
+      details: "Need a review before this ships\nSecond line of context.",
+      action_requested: "please review",
+    });
+    const milestones = buildTimelineMilestones(makeThread(), [message]);
+    expect(milestones[1]).toEqual({
+      kind: "action",
+      title: "Need a review before this ships",
+      copy: "please review",
+      at: message.created_at,
+      targetMessageId: "m7",
     });
   });
 

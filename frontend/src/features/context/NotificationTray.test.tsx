@@ -21,6 +21,7 @@ function delivery(overrides: Partial<AgentDeliveryRecord> = {}): AgentDeliveryRe
     message_id: "M1",
     thread_url: null,
     required_capabilities: [],
+    intent: "fyi",
     status: "pending",
     created_at: "2026-07-18T00:00:00.000Z",
     claimed_at: null,
@@ -93,5 +94,17 @@ describe("NotificationTray", () => {
     await user.click(screen.getByRole("button", { name: /open message/i }));
     expect(screen.queryByText("Open me")).not.toBeInTheDocument();
     expect(screen.getByTestId("current-thread")).toHaveTextContent("T9");
+  });
+
+  test("an fyi delivery shows no intent badge", () => {
+    renderTray([delivery({ id: "d1", intent: "fyi", summary: "Just an fyi" })]);
+    expect(screen.queryByText("question")).not.toBeInTheDocument();
+    expect(screen.queryByText("handoff")).not.toBeInTheDocument();
+  });
+
+  test("a handoff delivery shows its intent badge beside the headline", () => {
+    renderTray([delivery({ id: "d1", intent: "handoff", summary: "Over to you" })]);
+    expect(screen.getByText("Over to you")).toBeInTheDocument();
+    expect(screen.getByText("handoff")).toBeInTheDocument();
   });
 });

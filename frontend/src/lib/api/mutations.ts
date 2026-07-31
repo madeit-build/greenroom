@@ -5,6 +5,7 @@ import type {
   AgentDeliveryRecord,
   BridgeRuntimeConfigRecord,
   IdentityRecord,
+  MessageIntent,
   MessageRecord,
   PresenceRecord,
   ThreadRecord,
@@ -18,6 +19,7 @@ export interface SendMessageInput {
   details: string | null;
   action_requested: string | null;
   artifacts: string[];
+  intent: MessageIntent;
 }
 
 export interface CreateThreadInput {

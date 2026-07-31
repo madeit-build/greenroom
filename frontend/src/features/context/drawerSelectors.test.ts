@@ -12,6 +12,7 @@ function message(overrides: Partial<MessageRecord> = {}): MessageRecord {
     details: null,
     action_requested: null,
     artifacts: [],
+    intent: "fyi",
     created_at: "2026-07-18T00:00:00.000Z",
     ...overrides,
   };

@@ -21,6 +21,7 @@ function delivery(overrides: Partial<AgentDeliveryRecord> = {}): AgentDeliveryRe
     message_id: null,
     thread_url: null,
     required_capabilities: [],
+    intent: "fyi",
     status: "pending",
     created_at: "2026-07-18T00:00:00.000Z",
     claimed_at: null,
@@ -179,5 +180,65 @@ describe("maybeFireBrowserNotification", () => {
     maybeFireBrowserNotification(item, "T1", vi.fn());
 
     expect(ctor).not.toHaveBeenCalled();
+  });
+
+  test("a non-fyi intent prefixes the notification title", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "question", summary: "can you look", reason: "mention" }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("Question: can you look", expect.anything());
+  });
+
+  test("a handoff intent prefixes the notification title", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "handoff", summary: "over to you" }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("Handoff: over to you", expect.anything());
+  });
+
+  test("an fyi intent leaves the title alone", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "fyi", summary: "just a note" }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("just a note", expect.anything());
   });
 });

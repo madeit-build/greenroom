@@ -92,7 +92,7 @@ export function resetIdentityForTests(): void {
 // import of AGENT_TOKEN/API_BASE_URL from config.ts -- the exact hazard
 // tokenHeaders() above was written to avoid. Do not move them back.
 export function hostId(): string {
-  return process.env.AGENT_COLLAB_MCP_HOST_ID ?? `ts-sdk-${currentIdentity().handle}-${process.pid}`;
+  return process.env.AGENT_COLLAB_MCP_HOST_ID ?? `mcp-server-${currentIdentity().handle}-${process.pid}`;
 }
 
 export function hostDisplayName(): string {

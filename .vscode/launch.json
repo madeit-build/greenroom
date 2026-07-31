@@ -161,10 +161,10 @@
       "name": "agent-collab: TS adapter (Dex)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/ts-sdk-repro",
+      "cwd": "${workspaceFolder}/mcp-server",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/ts-sdk-repro/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/mcp-server/node_modules/tsx/dist/cli.mjs",
         "src/server.ts"
       ],
       "env": {
@@ -178,10 +178,10 @@
       "name": "agent-collab: TS adapter (Wren)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/ts-sdk-repro",
+      "cwd": "${workspaceFolder}/mcp-server",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/ts-sdk-repro/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/mcp-server/node_modules/tsx/dist/cli.mjs",
         "src/server.ts"
       ],
       "env": {

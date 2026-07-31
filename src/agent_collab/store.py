@@ -303,7 +303,7 @@ class CollaborationStore:
                     author TEXT NOT NULL,
                     author_avatar TEXT,
                     author_handle TEXT,
-                    summary TEXT NOT NULL,
+                    summary TEXT,
                     details TEXT NOT NULL,
                     action_requested TEXT,
                     artifacts_json TEXT NOT NULL,
@@ -591,7 +591,99 @@ class CollaborationStore:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN claimed_at TEXT")
         if "intent" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
+        self._relax_message_summary_not_null(connection)
         self._migrate_to_identity_handles(connection)
+
+    def _relax_message_summary_not_null(self, connection: sqlite3.Connection) -> None:
+        """Drop the NOT NULL on messages.summary.
+
+        A message without an authored summary stores NULL. The short form
+        shown in a notification is derived at the delivery boundary instead
+        (see summaries.derive_delivery_summary), so nothing derived is ever
+        written back here. SQLite cannot drop a constraint in place, so this
+        is the standard rebuild: new table, copy, swap.
+
+        This runs before `_migrate_to_identity_handles` (which is what adds
+        `author_handle` to a pre-identity-handle database) and there has
+        never been a migration that adds `action_requested` to a database
+        old enough to predate it, so the source table here can legitimately
+        be missing either column -- the copy tolerates both rather than
+        assuming the final shape. `details` mirrors the source column's own
+        NOT NULL-ness rather than hardcoding one: on every already-shipped
+        (modern) database `details` is already `NOT NULL`, so the rebuilt
+        table keeps that guarantee -- no row could violate it. On the
+        pre-identity-handle fixtures, `details` was declared plain `TEXT`
+        (nullable) from the start and may already hold a NULL row, so
+        forcing `NOT NULL` there would make the copy itself fail; the
+        rebuilt table stays nullable to match.
+
+        `executescript` does not open a transaction and the caller's
+        `connection.commit()` (in `_connect`) does not cover DDL that already
+        completed piecemeal, so the whole script is wrapped in its own
+        `BEGIN IMMEDIATE ... COMMIT` here: a failure partway through (a
+        constraint violation, disk-full, SIGKILL, or two processes racing
+        this migration on first boot -- `main.py` builds the store at
+        import, so a multi-worker launch means concurrent `_initialize`
+        calls on one file) must not leave `messages` dropped with the data
+        stranded in `messages_rebuilt`, nor leave a leftover
+        `messages_rebuilt` from a previous partial run permanently blocking
+        every future startup with `CREATE TABLE messages_rebuilt` raising
+        "table already exists". The leading `DROP TABLE IF EXISTS` clears
+        that leftover before the transaction proper begins.
+        """
+        columns = connection.execute("PRAGMA table_info(messages)").fetchall()
+        if not columns:
+            return
+        existing = {c["name"]: c for c in columns}
+        summary_column = existing.get("summary")
+        if summary_column is None or not summary_column["notnull"]:
+            return
+        author_handle_select = "author_handle" if "author_handle" in existing else "NULL"
+        action_requested_select = "action_requested" if "action_requested" in existing else "NULL"
+        intent_select = "intent" if "intent" in existing else "'fyi'"
+        details_decl = "details TEXT NOT NULL" if existing["details"]["notnull"] else "details TEXT"
+        # author_handle_select / action_requested_select / intent_select / details_decl
+        # are f-string-interpolated directly into the SQL below, but they are never
+        # anything other than literal branches on this connection's own
+        # PRAGMA table_info(messages) output (a column name, "NULL", or a fixed
+        # default) -- there is no external or user-controlled input here, so this
+        # is not a SQL-injection site despite the interpolation.
+        connection.executescript(
+            f"""
+            DROP TABLE IF EXISTS messages_rebuilt;
+            BEGIN IMMEDIATE;
+            CREATE TABLE messages_rebuilt (
+                id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL,
+                author TEXT NOT NULL,
+                author_avatar TEXT,
+                author_handle TEXT,
+                summary TEXT,
+                {details_decl},
+                action_requested TEXT,
+                artifacts_json TEXT NOT NULL,
+                intent TEXT NOT NULL DEFAULT 'fyi',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(thread_id) REFERENCES threads(id)
+            );
+            INSERT INTO messages_rebuilt
+                SELECT id, thread_id, author, author_avatar, {author_handle_select},
+                       summary, details, {action_requested_select}, artifacts_json,
+                       {intent_select}, created_at
+                FROM messages;
+            -- This DROP is only safe because PRAGMA foreign_keys is never
+            -- enabled anywhere in this codebase. agent_attention has
+            -- FOREIGN KEY(message_id) REFERENCES messages(id); with FK
+            -- enforcement on, SQLite would either refuse this DROP outright
+            -- or (depending on mode) let it through and leave
+            -- agent_attention rows pointing at a message that no longer
+            -- exists, losing data. If FK enforcement is ever turned on,
+            -- this rebuild needs to migrate/clear agent_attention first.
+            DROP TABLE messages;
+            ALTER TABLE messages_rebuilt RENAME TO messages;
+            COMMIT;
+            """
+        )
 
     # Routing tables carry the handle; display tables carry a snapshot plus a
     # handle beside it. Guarded on column presence so reopening a migrated

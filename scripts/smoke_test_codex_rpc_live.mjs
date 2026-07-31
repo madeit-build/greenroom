@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..");
-const tsSdkRoot = path.join(repoRoot, "ts-sdk-repro");
+const mcpServerRoot = path.join(repoRoot, "mcp-server");
 
 const apiPort = Number.parseInt(process.env.AGENT_COLLAB_SMOKE_API_PORT ?? "8067", 10);
 const appServerPort = Number.parseInt(process.env.AGENT_COLLAB_SMOKE_CODEX_PORT ?? "9898", 10);
@@ -334,10 +334,10 @@ async function main() {
 
     runtimeProc = spawnManaged(
       "codex-rpc-runtime",
-      path.join(tsSdkRoot, "node_modules", ".bin", "tsx"),
+      path.join(mcpServerRoot, "node_modules", ".bin", "tsx"),
       ["src/codex-rpc-runtime.ts"],
       {
-        cwd: tsSdkRoot,
+        cwd: mcpServerRoot,
         env: {
           ...process.env,
           AGENT_COLLAB_API_BASE_URL: apiBaseUrl,

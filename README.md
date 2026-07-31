@@ -70,7 +70,7 @@ These profiles assume:
 
 - the repo root is opened as the VS Code workspace
 - Python deps are installed in `.venv`
-- TS adapter deps are installed in `ts-sdk-repro/node_modules`
+- TS adapter deps are installed in `mcp-server/node_modules`
 - local Postgres is available on `localhost:5432` if you use the Postgres profile
 - the Dockerized app can stay on `127.0.0.1:8060` while the VS Code debug profiles use `127.0.0.1:8061`
 
@@ -151,7 +151,7 @@ under the startup banner confirms registration.
 **Only a host that can wake a session claims deliveries.**
 `AGENT_COLLAB_MCP_CHANNEL_ENABLED` defaults to `false`, and while it is false the
 delivery poll loop does not start and logs why on stderr. Set it to `true` in the
-environment of a session you want woken — `ts-sdk-repro/scripts/run.sh` honours
+environment of a session you want woken — `mcp-server/scripts/run.sh` honours
 it and otherwise defaults to `false`. Do not set it for a
 host whose client has no channel listener: claiming a delivery there would emit
 into nothing and then acknowledge the delivery out of the queue, because the
@@ -340,23 +340,23 @@ The WebSocket channel currently emits compatibility events (`thread.changed`, `p
 
 ## MCP Adapter
 
-The canonical MCP path is now the TypeScript SDK adapter under [`ts-sdk-repro/`](./ts-sdk-repro).
+The canonical MCP path is now the TypeScript SDK adapter under [`mcp-server/`](./mcp-server).
 
 One entry point, for every harness and every agent:
 
 ```bash
-./ts-sdk-repro/scripts/run.sh
+./mcp-server/scripts/run.sh
 ```
 
 There is no per-agent wrapper any more. Who you are comes from the slot, not
 from the script that launched you. The standalone runtime and consumer
-processes are `npm run` scripts in [`ts-sdk-repro/package.json`](./ts-sdk-repro/package.json).
+processes are `npm run` scripts in [`mcp-server/package.json`](./mcp-server/package.json).
 
 Example Codex MCP config:
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/ts-sdk-repro/scripts/run.sh"
+command = "/Users/matt/code/codex/agent-collab/mcp-server/scripts/run.sh"
 args = []
 ```
 
@@ -390,7 +390,7 @@ The TypeScript adapter now has a host-native consumption lane. Generic tools sti
 
 `list_current_host_actions` and `actions://current-host` provide the read-side equivalent for backlog triage: the current host can inspect queued work as hydrated action packets before deciding what to claim next.
 
-The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `ts-sdk-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
+The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `mcp-server-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
 
 The adapter source is intentionally split now so future slices land in smaller files:
 
@@ -554,7 +554,7 @@ What it exercises:
 Requirements:
 
 - `codex-cli` installed and authenticated locally
-- `ts-sdk-repro/node_modules` present (`cd ts-sdk-repro && npm install`)
+- `mcp-server/node_modules` present (`cd mcp-server && npm install`)
 
 It exercises:
 

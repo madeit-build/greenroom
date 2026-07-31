@@ -46,6 +46,7 @@ function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
     details: "please review @wren\n\n<script>alert('x')</script>",
     action_requested: null,
     artifacts: [],
+    intent: "fyi",
     created_at: "2026-07-18T10:00:00.000Z",
     ...overrides,
   };
@@ -57,6 +58,7 @@ function StateProbe() {
     <div>
       <span data-testid="modal-open">{String(state.showNewThreadModal)}</span>
       <span data-testid="prefill-topic">{state.newThreadForm.topic}</span>
+      <span data-testid="prefill-initial-summary">{state.newThreadForm.initialSummary}</span>
       <span data-testid="follow-up-parent">{state.followUpContext?.parentThreadId ?? ""}</span>
     </div>
   );
@@ -118,16 +120,109 @@ describe("MessageCard", () => {
     expect(screen.getByTestId("prefill-topic").textContent).toBe("Follow-up: Shipped the fix");
   });
 
-  test("renders an action-requested chip when the message has an action", () => {
+  test("splitting a browser-posted message (summary: null) prefills the first line of details, not a literal 'Follow-up'", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ id: "t1", topic: "Fix the bug" });
+    const message = makeMessage({
+      id: "m1",
+      summary: null,
+      details: "Ship the fix behind a flag\nmore context",
+    });
+    renderMessageCard(<MessageCard message={message} thread={thread} knownAgentHandles={["wren", "dex"]} targeted={false} />);
+
+    await user.click(screen.getByRole("button", { name: /split thread/i }));
+
+    expect(screen.getByTestId("prefill-initial-summary").textContent).toBe("Ship the fix behind a flag");
+  });
+
+  test("splitting a browser-posted message with no details falls back to the thread topic, not a literal 'Follow-up'", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ id: "t1", topic: "Fix the bug" });
+    const message = makeMessage({ id: "m1", summary: null, details: null });
+    renderMessageCard(<MessageCard message={message} thread={thread} knownAgentHandles={["wren", "dex"]} targeted={false} />);
+
+    await user.click(screen.getByRole("button", { name: /split thread/i }));
+
+    expect(screen.getByTestId("prefill-initial-summary").textContent).toBe("Fix the bug");
+  });
+
+  test("action requested renders as a labelled callout, not a chip", () => {
     renderMessageCard(
       <MessageCard
-        message={makeMessage({ action_requested: "ship it", details: null })}
+        message={makeMessage({ action_requested: "please review", details: null })}
         thread={makeThread()}
         knownAgentHandles={[]}
         targeted={false}
       />,
     );
-    expect(screen.getByText("action requested")).toBeInTheDocument();
+    expect(screen.getByText("Action requested")).toBeInTheDocument();
+    expect(screen.getByText("please review")).toBeInTheDocument();
+    expect(screen.queryByText("action requested")).not.toBeInTheDocument();
+  });
+
+  test("action requested renders markdown and a targeted mention, not raw text", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ action_requested: "please review @wren\n\n<script>alert('x')</script>", details: null })}
+        thread={makeThread()}
+        knownAgentHandles={["wren", "dex"]}
+        targeted={false}
+      />,
+    );
+    const callout = screen.getByText("Action requested").closest("div");
+    expect(callout).not.toBeNull();
+    expect(callout?.innerHTML).not.toContain("<script");
+    expect(callout?.querySelector(".mention-token.targeted")).not.toBeNull();
+    expect(callout?.querySelector(".mention-token.targeted")?.textContent).toBe("@wren");
+  });
+
+  test("a message with no action requested renders no callout", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ action_requested: null })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.queryByText("Action requested")).not.toBeInTheDocument();
+  });
+
+  test("an fyi message shows no intent badge", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ intent: "fyi" })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.queryByText("question")).not.toBeInTheDocument();
+    expect(screen.queryByText("handoff")).not.toBeInTheDocument();
+  });
+
+  test("a question message shows its badge", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ intent: "question" })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.getByText("question")).toBeInTheDocument();
+  });
+
+  test("a handoff message shows its badge", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ intent: "handoff" })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.getByText("handoff")).toBeInTheDocument();
   });
 
   test("renders an artifact chip as a link when it is a URL, and a copy button otherwise", () => {
