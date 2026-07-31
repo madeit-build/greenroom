@@ -46,6 +46,7 @@ function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
     details: "please review @wren\n\n<script>alert('x')</script>",
     action_requested: null,
     artifacts: [],
+    intent: "fyi",
     created_at: "2026-07-18T10:00:00.000Z",
     ...overrides,
   };

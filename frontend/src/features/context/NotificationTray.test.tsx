@@ -21,6 +21,7 @@ function delivery(overrides: Partial<AgentDeliveryRecord> = {}): AgentDeliveryRe
     message_id: "M1",
     thread_url: null,
     required_capabilities: [],
+    intent: "fyi",
     status: "pending",
     created_at: "2026-07-18T00:00:00.000Z",
     claimed_at: null,
