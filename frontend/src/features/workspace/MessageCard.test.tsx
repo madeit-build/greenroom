@@ -58,6 +58,7 @@ function StateProbe() {
     <div>
       <span data-testid="modal-open">{String(state.showNewThreadModal)}</span>
       <span data-testid="prefill-topic">{state.newThreadForm.topic}</span>
+      <span data-testid="prefill-initial-summary">{state.newThreadForm.initialSummary}</span>
       <span data-testid="follow-up-parent">{state.followUpContext?.parentThreadId ?? ""}</span>
     </div>
   );
@@ -117,6 +118,32 @@ describe("MessageCard", () => {
     expect(screen.getByTestId("modal-open").textContent).toBe("true");
     expect(screen.getByTestId("follow-up-parent").textContent).toBe("t1");
     expect(screen.getByTestId("prefill-topic").textContent).toBe("Follow-up: Shipped the fix");
+  });
+
+  test("splitting a browser-posted message (summary: null) prefills the first line of details, not a literal 'Follow-up'", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ id: "t1", topic: "Fix the bug" });
+    const message = makeMessage({
+      id: "m1",
+      summary: null,
+      details: "Ship the fix behind a flag\nmore context",
+    });
+    renderMessageCard(<MessageCard message={message} thread={thread} knownAgentHandles={["wren", "dex"]} targeted={false} />);
+
+    await user.click(screen.getByRole("button", { name: /split thread/i }));
+
+    expect(screen.getByTestId("prefill-initial-summary").textContent).toBe("Ship the fix behind a flag");
+  });
+
+  test("splitting a browser-posted message with no details falls back to the thread topic, not a literal 'Follow-up'", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread({ id: "t1", topic: "Fix the bug" });
+    const message = makeMessage({ id: "m1", summary: null, details: null });
+    renderMessageCard(<MessageCard message={message} thread={thread} knownAgentHandles={["wren", "dex"]} targeted={false} />);
+
+    await user.click(screen.getByRole("button", { name: /split thread/i }));
+
+    expect(screen.getByTestId("prefill-initial-summary").textContent).toBe("Fix the bug");
   });
 
   test("action requested renders as a labelled callout, not a chip", () => {

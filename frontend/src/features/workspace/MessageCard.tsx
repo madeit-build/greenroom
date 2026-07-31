@@ -8,7 +8,7 @@ import { defaultAvatarForAgent } from "@/lib/format";
 import { useDecideThread } from "@/lib/api/mutations";
 import { renderMarkdown } from "@/lib/markdown";
 import { useWorkspace } from "@/state/workspace/context";
-import { intentBadge, messageIntentChips } from "./selectors";
+import { firstLine, intentBadge, messageIntentChips } from "./selectors";
 
 export interface MessageCardProps {
   message: MessageRecord;
@@ -32,7 +32,7 @@ function buildFollowUpPrefill(thread: ThreadRecord, message: MessageRecord): New
     repo: thread.repo || "",
     branch: thread.branch || "",
     tags: thread.tags.join(", "),
-    initialSummary: message.summary || "Follow-up",
+    initialSummary: message.summary || firstLine(message.details) || thread.topic,
     initialDetails: message.details || "",
     initialAction: message.action_requested || "",
     initialArtifacts: "",
