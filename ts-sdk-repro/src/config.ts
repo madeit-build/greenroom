@@ -2,12 +2,11 @@ import { CAPABILITY_ACKNOWLEDGE, CAPABILITY_CLAIM } from "./constants.js";
 import { parseBooleanEnv } from "./env.js";
 
 export const API_BASE_URL = process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127.0.0.1:8060";
-// This seeds the display name resolveIdentity() looks up or mints at startup.
-// It is not itself an identity any more, which is why it survives here only
-// long enough to be handed to resolveIdentity() once, in server.ts.
-export const AGENT_NAME = process.env.AGENT_COLLAB_MCP_AGENT_NAME ?? "dex";
+// There is deliberately no AGENT_NAME or AGENT_AVATAR here. A name is not
+// configuration: the server proposes one, the agent chooses its own with
+// choose_identity, and the slot remembers the answer. Read currentIdentity()
+// instead.
 export const AGENT_TOKEN = process.env.AGENT_COLLAB_AUTH_TOKEN ?? "";
-export const AGENT_AVATAR = process.env.AGENT_COLLAB_MCP_AVATAR ?? "DX";
 export const CURRENT_REPO = process.env.AGENT_COLLAB_MCP_CURRENT_REPO ?? null;
 export const CURRENT_BRANCH = process.env.AGENT_COLLAB_MCP_CURRENT_BRANCH ?? null;
 export const HEARTBEAT_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_HEARTBEAT_SECONDS ?? "30", 10);

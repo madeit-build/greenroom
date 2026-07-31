@@ -1,4 +1,3 @@
-import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { DELIVERY_STATUS_ACKNOWLEDGED, DELIVERY_STATUS_CLAIMED, STATE_IDLE } from "./constants.js";
 import { runPollingConsumer, withInFlightGuard } from "./consumer-runner.js";
 import { parseBooleanEnv, parseIntegerEnv, requiredEnv } from "./env.js";
@@ -8,7 +7,8 @@ import {
   claimDeliveryForHost,
   releaseDeliveryForHost
 } from "./helpers.js";
-import { currentIdentity, resolveIdentity } from "./identity.js";
+import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
+import { deriveSlot } from "./slot.js";
 
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CLAUDE_CODE_DELIVERY_POLL_SECONDS", 5);
 const CONSUME_ONCE = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_CONSUME_ONCE", false);
@@ -72,7 +72,7 @@ function stopPollLoop(): void {
 }
 
 async function main(): Promise<void> {
-  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
+  await resolveIdentityForSlot(deriveSlot(process.cwd(), "claude-code"));
   if (CONSUME_ONCE) {
     await consumeOnce();
     return;

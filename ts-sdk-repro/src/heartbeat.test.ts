@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const ORIGINAL_ENV = { ...process.env };
 
 // Config is read at import time, so each case needs a fresh module graph built
-// against the environment that case is describing. The heartbeat loop now
-// stamps every request with a resolved handle, so that fresh graph's identity
-// module must be resolved before the loop starts, using the same roster shape
-// the /identities stub below returns for the default AGENT_NAME ("dex").
+// against the environment that case is describing. The heartbeat loop stamps
+// every request with a resolved handle, so that fresh graph's identity module
+// must hold one before the loop starts. Set it directly rather than resolving:
+// a name is no longer configuration, and going through the slot would pull the
+// identity file into a test about heartbeat intervals.
 async function loadHeartbeat(env: Record<string, string | undefined>) {
   process.env = { ...ORIGINAL_ENV, ...env };
   for (const [name, value] of Object.entries(env)) {
@@ -15,8 +16,12 @@ async function loadHeartbeat(env: Record<string, string | undefined>) {
     }
   }
   vi.resetModules();
-  const { resolveIdentity } = await import("./identity.js");
-  await resolveIdentity("dex", null);
+  const { setResolvedIdentity } = await import("./identity.js");
+  setResolvedIdentity({
+    handle: "agt_0000000000000000",
+    displayName: "dex",
+    avatar: null
+  });
   return import("./heartbeat.js");
 }
 

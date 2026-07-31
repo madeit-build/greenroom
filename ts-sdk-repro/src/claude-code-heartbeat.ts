@@ -3,14 +3,14 @@ import {
   CLAUDE_CODE_HEARTBEAT_SECONDS,
   sendClaudeCodeHeartbeat
 } from "./claude-code.js";
-import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { parseBooleanEnv } from "./env.js";
 import { runHeartbeatLoop } from "./heartbeat-runner.js";
-import { resolveIdentity } from "./identity.js";
+import { resolveIdentityForSlot } from "./identity.js";
+import { deriveSlot } from "./slot.js";
 const HEARTBEAT_ONCE = parseBooleanEnv("AGENT_COLLAB_CLAUDE_CODE_HEARTBEAT_ONCE", false);
 
 async function main(): Promise<void> {
-  await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
+  await resolveIdentityForSlot(deriveSlot(process.cwd(), "claude-code"));
   await runHeartbeatLoop({
     heartbeatOnce: HEARTBEAT_ONCE,
     heartbeatSeconds: CLAUDE_CODE_HEARTBEAT_SECONDS,

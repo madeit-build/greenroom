@@ -1,6 +1,6 @@
-import { AGENT_AVATAR, AGENT_NAME } from "./config.js";
 import { apiFetch, authHeaders } from "./api.js";
-import { currentIdentity, resolveIdentity } from "./identity.js";
+import { currentIdentity, resolveIdentityForSlot } from "./identity.js";
+import { deriveSlot } from "./slot.js";
 import {
   CAPABILITY_ACKNOWLEDGE,
   CAPABILITY_CLAIM,
@@ -54,7 +54,7 @@ import type {
 const HEARTBEAT_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_HEARTBEAT_SECONDS", 30);
 const DELIVERY_POLL_SECONDS = parseIntegerEnv("AGENT_COLLAB_CODEX_RPC_DELIVERY_POLL_SECONDS", 5);
 // A handle-derived host id/display name is only knowable after
-// resolveIdentity() runs in start(), so these cannot be module-level consts.
+// resolveIdentityForSlot() runs in start(), so these cannot be module-level consts.
 function hostId(): string {
   return process.env.AGENT_COLLAB_CODEX_RPC_HOST_ID ?? `codex-rpc-${currentIdentity().handle}-${process.pid}`;
 }
@@ -200,7 +200,7 @@ class CodexRpcRuntime {
       throw new Error(`codex-rpc runtime currently supports websocket transport only, got ${TRANSPORT}`);
     }
 
-    await resolveIdentity(AGENT_NAME, AGENT_AVATAR);
+    await resolveIdentityForSlot(deriveSlot(process.cwd(), "codex"));
     await this.connect();
     await this.sendHeartbeat(HEARTBEAT_MODE_STARTUP);
 
