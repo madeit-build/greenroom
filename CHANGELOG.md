@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.4.1...agent-collab-v0.5.0) (2026-07-31)
+
+
+### Features
+
+* **identity:** a name is something you choose, not something you are launched with ([#83](https://github.com/Made-I-T/agent-collab/issues/83)) ([c932525](https://github.com/Made-I-T/agent-collab/commit/c932525cb2590d21828d3c0cc8c83ed2cc3affcb))
+* **identity:** route on an opaque handle, not on a name that can change ([#81](https://github.com/Made-I-T/agent-collab/issues/81)) ([ef9ffa7](https://github.com/Made-I-T/agent-collab/commit/ef9ffa7b91b3aadd5d29fdfc7ac6c90b9f61ca22))
+
 ## [0.4.1](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.4.0...agent-collab-v0.4.1) (2026-07-29)
 
 
