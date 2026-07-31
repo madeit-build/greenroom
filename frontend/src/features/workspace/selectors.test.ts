@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { MessageRecord, ThreadRecord } from "@/types";
 import {
   decisionLensSummary,
+  intentBadge,
   isArtifactMessage,
   isOpenAskMessage,
   lensMessages,
@@ -71,14 +72,31 @@ describe("messageIntentChips", () => {
     expect(chips).toEqual([{ key: "@all", label: "@all", tone: "broadcast" }]);
   });
 
-  test("adds an action-requested chip when action_requested is set", () => {
-    const message = makeMessage({ action_requested: "ship it" });
-    const chips = messageIntentChips(message, []);
-    expect(chips).toEqual([{ key: "action-requested", label: "action requested", tone: "action" }]);
+  test("action requested is no longer a mention chip", () => {
+    const chips = messageIntentChips(
+      makeMessage({ action_requested: "please review", details: "body" }),
+      [],
+    );
+    expect(chips.find((c) => c.key === "action-requested")).toBeUndefined();
   });
 
   test("returns no chips for a plain message", () => {
     expect(messageIntentChips(makeMessage(), ["wren"])).toEqual([]);
+  });
+});
+
+describe("intentBadge", () => {
+  test("fyi gets no badge", () => {
+    expect(intentBadge("fyi")).toBeNull();
+  });
+
+  test("question and handoff each get a badge", () => {
+    expect(intentBadge("question")).toEqual({ label: "question", tone: "question" });
+    expect(intentBadge("handoff")).toEqual({ label: "handoff", tone: "handoff" });
+  });
+
+  test("an unrecognised intent is treated as fyi", () => {
+    expect(intentBadge("nonsense" as never)).toBeNull();
   });
 });
 

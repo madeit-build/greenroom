@@ -119,16 +119,67 @@ describe("MessageCard", () => {
     expect(screen.getByTestId("prefill-topic").textContent).toBe("Follow-up: Shipped the fix");
   });
 
-  test("renders an action-requested chip when the message has an action", () => {
+  test("action requested renders as a labelled callout, not a chip", () => {
     renderMessageCard(
       <MessageCard
-        message={makeMessage({ action_requested: "ship it", details: null })}
+        message={makeMessage({ action_requested: "please review", details: null })}
         thread={makeThread()}
         knownAgentHandles={[]}
         targeted={false}
       />,
     );
-    expect(screen.getByText("action requested")).toBeInTheDocument();
+    expect(screen.getByText("Action requested")).toBeInTheDocument();
+    expect(screen.getByText("please review")).toBeInTheDocument();
+    expect(screen.queryByText("action requested")).not.toBeInTheDocument();
+  });
+
+  test("a message with no action requested renders no callout", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ action_requested: null })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.queryByText("Action requested")).not.toBeInTheDocument();
+  });
+
+  test("an fyi message shows no intent badge", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ intent: "fyi" })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.queryByText("question")).not.toBeInTheDocument();
+    expect(screen.queryByText("handoff")).not.toBeInTheDocument();
+  });
+
+  test("a question message shows its badge", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ intent: "question" })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.getByText("question")).toBeInTheDocument();
+  });
+
+  test("a handoff message shows its badge", () => {
+    renderMessageCard(
+      <MessageCard
+        message={makeMessage({ intent: "handoff" })}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+    expect(screen.getByText("handoff")).toBeInTheDocument();
   });
 
   test("renders an artifact chip as a link when it is a URL, and a copy button otherwise", () => {

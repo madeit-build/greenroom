@@ -95,4 +95,16 @@ describe("NotificationTray", () => {
     expect(screen.queryByText("Open me")).not.toBeInTheDocument();
     expect(screen.getByTestId("current-thread")).toHaveTextContent("T9");
   });
+
+  test("an fyi delivery shows no intent badge", () => {
+    renderTray([delivery({ id: "d1", intent: "fyi", summary: "Just an fyi" })]);
+    expect(screen.queryByText("question")).not.toBeInTheDocument();
+    expect(screen.queryByText("handoff")).not.toBeInTheDocument();
+  });
+
+  test("a handoff delivery shows its intent badge beside the headline", () => {
+    renderTray([delivery({ id: "d1", intent: "handoff", summary: "Over to you" })]);
+    expect(screen.getByText("Over to you")).toBeInTheDocument();
+    expect(screen.getByText("handoff")).toBeInTheDocument();
+  });
 });

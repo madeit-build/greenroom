@@ -8,7 +8,7 @@ import { defaultAvatarForAgent } from "@/lib/format";
 import { useDecideThread } from "@/lib/api/mutations";
 import { renderMarkdown } from "@/lib/markdown";
 import { useWorkspace } from "@/state/workspace/context";
-import { messageIntentChips } from "./selectors";
+import { intentBadge, messageIntentChips } from "./selectors";
 
 export interface MessageCardProps {
   message: MessageRecord;
@@ -42,6 +42,7 @@ function buildFollowUpPrefill(thread: ThreadRecord, message: MessageRecord): New
 export function MessageCard({ message, thread, knownAgentHandles, targeted }: MessageCardProps) {
   const { dispatch } = useWorkspace();
   const chips = messageIntentChips(message, knownAgentHandles);
+  const badge = intentBadge(message.intent);
   const decideThread = useDecideThread(thread.id);
   const isDecision = thread.decision_message_id === message.id;
   const threadDecided = Boolean(thread.decision_message_id);
@@ -98,11 +99,16 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
           </div>
         ) : null}
 
-        {chips.length || isDecision ? (
+        {chips.length || isDecision || badge ? (
           <div className="flex flex-wrap gap-2">
             {isDecision ? (
               <Badge variant="outline" data-tone="decision">
                 Decision
+              </Badge>
+            ) : null}
+            {badge ? (
+              <Badge variant={badge.tone === "handoff" ? "filled" : "light"} data-tone={badge.tone}>
+                {badge.label}
               </Badge>
             ) : null}
             {chips.map((chip) => (
@@ -123,13 +129,10 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
           </div>
         ) : null}
 
-        {message.action_requested ? (
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Action Requested</p>
-            <div
-              className="markdown-content"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(message.action_requested, knownAgentHandles) }}
-            />
+        {(message.action_requested || "").trim() ? (
+          <div className="rounded-md border border-border px-3 py-2">
+            <p className="text-xs font-medium text-muted-foreground">Action requested</p>
+            <p className="text-sm text-foreground">{message.action_requested}</p>
           </div>
         ) : null}
 

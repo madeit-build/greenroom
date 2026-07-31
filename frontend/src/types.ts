@@ -185,6 +185,16 @@ export interface MessageIntentChip {
   tone: MessageIntentTone;
 }
 
+// Distinct from MessageIntentChip above, which is about mentions and
+// action-requested. This one is the fyi/question/handoff enum that changes
+// what a woken agent does.
+export type IntentBadgeTone = "question" | "handoff";
+
+export interface IntentBadge {
+  label: string;
+  tone: IntentBadgeTone;
+}
+
 export interface BridgeStatusRecord {
   agent_name: string;
   status: string;
