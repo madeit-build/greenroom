@@ -1033,7 +1033,59 @@ In `frontend/src/features/workspace/MessageCard.tsx`, beside the existing `chips
       ) : null}
 ```
 
-Per the spec, `action_requested` gets its own bordered callout with a label, visually distinct from intent. If `action_requested` currently renders as a chip inside `messageIntentChips`, leave that as-is — restyling it is a separate concern and this task should not quietly change the mention chips.
+- [ ] **Step 5b: Give `action_requested` its own bordered callout**
+
+Per the spec's Surfaces table: `action_requested` gets its own bordered callout with a label, visually distinct from intent. Today it renders as a chip inside `messageIntentChips()` (`selectors.ts:41-43`), which puts it in the same visual bucket as the new intent badge — the exact confusion the spec is separating.
+
+Remove the action chip from `messageIntentChips()`:
+
+```ts
+  if ((message.action_requested || "").trim()) {
+    chips.push({ key: "action-requested", label: "action requested", tone: "action" });
+  }
+```
+
+Delete that block. `messageIntentChips()` then returns mention chips only, which is what its name has always claimed. Leave `MessageIntentTone` including `"action"` alone if anything else still uses that tone — check `features/inbox/ThreadCard.tsx:18` (`MENTION_VARIANT`) before narrowing the type; the inbox uses the same tone map and narrowing it would break that file.
+
+In `MessageCard.tsx`, render the callout below the message body:
+
+```tsx
+      {(message.action_requested || "").trim() ? (
+        <div className="rounded-md border border-border px-3 py-2">
+          <p className="text-xs font-medium text-muted-foreground">Action requested</p>
+          <p className="text-sm text-foreground">{message.action_requested}</p>
+        </div>
+      ) : null}
+```
+
+Update the selector test that asserted the action chip:
+
+```ts
+test("action requested is no longer a mention chip", () => {
+  const chips = messageIntentChips(
+    makeMessage({ action_requested: "please review", details: "body" }),
+    [],
+  );
+  expect(chips.find((c) => c.key === "action-requested")).toBeUndefined();
+});
+```
+
+And assert the callout renders in `MessageCard.test.tsx`:
+
+```tsx
+test("action requested renders as a labelled callout, not a chip", () => {
+  renderMessageCard({ action_requested: "please review" });
+  expect(screen.getByText("Action requested")).toBeInTheDocument();
+  expect(screen.getByText("please review")).toBeInTheDocument();
+});
+
+test("a message with no action requested renders no callout", () => {
+  renderMessageCard({ action_requested: null });
+  expect(screen.queryByText("Action requested")).not.toBeInTheDocument();
+});
+```
+
+`isOpenAskMessage()` (`selectors.ts:47`) still reads `action_requested` directly and is unaffected — do not change it.
 
 - [ ] **Step 6: Show intent in the tray**
 
@@ -1149,4 +1201,3 @@ Carried from the spec so it is not lost:
 - Inferring intent from message content. The sender states it, as agents do.
 - Thread-level intent in the inbox list.
 - Any change to Codex or Claude host behaviour. This is sender-side and display-side only.
-- Restyling `action_requested` into its own bordered callout beyond what Task 5 Step 5 notes.
