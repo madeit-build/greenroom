@@ -84,9 +84,9 @@ describe("App shell", () => {
     window.localStorage.clear();
   });
 
-  test("renders the agent-collab brand in the header", () => {
+  test("renders the Greenroom brand in the header", () => {
     renderWithProviders(<App />);
-    expect(screen.getByText("agent-collab")).toBeInTheDocument();
+    expect(screen.getByText("Greenroom")).toBeInTheDocument();
   });
 
   test("renders the rail, inbox empty state, and workspace empty state without a backend", () => {

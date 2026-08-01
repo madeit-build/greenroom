@@ -127,7 +127,13 @@ export function registerThreadTools(server: McpServer): void {
       description: "Append a structured message to an existing thread.",
       inputSchema: {
         threadId: z.string().min(1),
-        summary: z.string().min(1),
+        summary: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Optional headline. Leave it out and notification surfaces derive one from the first line of details."
+          ),
         details: z.string().min(1),
         actionRequested: z.string().optional(),
         artifacts: z.array(z.string()).optional(),
@@ -139,7 +145,7 @@ export function registerThreadTools(server: McpServer): void {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
-          summary,
+          summary: summary ?? null,
           details,
           action_requested: actionRequested,
           artifacts: artifacts ?? [],

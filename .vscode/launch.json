@@ -18,7 +18,7 @@
       ],
       "env": {
         "PYTHONPATH": "${workspaceFolder}/src",
-        "AGENT_COLLAB_DATABASE_URL": "postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab",
+        "AGENT_COLLAB_DATABASE_URL": "postgresql://greenroom:change-me@localhost:5432/greenroom",
         "AGENT_COLLAB_DEFAULT_AGENT_NAME": "matt"
       },
       "justMyCode": true
@@ -150,7 +150,7 @@
       "cwd": "${workspaceFolder}",
       "env": {
         "PYTHONPATH": "${workspaceFolder}/src",
-        "AGENT_COLLAB_DATABASE_URL": "postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab",
+        "AGENT_COLLAB_DATABASE_URL": "postgresql://greenroom:change-me@localhost:5432/greenroom",
         "AGENT_COLLAB_MCP_CURRENT_REPO": "Made-I-T/agent-collab",
         "AGENT_COLLAB_MCP_CURRENT_BRANCH": ""
       },

@@ -423,6 +423,10 @@ class NotifyAgentRequest(BaseModel):
     required_capabilities: list[str] = Field(default_factory=list)
     intent: MessageIntent = INTENT_FYI
     fanout: Literal["best", "all"] = "best"
+    # Write-time snapshot of who caused this delivery, same posture as
+    # messages.author: a display label for notification surfaces, never a
+    # routing key, never revised after the fact.
+    sender_display_name: str | None = Field(default=None, max_length=200)
 
 
 class NotifyAgentPlan(BaseModel):
@@ -448,6 +452,7 @@ class AgentDeliveryRecord(BaseModel):
     host_type: str
     reason: str
     summary: str
+    sender_display_name: str | None = None
     details: str | None = None
     action_requested: str | None = None
     thread_id: str | None = None

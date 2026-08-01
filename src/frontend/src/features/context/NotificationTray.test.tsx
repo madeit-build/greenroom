@@ -22,6 +22,7 @@ function delivery(overrides: Partial<AgentDeliveryRecord> = {}): AgentDeliveryRe
     thread_url: null,
     required_capabilities: [],
     intent: "fyi",
+    sender_display_name: null,
     status: "pending",
     created_at: "2026-07-18T00:00:00.000Z",
     claimed_at: null,
@@ -68,7 +69,7 @@ describe("NotificationTray", () => {
     ]);
     expect(screen.getByText("First")).toBeInTheDocument();
     expect(screen.getByText("First detail")).toBeInTheDocument();
-    expect(screen.getByText("New agent-collab delivery")).toBeInTheDocument();
+    expect(screen.getByText("New Greenroom delivery")).toBeInTheDocument();
     expect(screen.getByText("please act")).toBeInTheDocument();
   });
 
@@ -106,5 +107,10 @@ describe("NotificationTray", () => {
     renderTray([delivery({ id: "d1", intent: "handoff", summary: "Over to you" })]);
     expect(screen.getByText("Over to you")).toBeInTheDocument();
     expect(screen.getByText("handoff")).toBeInTheDocument();
+  });
+
+  test("a delivery with a sender shows who it is from", () => {
+    renderTray([delivery({ id: "d1", sender_display_name: "wren" })]);
+    expect(screen.getByText(/from wren/i)).toBeInTheDocument();
   });
 });

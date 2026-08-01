@@ -79,6 +79,7 @@ export interface AgentDeliveryRecord {
   thread_url: string | null;
   required_capabilities: string[];
   intent: MessageIntent;
+  sender_display_name: string | null;
   status: string;
   created_at: string;
   claimed_at: string | null;

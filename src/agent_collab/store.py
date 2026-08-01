@@ -360,7 +360,8 @@ class CollaborationStore:
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     claimed_at TEXT,
-                    acknowledged_at TEXT
+                    acknowledged_at TEXT,
+                    sender_display_name TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS agent_attention (
@@ -550,7 +551,8 @@ class CollaborationStore:
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     claimed_at TEXT,
-                    acknowledged_at TEXT
+                    acknowledged_at TEXT,
+                    sender_display_name TEXT
                 )
                 """
             )
@@ -591,6 +593,8 @@ class CollaborationStore:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN claimed_at TEXT")
         if "intent" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
+        if "sender_display_name" not in delivery_columns:
+            connection.execute("ALTER TABLE agent_deliveries ADD COLUMN sender_display_name TEXT")
         self._relax_message_summary_not_null(connection)
         self._migrate_to_identity_handles(connection)
 
@@ -1775,14 +1779,15 @@ class CollaborationStore:
                     status=DELIVERY_STATUS_PENDING,
                     created_at=created_at,
                     acknowledged_at=None,
+                    sender_display_name=request.sender_display_name,
                 )
                 connection.execute(
                     """
                     INSERT INTO agent_deliveries (
                         id, agent_handle, host_id, host_type, reason, summary, details, action_requested,
-                        thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
+                        thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at, sender_display_name
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         delivery.id,
@@ -1802,6 +1807,7 @@ class CollaborationStore:
                         delivery.created_at.isoformat(),
                         delivery.claimed_at,
                         delivery.acknowledged_at,
+                        delivery.sender_display_name,
                     ),
                 )
                 deliveries.append(delivery)
@@ -2077,6 +2083,7 @@ class CollaborationStore:
             created_at=datetime.fromisoformat(row["created_at"]),
             claimed_at=datetime.fromisoformat(row["claimed_at"]) if row["claimed_at"] else None,
             acknowledged_at=datetime.fromisoformat(row["acknowledged_at"]) if row["acknowledged_at"] else None,
+            sender_display_name=row["sender_display_name"] if "sender_display_name" in row.keys() else None,
         )
 
     @staticmethod
