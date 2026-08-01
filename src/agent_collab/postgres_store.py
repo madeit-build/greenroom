@@ -6,6 +6,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
+from agent_collab import credentials
 from agent_collab.constants import (
     DELIVERY_STATUS_PENDING,
     HOST_STATUS_OFFLINE,
@@ -229,7 +230,8 @@ class PostgresCollaborationStore:
                         provisional BOOLEAN NOT NULL DEFAULT FALSE,
                         created_at TEXT NOT NULL,
                         renamed_at TEXT,
-                        last_seen_slot TEXT
+                        last_seen_slot TEXT,
+                        credential_hash TEXT
                     )
                     """
                 )
@@ -303,6 +305,12 @@ class PostgresCollaborationStore:
                     """
                     ALTER TABLE threads
                     ADD COLUMN IF NOT EXISTS decided_by TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE identities
+                    ADD COLUMN IF NOT EXISTS credential_hash TEXT
                     """
                 )
                 cursor.execute(
@@ -1875,8 +1883,32 @@ class PostgresCollaborationStore:
         avatar: str | None = None,
         provisional: bool = False,
     ) -> IdentityRecord:
+        """Mint an identity, discarding the one-time secret.
+
+        The signature stays stable for the many test call sites that mint
+        without needing to prove anything. An identity minted this way still
+        gets a credential_hash -- credentials.issue() runs either way -- it is
+        just that nobody holds the matching secret, so the identity is claimed
+        on first use like any other.
+        """
+        record, _ = self.mint_identity_with_credential(
+            display_name=display_name, avatar=avatar, provisional=provisional
+        )
+        return record
+
+    def mint_identity_with_credential(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> tuple[IdentityRecord, str]:
+        """Mint plus the one-time secret. The plain mint_identity() keeps its
+        signature for the many test call sites; it delegates here and drops
+        the secret (those identities are claimed on first use like any other)."""
         handle = new_handle()
         now = datetime.now(UTC).isoformat()
+        secret, digest = credentials.issue()
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 # A provisional identity still needs a name, because it is live
@@ -1897,10 +1929,10 @@ class PostgresCollaborationStore:
                     cursor.execute(
                         """
                         INSERT INTO identities
-                            (handle, display_name, avatar, provisional, created_at)
-                        VALUES (%s, %s, %s, %s, %s)
+                            (handle, display_name, avatar, provisional, created_at, credential_hash)
+                        VALUES (%s, %s, %s, %s, %s, %s)
                         """,
-                        (handle, name, normalize_avatar(avatar), provisional, now),
+                        (handle, name, normalize_avatar(avatar), provisional, now, digest),
                     )
                 except psycopg.errors.UniqueViolation as error:
                     connection.rollback()
@@ -1912,7 +1944,24 @@ class PostgresCollaborationStore:
                 cursor.execute("SELECT * FROM identities WHERE handle = %s", (handle,))
                 row = cursor.fetchone()
             connection.commit()
-        return self._row_to_identity(row)
+        return self._row_to_identity(row), secret
+
+    def set_identity_credential_hash(self, handle: str, digest: str | None) -> None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE identities SET credential_hash = %s WHERE handle = %s", (digest, handle)
+                )
+            connection.commit()
+
+    def get_identity_credential_hash(self, handle: str) -> str | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT credential_hash FROM identities WHERE handle = %s", (handle,)
+                )
+                row = cursor.fetchone()
+        return row["credential_hash"] if row is not None else None
 
     def get_identity(self, handle: str, *, ttl_seconds: int | None = None) -> IdentityRecord | None:
         with self._connect() as connection:

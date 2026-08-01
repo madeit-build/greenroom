@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Iterator, Protocol
 from uuid import uuid4
 
+from agent_collab import credentials
 from agent_collab.constants import (
     DELIVERY_STATUS_PENDING,
     HOST_STATUS_OFFLINE,
@@ -199,6 +200,15 @@ class CollaborationStoreProtocol(Protocol):
         avatar: str | None = None,
         provisional: bool = False,
     ) -> IdentityRecord: ...
+    def mint_identity_with_credential(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> tuple[IdentityRecord, str]: ...
+    def set_identity_credential_hash(self, handle: str, digest: str | None) -> None: ...
+    def get_identity_credential_hash(self, handle: str) -> str | None: ...
     def get_identity(
         self, handle: str, *, ttl_seconds: int | None = None
     ) -> IdentityRecord | None: ...
@@ -384,7 +394,8 @@ class CollaborationStore:
                     provisional INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     renamed_at TEXT,
-                    last_seen_slot TEXT
+                    last_seen_slot TEXT,
+                    credential_hash TEXT
                 );
 
                 -- This depends on nothing the migration does (only the table
@@ -595,6 +606,12 @@ class CollaborationStore:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
         if "sender_display_name" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN sender_display_name TEXT")
+        identity_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(identities)").fetchall()
+        }
+        if "credential_hash" not in identity_columns:
+            connection.execute("ALTER TABLE identities ADD COLUMN credential_hash TEXT")
         self._relax_message_summary_not_null(connection)
         self._migrate_to_identity_handles(connection)
 
@@ -2191,8 +2208,32 @@ class CollaborationStore:
         avatar: str | None = None,
         provisional: bool = False,
     ) -> IdentityRecord:
+        """Mint an identity, discarding the one-time secret.
+
+        The signature stays stable for the many test call sites that mint
+        without needing to prove anything. An identity minted this way still
+        gets a credential_hash -- credentials.issue() runs either way -- it is
+        just that nobody holds the matching secret, so the identity is claimed
+        on first use like any other.
+        """
+        record, _ = self.mint_identity_with_credential(
+            display_name=display_name, avatar=avatar, provisional=provisional
+        )
+        return record
+
+    def mint_identity_with_credential(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> tuple[IdentityRecord, str]:
+        """Mint plus the one-time secret. The plain mint_identity() keeps its
+        signature for the many test call sites; it delegates here and drops
+        the secret (those identities are claimed on first use like any other)."""
         handle = new_handle()
         now = datetime.now(UTC).isoformat()
+        secret, digest = credentials.issue()
         with self._connect() as connection:
             # A provisional identity still needs a name, because it is live and
             # addressable from the moment it is minted. The proposal is drawn
@@ -2217,10 +2258,10 @@ class CollaborationStore:
                 connection.execute(
                     """
                     INSERT INTO identities
-                        (handle, display_name, avatar, provisional, created_at)
-                    VALUES (?, ?, ?, ?, ?)
+                        (handle, display_name, avatar, provisional, created_at, credential_hash)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now),
+                    (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now, digest),
                 )
             except sqlite3.IntegrityError as error:
                 holder = connection.execute(
@@ -2232,7 +2273,20 @@ class CollaborationStore:
             row = connection.execute(
                 "SELECT * FROM identities WHERE handle = ?", (handle,)
             ).fetchone()
-        return self._row_to_identity(row)
+        return self._row_to_identity(row), secret
+
+    def set_identity_credential_hash(self, handle: str, digest: str | None) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE identities SET credential_hash = ? WHERE handle = ?", (digest, handle)
+            )
+
+    def get_identity_credential_hash(self, handle: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT credential_hash FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return row["credential_hash"] if row is not None else None
 
     @staticmethod
     def _live_handles(connection: sqlite3.Connection, ttl_seconds: int) -> set[str]:

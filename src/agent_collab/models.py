@@ -236,6 +236,12 @@ class IdentityRecord(BaseModel):
     has_live_host: bool = False
 
 
+class MintIdentityResponse(IdentityRecord):
+    # The one place a secret ever appears. The field name says what the UI
+    # must say: this is shown once and never again.
+    credential: str
+
+
 class MintIdentityRequest(BaseModel):
     display_name: str | None = None
     avatar: str | None = None

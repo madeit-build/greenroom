@@ -41,6 +41,7 @@ from agent_collab.models import (
     MessageAuthor,
     MessageRecord,
     MintIdentityRequest,
+    MintIdentityResponse,
     NotifyAgentPlan,
     NotifyAgentResult,
     NotifyAgentRequest,
@@ -301,14 +302,15 @@ def get_host_contract_detail(host_type: str) -> HostContractRecord:
     return contract
 
 
-@app.post("/identities", response_model=IdentityRecord)
-def mint_identity(request: MintIdentityRequest) -> IdentityRecord:
+@app.post("/identities", response_model=MintIdentityResponse)
+def mint_identity(request: MintIdentityRequest) -> MintIdentityResponse:
     try:
-        return store.mint_identity(
+        record, secret = store.mint_identity_with_credential(
             display_name=request.display_name,
             avatar=request.avatar,
             provisional=request.provisional,
         )
+        return MintIdentityResponse(**record.model_dump(), credential=secret)
     except InvalidDisplayNameError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except DisplayNameTakenError as error:
