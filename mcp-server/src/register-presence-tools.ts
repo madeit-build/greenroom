@@ -11,6 +11,7 @@ export function registerPresenceTools(server: McpServer): void {
     "heartbeat_presence",
     {
       title: "Heartbeat Presence",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: "Update MCP presence through the HTTP API.",
       inputSchema: {
         repo: z.string().optional(),
@@ -40,6 +41,7 @@ export function registerPresenceTools(server: McpServer): void {
     "list_presence",
     {
       title: "List Presence",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List current presence records from the agent-collab API.",
       inputSchema: {}
     },

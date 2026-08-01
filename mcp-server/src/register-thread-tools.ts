@@ -15,6 +15,7 @@ export function registerThreadTools(server: McpServer): void {
     "list_threads",
     {
       title: "List Threads",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "List collaboration threads from the agent-collab API.",
       inputSchema: {
         status: z.enum(THREAD_STATUS_VALUES).optional(),
@@ -44,6 +45,7 @@ export function registerThreadTools(server: McpServer): void {
     "list_thread_messages",
     {
       title: "List Thread Messages",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "Fetch messages for a thread, optionally after a known message id for replay.",
       inputSchema: {
         threadId: z.string().min(1),
@@ -69,6 +71,7 @@ export function registerThreadTools(server: McpServer): void {
     "get_thread",
     {
       title: "Get Thread",
+      annotations: { readOnlyHint: true, openWorldHint: false },
       description: "Fetch one collaboration thread with its message history.",
       inputSchema: {
         threadId: z.string().min(1)
@@ -87,6 +90,7 @@ export function registerThreadTools(server: McpServer): void {
     "create_thread",
     {
       title: "Create Thread",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Create a collaboration thread via the HTTP API.",
       inputSchema: {
         topic: z.string().min(1),
@@ -119,6 +123,7 @@ export function registerThreadTools(server: McpServer): void {
     "add_message",
     {
       title: "Add Message",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Append a structured message to an existing thread.",
       inputSchema: {
         threadId: z.string().min(1),
@@ -152,6 +157,7 @@ export function registerThreadTools(server: McpServer): void {
     "mark_thread_read",
     {
       title: "Mark Thread Read",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: "Persist the caller's read cursor for a thread.",
       inputSchema: {
         threadId: z.string().min(1),
@@ -177,6 +183,9 @@ export function registerThreadTools(server: McpServer): void {
     "decide_thread",
     {
       title: "Decide Thread",
+      // destructiveHint because deciding locks the thread permanently; the
+      // description already tells the model there is no undo.
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       description:
         "Mark one message as the thread's decision. This locks the thread permanently: it stops accepting " +
         "messages, cannot be reopened, and the decision cannot be changed or unmarked. To revisit a decision, " +
@@ -203,6 +212,7 @@ export function registerThreadTools(server: McpServer): void {
     "resolve_thread",
     {
       title: "Resolve Thread",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       description:
         "Deprecated: use decide_thread, which records which message is the decision. Resolve a collaboration thread.",
       inputSchema: {

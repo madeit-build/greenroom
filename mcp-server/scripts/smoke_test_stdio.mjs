@@ -21,10 +21,14 @@ const watchdog = setTimeout(() => {
 watchdog.unref?.();
 
 // The server logs startup facts and warnings on stderr, so stderr is forwarded
-// rather than treated as a failure. A dead child is what fails the run.
+// rather than treated as a failure. A dead child is what fails the run --
+// unless the death is our own teardown SIGTERM in the finally block below,
+// which tsx reports as exit 143. Without the flag, a fully successful run
+// still exited 1 by tripping its own dead-child detector.
+let shuttingDown = false;
 child.stderr.on("data", (chunk) => process.stderr.write(chunk));
 child.on("exit", (code) => {
-  if (code !== null && code !== 0) {
+  if (!shuttingDown && code !== null && code !== 0) {
     console.error(`server exited with code ${code}`);
     process.exitCode = 1;
   }
@@ -88,5 +92,6 @@ try {
   console.log(JSON.stringify(await readMessage(), null, 2));
 } finally {
   clearTimeout(watchdog);
+  shuttingDown = true;
   child.kill("SIGTERM");
 }
