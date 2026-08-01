@@ -9,6 +9,13 @@ import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
 import type { BridgeEvent } from "./types.js";
 
+// Must match the backend's WS_AUTH_SUBPROTOCOL (src/agent_collab/security.py)
+// exactly -- it is the wire contract both ends agree on, not a secret. A
+// token in a query string would leak into access/proxy logs; the `ws`
+// library sets this via `new WebSocket(url, [subprotocol, token])`, which
+// the server reads back off the Sec-WebSocket-Protocol handshake header.
+const WS_AUTH_SUBPROTOCOL = "greenroom.auth.v1";
+
 const recentlyNotifiedAt = new Map<string, number>();
 const recentlyPokedAt = new Map<string, number>();
 const processedEventKeys = new Set<string>();
@@ -119,7 +126,7 @@ async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
     // so this (or at least the next) presence title resolves to a name
     // instead of falling back to the placeholder.
     try {
-      await refreshRoster(config.apiBaseUrl);
+      await refreshRoster(config.apiBaseUrl, config.identityHandle, config.identityToken);
     } catch (error) {
       console.error("[bridge] failed to refresh identity roster", error);
     }
@@ -213,7 +220,19 @@ function connect(): void {
     `[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
     `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`
   );
-  const socket = new WebSocket(config.websocketUrl);
+  // A configured identity authenticates the socket the same way the
+  // frontend does: the token rides the Sec-WebSocket-Protocol subprotocol
+  // list (never a query param, so it stays out of access/proxy logs) and
+  // the handle is an ordinary query param. With no identity configured this
+  // connects unauthenticated, which only the server accepts under
+  // AGENT_COLLAB_ANON_READ (see identity.ts's module comment).
+  const socket =
+    config.identityHandle && config.identityToken
+      ? new WebSocket(`${config.websocketUrl}?handle=${encodeURIComponent(config.identityHandle)}`, [
+          WS_AUTH_SUBPROTOCOL,
+          config.identityToken,
+        ])
+      : new WebSocket(config.websocketUrl);
   void writeBridgeState(config, { status: "connecting" });
 
   socket.on("open", () => {
@@ -246,7 +265,7 @@ async function main(): Promise<void> {
   // Best-effort only: warmRosterCache() never rejects, so an unreachable
   // HTTP API cannot stop the daemon from connecting to the websocket feed,
   // which is the only thing it actually depends on to function.
-  await warmRosterCache(config.apiBaseUrl);
+  await warmRosterCache(config.apiBaseUrl, config.identityHandle, config.identityToken);
   connect();
 }
 
