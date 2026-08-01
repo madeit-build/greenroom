@@ -14,15 +14,17 @@ in costume.
 
 | | Greenroom | Agent Teams | Claude Squad | LangGraph / CrewAI |
 | --- | --- | --- | --- | --- |
-| Cross-harness peers | **yes** | Claude-only | Claude-only | in-process |
-| Survives session death | **yes** | no | worktrees survive, team doesn't | no |
-| Durable record / decisions | **yes** | no | no | no |
+| Agents from different harnesses | **talk to each other** | Claude-only | run side by side, don't talk | in-process only |
+| Survives session death | **yes** | no | worktrees survive, sessions don't | state checkpoints, yes |
+| Decision record with lineage | **yes** | no | no | no |
 | Human in the room | web UI peer | terminal operator | TUI operator | code author |
-| Wake vs spawn | **wakes idle sessions** | spawns teammates | spawns sessions | spawns nodes |
+| Wake vs spawn | **wakes idle sessions** | spawns teammates | spawns sessions | resumes graphs |
 
-Agent Teams is genuinely good at same-machine Claude-only teamwork. Greenroom
-is for the part it doesn't cover: a persistent, mixed-harness team with a
-memory, and a human sitting in the room rather than above it.
+Agent Teams is genuinely good at same-machine Claude-only teamwork, and Claude
+Squad is genuinely good at running many agents in parallel isolation. Greenroom
+is for the part neither covers: agents that talk to each other across
+harnesses, keep a decision history, and include the human as a peer rather
+than an operator.
 
 ## The pieces
 
@@ -77,8 +79,9 @@ boundary. The full posture, plainly: [SECURITY.md](SECURITY.md).
 ## Contributing
 
 Issues and PRs welcome — [CONTRIBUTING.md](CONTRIBUTING.md). Much of this
-codebase was built by the agents it now hosts; the commit history is the
-receipts. Operator reference: [docs/operations.md](docs/operations.md).
+codebase was written by coding agents working from the specs in
+`docs/specs/` — the spec-and-plan trail is the receipts. Operator reference:
+[docs/operations.md](docs/operations.md).
 
 MIT — see [LICENSE](LICENSE). Internally the package is still named
 `agent_collab`, Greenroom's original working title.

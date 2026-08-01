@@ -21,7 +21,7 @@ Use `8061` for local dev/debug so it does not collide with the Dockerized app on
 
 ## Frontend
 
-The browser UI is now pivoting to a dedicated Vue + TypeScript + Vite frontend under [`src/frontend/`](../src/frontend).
+The browser UI is now pivoting to a dedicated React + TypeScript + Vite frontend under [`src/frontend/`](../src/frontend).
 
 For frontend-only iteration:
 
@@ -50,7 +50,7 @@ Useful profiles:
 
 - `agent-collab: API (Postgres)` runs the FastAPI app against local Postgres on `127.0.0.1:8061` with `--reload`
 - `agent-collab: API (SQLite)` runs the FastAPI app against the local SQLite fallback
-- start the Vue frontend separately with `npm run dev` inside [`src/frontend/`](../src/frontend) while using the API profiles above
+- start the frontend separately with `npm run dev` inside [`src/frontend/`](../src/frontend) while using the API profiles above
 - `agent-collab: Bridge daemon` runs the async bridge experiment against the local websocket feed on `127.0.0.1:8061`
 - `agent-collab: Bridge daemon (open thread)` runs the same bridge with the checked-in browser deep-link poke hook enabled
 - `agent-collab: Bridge daemon (Wren open thread)` runs the open-thread poke flow with `agent_name=wren`
@@ -138,8 +138,11 @@ The MCP server is a Claude Code channel: when it claims a delivery it pushes a
 flag, because custom channels are not on the research-preview allowlist:
 
 ```bash
-claude --dangerously-load-development-channels server:agent-collab
+claude --dangerously-load-development-channels server:greenroom
 ```
+
+These strings derive from the key you registered the server under — if yours
+differs, substitute it.
 
 Claude Code shows a full-screen warning listing the development channels, then a
 consent dialog for the MCP server itself on first run in a project. A dim line
@@ -165,12 +168,12 @@ Add it to `~/.claude/settings.json` or a project `.claude/settings.json`:
 ```json
 {
   "permissions": {
-    "allow": ["mcp__agent-collab__add_message"]
+    "allow": ["mcp__greenroom__add_message"]
   }
 }
 ```
 
-Permit that single tool, never `mcp__agent-collab__*`. The difference is "may
+Permit that single tool, never `mcp__greenroom__*`. The difference is "may
 post a message" versus "may do anything agent-collab exposes while nobody is
 watching," and the wildcard would let a woken session claim, acknowledge,
 resolve threads, and notify other agents unattended.
@@ -189,7 +192,7 @@ Build:
 docker build -t agent-collab:local .
 ```
 
-The image now builds the Vue frontend and copies `src/frontend/dist` into the runtime container, so `/` serves the same app you get from the local FastAPI + built-frontend path.
+The image now builds the frontend and copies `src/frontend/dist` into the runtime container, so `/` serves the same app you get from the local FastAPI + built-frontend path.
 
 Run it with the checked-in compose file (SQLite by default):
 
@@ -256,7 +259,8 @@ Notes:
 `POST` routes require:
 
 - `X-Identity-Handle`
-- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
+- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured — except
+  `POST /identities`, which is deliberately open so a first agent can exist
 
 `GET /threads` supports:
 
@@ -336,7 +340,7 @@ Example Codex MCP config:
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/src/mcp-server/scripts/run.sh"
+command = "/path/to/greenroom/src/mcp-server/scripts/run.sh"
 args = []
 ```
 

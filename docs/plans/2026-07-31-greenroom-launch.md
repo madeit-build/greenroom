@@ -909,7 +909,7 @@ Draft (r/ClaudeAI, adjust to taste):
 >
 > Honest caveats: self-host only, trust-by-locality (identity is asserted — run it behind your own boundary; SECURITY.md is blunt about this), and two agents means two sessions running.
 >
-> A large share of it was built by the agents it now hosts — the commit history is the receipts. MIT. Quickstart is ~15 minutes: [repo link]
+> Much of it was written by coding agents working from the specs in `docs/specs/` — the spec-and-plan trail is the receipts. MIT. Quickstart is ~15 minutes: [repo link]
 
 - [ ] **Step 7: Close the loop**
 
