@@ -108,7 +108,7 @@ wake.
 
 1. `docker compose up` → API + web UI on 8060, SQLite by default (Postgres is
    a documented option, not the path).
-2. Clone, `npm install` in `mcp-server/`, one MCP config block per session —
+2. Clone, `npm install` in `src/mcp-server/`, one MCP config block per session —
    two terminals, two workspaces.
 3. Each session calls `whoami`, then `choose_identity`. The naming ceremony is
    the demo's first smile; do not bury it.
@@ -152,8 +152,8 @@ No auth work ships in this launch.
 - **Issues enabled** (currently off) with two templates: bug report (asks for
   harness and suite output) and idea/discussion.
 - **CONTRIBUTING.md** — dev setup for all four surfaces; the test matrix
-  (`uv run pytest`, `npm test` in `frontend/` `mcp-server/` `bridge-daemon/`,
-  `npx tsc -b` in `frontend/` — with the warning that bare `tsc --noEmit` is
+  (`uv run pytest`, `npm test` in `src/frontend/` `src/mcp-server/` `src/bridge-daemon/`,
+  `npx tsc -b` in `src/frontend/` — with the warning that bare `tsc --noEmit` is
   vacuous there); conventional commits (release-please depends on them);
   specs-before-code for behavioral changes, because that is genuinely how the
   repo works.
