@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 import agent_collab.main as main_module
 from agent_collab.main import app
+from agent_collab.security import WS_AUTH_SUBPROTOCOL
 from agent_collab.store import CollaborationStore
 
 
@@ -51,10 +52,11 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
     )
     assert host_response.status_code == 200
 
-    # WS /ws proves identity via query params -- a browser cannot set
-    # WebSocket handshake headers, so handle+token travel this way instead.
+    # WS /ws proves identity via the Sec-WebSocket-Protocol subprotocol list
+    # (not a query param, which would leak the token into access/proxy logs);
+    # `handle` is not a secret and stays a query param.
     with client.websocket_connect(
-        f"/ws?handle={dex}&token={dex_minted['credential']}"
+        f"/ws?handle={dex}", subprotocols=[WS_AUTH_SUBPROTOCOL, dex_minted["credential"]]
     ) as websocket:
         websocket.send_text("ready")
 

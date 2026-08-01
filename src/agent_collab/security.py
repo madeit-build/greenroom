@@ -6,6 +6,19 @@ from agent_collab.store import CollaborationStoreProtocol, _MISSING_IDENTITY
 CREDENTIALS_REQUIRED = "Identity credentials required."
 ISSUE_HEADER = "X-Identity-Credential-Issued"
 
+# WS /ws auth sentinel. A token in a query string leaks into access/proxy
+# logs, and "browsers can't set WS headers" is false -- they set the
+# subprotocol list via `new WebSocket(url, protocols)`, which arrives on the
+# server as the Sec-WebSocket-Protocol header. This value is never a secret
+# itself; it is the fixed first element that lets the server tell "no auth
+# offered" apart from "a token was offered" without guessing, and it is
+# echoed back via `websocket.accept(subprotocol=...)` so the browser's
+# `new WebSocket()` call resolves instead of failing the handshake (a client
+# that offers subprotocols and gets none back is rejected by the WebSocket
+# spec). The handle travels as an ordinary `?handle=` query param instead --
+# it is not a secret, only the token must stay out of logs.
+WS_AUTH_SUBPROTOCOL = "greenroom.auth.v1"
+
 
 def _unauthorized() -> HTTPException:
     # One body for every failure mode: unknown handle, missing token, wrong

@@ -6,12 +6,14 @@ export type DecisionLens = "all" | "open-asks" | "artifacts";
 
 export interface SessionConfig {
   default_agent_name: string;
-  auth_token_required: boolean;
   app_name: string;
+  // Reads are closed behind proof unless the instance opted in (the
+  // AGENT_COLLAB_ANON_READ env var). App.tsx's persistent banner reads this.
+  anon_read: boolean;
 }
 
-// GET /identities roster row / POST /identities mint response. The one place
-// that maps an opaque handle back to the display name a human should see.
+// GET /identities roster row. The one place that maps an opaque handle back
+// to the display name a human should see.
 export interface IdentityRecord {
   handle: string;
   display_name: string;
@@ -20,6 +22,13 @@ export interface IdentityRecord {
   created_at: string;
   renamed_at: string | null;
   last_seen_slot: string | null;
+}
+
+// POST /identities mint response: the roster row plus the one place a
+// credential secret is ever handed over. Shown once, at mint time, by
+// WelcomeScreen -- never rendered, never logged, never asked for again.
+export interface MintIdentityResponse extends IdentityRecord {
+  credential: string;
 }
 
 export interface ThreadRecord {

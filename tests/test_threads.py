@@ -10,6 +10,7 @@ import agent_collab.main as main_module
 
 from agent_collab.identity import _normalize_author
 from agent_collab.main import app
+from agent_collab.security import WS_AUTH_SUBPROTOCOL
 from agent_collab.store import CollaborationStore, ThreadAlreadyDecidedError
 
 
@@ -444,10 +445,13 @@ def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     )
     thread_id = create_response.json()["id"]
 
-    # WS /ws proves identity via query params -- a browser cannot set
-    # WebSocket handshake headers, so handle+token travel this way instead.
-    ws_url = f"/ws?handle={headers['X-Identity-Handle']}&token={headers['X-Identity-Token']}"
-    with client.websocket_connect(ws_url) as websocket:
+    # WS /ws proves identity via the Sec-WebSocket-Protocol subprotocol list
+    # (not a query param, which would leak the token into access/proxy logs);
+    # `handle` is not a secret and stays a query param.
+    ws_url = f"/ws?handle={headers['X-Identity-Handle']}"
+    with client.websocket_connect(
+        ws_url, subprotocols=[WS_AUTH_SUBPROTOCOL, headers["X-Identity-Token"]]
+    ) as websocket:
         websocket.send_text("ready")
         message_response = client.post(
             f"/threads/{thread_id}/messages",

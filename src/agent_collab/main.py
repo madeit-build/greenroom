@@ -59,7 +59,7 @@ from agent_collab.models import (
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
-from agent_collab.security import ISSUE_HEADER, identity_is_proven_and_claimed, prove_identity
+from agent_collab.security import ISSUE_HEADER, WS_AUTH_SUBPROTOCOL, identity_is_proven_and_claimed, prove_identity
 from agent_collab.summaries import derive_delivery_summary
 from agent_collab.store import (
     CollaborationStore,
@@ -839,22 +839,45 @@ def mark_thread_read(
 async def websocket_endpoint(
     websocket: WebSocket,
     handle: str | None = None,
-    token: str | None = None,
 ) -> None:
     """Every broadcast is full message bodies -- summary, details, author --
     so this socket is a read, and reads close behind proof the same as every
-    GET. A browser cannot set headers on a WebSocket handshake, so the proof
-    travels as query params instead.
+    GET.
+
+    The proof travels via the `Sec-WebSocket-Protocol` subprotocol list, not
+    a query param: `new WebSocket(url, ["greenroom.auth.v1", token])` sets it
+    from the browser, and unlike a query string it does not end up in access
+    or proxy logs. `handle` stays an ordinary query param -- it is not a
+    secret, only the token needs to stay out of logs. Starlette hands the
+    offered list back joined as one comma-separated header value; this reads
+    it directly rather than trusting `websocket.scope["subprotocols"]`, since
+    the header is the actual wire contract both ends have to agree on.
 
     No first-use claim here: an unclaimed identity is refused outright rather
     than bound, because there is no response header on a WS handshake to hand
     the minted secret back on -- claiming here would permanently strand it.
     Claim over HTTP first, then connect.
+
+    Refuse-before-accept: a rejected handshake is `websocket.close(code=1008)`
+    called *before* `accept()`. A real browser sees this as an HTTP 403
+    handshake rejection, not a 1008 close frame -- only `TestClient` exposes
+    the 1008 code directly -- so the frontend must not branch on reading it.
     """
-    if not ANON_READ and not identity_is_proven_and_claimed(store, handle, token):
-        await websocket.close(code=1008)
-        return
-    await websocket.accept()
+    offered = [value.strip() for value in websocket.headers.get("sec-websocket-protocol", "").split(",") if value.strip()]
+    token = next((value for value in offered if value != WS_AUTH_SUBPROTOCOL), None)
+
+    if not ANON_READ:
+        if not identity_is_proven_and_claimed(store, handle, token):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept(subprotocol=WS_AUTH_SUBPROTOCOL)
+    else:
+        # Anyone may read under ANON_READ; no token is required. Still echo
+        # the sentinel back if the caller offered it, since a client that
+        # offers a subprotocol and gets none accepted has its handshake
+        # rejected by the WebSocket spec.
+        await websocket.accept(subprotocol=WS_AUTH_SUBPROTOCOL if WS_AUTH_SUBPROTOCOL in offered else None)
+
     connections.add(websocket)
     try:
         while True:

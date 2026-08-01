@@ -43,6 +43,22 @@ describe("additional load-bearing transitions", () => {
     expect(s.identityHandle).toBe("agt_1111111111111111");
   });
 
+  test("SET_IDENTITY_CREDENTIAL stores the issued or minted credential", () => {
+    const s = reducer(initialState, { type: "SET_IDENTITY_CREDENTIAL", value: "grt_abc" });
+    expect(s.identityCredential).toBe("grt_abc");
+  });
+
+  test("CLEAR_IDENTITY drops both the handle and the credential together", () => {
+    const authenticated = {
+      ...initialState,
+      identityHandle: "agt_1111111111111111",
+      identityCredential: "grt_dead",
+    };
+    const s = reducer(authenticated, { type: "CLEAR_IDENTITY" });
+    expect(s.identityHandle).toBeNull();
+    expect(s.identityCredential).toBeNull();
+  });
+
   test("OPEN_FOLLOW_UP sets followUpContext, prefills the form, and opens the modal", () => {
     const followUpContext = {
       parentThreadId: "T1",

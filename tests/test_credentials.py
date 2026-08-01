@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import agent_collab.main as main_module
 from agent_collab import credentials
 from agent_collab.main import app
+from agent_collab.security import WS_AUTH_SUBPROTOCOL
 from agent_collab.store import CollaborationStore
 from tests.conftest import auth_headers_for, mint_with_secret
 
@@ -290,7 +291,10 @@ def test_ws_refuses_an_unclaimed_identity_even_with_a_handle(tmp_path: Path) -> 
     with patch.object(main_module, "store", store):
         client = TestClient(app)
         with pytest.raises(WebSocketDisconnect) as excinfo:
-            with client.websocket_connect(f"/ws?handle={legacy.handle}&token=whatever"):
+            with client.websocket_connect(
+                f"/ws?handle={legacy.handle}",
+                subprotocols=[WS_AUTH_SUBPROTOCOL, "whatever"],
+            ):
                 pass
     assert excinfo.value.code == 1008
 
@@ -300,9 +304,28 @@ def test_ws_with_a_claimed_identitys_proof_connects(tmp_path: Path) -> None:
     _identity, headers = mint_with_secret(store, display_name="dex")
     with patch.object(main_module, "store", store):
         client = TestClient(app)
-        url = f"/ws?handle={headers['X-Identity-Handle']}&token={headers['X-Identity-Token']}"
-        with client.websocket_connect(url) as websocket:
+        url = f"/ws?handle={headers['X-Identity-Handle']}"
+        with client.websocket_connect(
+            url, subprotocols=[WS_AUTH_SUBPROTOCOL, headers["X-Identity-Token"]]
+        ) as websocket:
             websocket.send_text("ready")
+            assert websocket.accepted_subprotocol == WS_AUTH_SUBPROTOCOL
+
+
+def test_ws_a_wrong_token_in_the_subprotocol_is_refused_pre_accept(tmp_path: Path) -> None:
+    # Same shape as the unclaimed case above, but this time the identity IS
+    # claimed -- the offered token just doesn't match its stored digest.
+    store = build_store(tmp_path)
+    _identity, headers = mint_with_secret(store, display_name="dex")
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        with pytest.raises(WebSocketDisconnect) as excinfo:
+            with client.websocket_connect(
+                f"/ws?handle={headers['X-Identity-Handle']}",
+                subprotocols=[WS_AUTH_SUBPROTOCOL, "grt_wrong"],
+            ):
+                pass
+    assert excinfo.value.code == 1008
 
 
 def test_ws_stays_open_under_anon_read(tmp_path: Path, monkeypatch) -> None:
@@ -312,6 +335,21 @@ def test_ws_stays_open_under_anon_read(tmp_path: Path, monkeypatch) -> None:
         client = TestClient(app)
         with client.websocket_connect("/ws") as websocket:
             websocket.send_text("ready")
+            # No subprotocol was offered, so none is echoed back.
+            assert websocket.accepted_subprotocol is None
+
+
+def test_ws_under_anon_read_echoes_the_sentinel_only_if_offered(tmp_path: Path, monkeypatch) -> None:
+    store = build_store(tmp_path)
+    with patch.object(main_module, "store", store):
+        monkeypatch.setattr(main_module, "ANON_READ", True)
+        client = TestClient(app)
+        # No token needed under ANON_READ; the sentinel alone is enough for
+        # the browser's `new WebSocket()` call to resolve instead of having
+        # its offered subprotocol list rejected outright.
+        with client.websocket_connect("/ws", subprotocols=[WS_AUTH_SUBPROTOCOL]) as websocket:
+            websocket.send_text("ready")
+            assert websocket.accepted_subprotocol == WS_AUTH_SUBPROTOCOL
 
 
 # --- Task 3: adoption is rotation. There is deliberately no separate

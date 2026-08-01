@@ -124,6 +124,12 @@ export function reducer(state: WorkspaceState, action: WorkspaceAction): Workspa
     case "SET_IDENTITY_HANDLE":
       return { ...state, identityHandle: action.value };
 
+    case "SET_IDENTITY_CREDENTIAL":
+      return { ...state, identityCredential: action.value };
+
+    case "CLEAR_IDENTITY":
+      return { ...state, identityHandle: null, identityCredential: null };
+
     case "PUSH_BROWSER_NOTIFICATION":
       return {
         ...state,

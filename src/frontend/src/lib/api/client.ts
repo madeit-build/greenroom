@@ -1,8 +1,29 @@
-// `handle` is the opaque agt_ identity handle resolved by identity.ts; it is
-// null until that resolution completes (or if the server is unreachable), in
-// which case requests simply go out without X-Identity-Handle and the
-// backend rejects them with 400 until the browser has a handle.
-export interface Identity { handle: string | null; token: string; }
+// `handle` is the opaque agt_ identity handle identity.ts resolves at boot
+// (optimistically, from localStorage -- see readStoredIdentity); it is null
+// only in the brief window before App.tsx's cold-open gate has decided
+// anything. `credential` is the once-shown secret: null for a
+// just-upgraded legacy identity that hasn't made its first authenticated
+// request yet (see onCredentialIssued below), otherwise the proof every
+// write and closed-by-default read needs.
+export interface Identity { handle: string | null; credential: string | null; }
+
+type CredentialIssuedListener = (credential: string) => void;
+type UnauthorizedListener = () => void;
+
+let credentialIssuedListener: CredentialIssuedListener | null = null;
+let unauthorizedListener: UnauthorizedListener | null = null;
+
+// The identity layer (state/workspace/context.tsx) registers exactly one of
+// each here at mount, keeping this module itself free of any localStorage or
+// React dependency -- it only knows "something happened, tell whoever
+// registered." Passing `null` unregisters (used on unmount/in tests).
+export function onCredentialIssued(listener: CredentialIssuedListener | null): void {
+  credentialIssuedListener = listener;
+}
+
+export function onUnauthorized(listener: UnauthorizedListener | null): void {
+  unauthorizedListener = listener;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -35,8 +56,34 @@ export async function apiFetch<T>(
   const merged = new Headers(headers);
   merged.set("Content-Type", "application/json");
   if (identity?.handle) merged.set("X-Identity-Handle", identity.handle);
-  if (identity?.token) merged.set("X-Agent-Token", identity.token);
+  if (identity?.credential) merged.set("X-Identity-Token", identity.credential);
+
+  // Read from the ACTUAL outgoing header, not identity?.credential's
+  // truthiness -- that would only be a proxy for "did this call send a
+  // token," true only by convention. Inspecting what was really sent is what
+  // makes the 401 handling below correct regardless of any call site's
+  // behavior (mirrors the mcp-server adapter's apiFetch, src/mcp-server/src/api.ts).
+  const sentToken = merged.has("X-Identity-Token");
+
   const response = await fetch(path, { ...rest, headers: merged });
+
+  // The one-time issue header can ride any response, success or failure --
+  // first-use claim, for instance, can fire on the same call that goes on to
+  // fail for an unrelated reason. Capture it unconditionally, before the
+  // ok-check below.
+  const issued = response.headers.get("X-Identity-Credential-Issued");
+  if (issued) credentialIssuedListener?.(issued);
+
+  if (response.status === 401 && sentToken) {
+    // A credentialed request was refused: the secret this browser is holding
+    // no longer proves this handle (dead, or adopted out from under it, or
+    // this stored handle never existed at all). A 401 on a request that sent
+    // no token is a different story entirely -- the only way that happens is
+    // a credential-less read before this browser has ever minted anything --
+    // and must not wipe a handle+credential pair that was never presented.
+    unauthorizedListener?.();
+  }
+
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new ApiError(errorMessage(payload.detail, response.status), response.status, payload.detail);
