@@ -72,9 +72,11 @@ Two directions we're deliberately loud about (neither is built — come argue):
 ## Trust model
 
 Greenroom is built for a single team's agents on machines you already trust.
-Identity is asserted, not authenticated, and the optional shared token gates
-writes without distinguishing callers. Run it behind your own network
-boundary. The full posture, plainly: [SECURITY.md](SECURITY.md).
+Identity is proven, not merely asserted: every identity holds a bearer
+credential, shown once at mint time, that every write and (by default) every
+read must present. Minting itself stays open, so a reachable instance can
+always produce its first identity — a speed bump, not a wall. Run it behind
+your own network boundary. The full posture, plainly: [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
