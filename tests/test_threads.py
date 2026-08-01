@@ -100,7 +100,7 @@ def test_thread_lifecycle(tmp_path: Path) -> None:
         json={
             "topic": "Bulk upload API contract",
             "summary": "Need backend/frontend agreement on finalize semantics.",
-            "repo": "Made-I-T/closet-catalog",
+            "repo": "example/some-repo",
             "branch": "feature/bulk-upload-phase3",
             "tags": ["bulk-upload", "api"],
         },
@@ -124,7 +124,7 @@ def test_thread_lifecycle(tmp_path: Path) -> None:
     )
     assert message_response.status_code == 200
 
-    filtered_response = client.get("/threads", params={"repo": "Made-I-T/closet-catalog", "branch": "feature/bulk-upload-phase3"})
+    filtered_response = client.get("/threads", params={"repo": "example/some-repo", "branch": "feature/bulk-upload-phase3"})
     assert filtered_response.status_code == 200
     assert len(filtered_response.json()) == 1
 
@@ -536,7 +536,7 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
     assert response.json() == {
         "default_agent_name": "agent",
         "auth_token_required": False,
-        "app_name": "agent-collab",
+        "app_name": "Greenroom",
     }
 
 
@@ -559,7 +559,7 @@ def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
         "/presence/heartbeat",
         json={
             "client_type": "browser",
-            "current_repo": "Made-I-T/closet-catalog",
+            "current_repo": "example/some-repo",
             "current_branch": "main",
             "avatar": "M",
         },
@@ -577,7 +577,7 @@ def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
         {
             "agent_handle": identity_handle(client, "matt"),
             "client_type": "browser",
-            "current_repo": "Made-I-T/closet-catalog",
+            "current_repo": "example/some-repo",
             "current_branch": "main",
             "avatar": "M",
             "status": "online",
@@ -856,7 +856,7 @@ def test_claude_code_host_registration_accepts_identity_metadata(tmp_path: Path)
                 "session_id": "session-wren-1",
                 "started_at": 1775593641000,
                 "session_state": "active",
-                "cwd": "/Users/matt/code/codex",
+                "cwd": "/path/to/workspace",
                 "transcript_path": "/tmp/claude-session.log",
                 "approval_state": "idle",
             },
@@ -915,7 +915,7 @@ def test_codex_rpc_host_registration_accepts_shared_endpoint_metadata(tmp_path: 
                 "thread_status": "active",
                 "thread_active_flags": ["waitingOnApproval"],
                 "active_turn_id": "019d5e7e-d035-7752-abce-3998714e5e43",
-                "cwd": "/Users/matt/code/codex",
+                "cwd": "/path/to/workspace",
             },
         },
         headers=headers,
