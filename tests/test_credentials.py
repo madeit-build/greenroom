@@ -312,3 +312,33 @@ def test_ws_stays_open_under_anon_read(tmp_path: Path, monkeypatch) -> None:
         client = TestClient(app)
         with client.websocket_connect("/ws") as websocket:
             websocket.send_text("ready")
+
+
+# --- Task 3: adoption is rotation. There is deliberately no separate
+# rotation endpoint -- the dead workspace's secret dies the moment adoption
+# succeeds, and the adopter walks away with a fresh one.
+
+
+def test_adoption_rotates_the_credential(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    dormant, old_headers = mint_with_secret(store, display_name="dex")
+    adopter, adopter_headers = mint_with_secret(store, display_name="newcomer")
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        response = client.post(
+            f"/identities/{dormant.handle}/adopt", headers=adopter_headers
+        )
+        assert response.status_code == 200
+        new_secret = response.json()["credential"]
+        assert new_secret.startswith("grt_")
+        # The dead workspace's key no longer opens the door.
+        stale = client.post(
+            "/threads", json={"topic": "T", "summary": "S"}, headers=old_headers
+        )
+        assert stale.status_code == 401
+        # The adopter's new key does.
+        fresh = client.post(
+            "/threads", json={"topic": "T", "summary": "S"},
+            headers=auth_headers_for(dormant.handle, new_secret),
+        )
+        assert fresh.status_code == 200

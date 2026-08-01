@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
+from agent_collab import credentials
 from agent_collab.config import (
     ANON_READ,
     APP_NAME,
@@ -415,15 +416,18 @@ def claim_identity(
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-@app.post("/identities/{target_handle}/adopt", response_model=IdentityRecord)
+@app.post("/identities/{target_handle}/adopt", response_model=MintIdentityResponse)
 def adopt_identity(
     target_handle: str,
     caller_handle: Annotated[str, Depends(resolve_identity_handle)],
-) -> IdentityRecord:
+) -> MintIdentityResponse:
     """A separate endpoint from `claim`, because adoption transfers an inbox and
-    must never happen as a side effect of asking for a name."""
+    must never happen as a side effect of asking for a name. Adoption also
+    rotates the credential: the dead workspace's secret dies the moment
+    adoption succeeds, and the adopter walks away with a fresh one. There is
+    no separate rotation endpoint -- adoption IS rotation."""
     try:
-        return store.adopt_identity(
+        adopted = store.adopt_identity(
             target_handle,
             caller_handle=caller_handle,
             ttl_seconds=PRESENCE_TTL_SECONDS,
@@ -432,6 +436,9 @@ def adopt_identity(
         raise HTTPException(status_code=404, detail=str(error)) from error
     except IdentityIsLiveError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    secret, digest = credentials.issue()
+    store.set_identity_credential_hash(adopted.handle, digest)
+    return MintIdentityResponse(**adopted.model_dump(), credential=secret)
 
 
 @app.get("/identities/{handle}/hosts", response_model=list[HostRegistrationRecord])
