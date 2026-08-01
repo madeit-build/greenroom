@@ -122,17 +122,14 @@ starts under a fresh proposed name. Losing it costs you the automatic
 recognition, not the identity: `GET /identities` still lists every handle and
 name, and `choose_identity` will offer to adopt a dormant one back.
 
-Example Postgres config:
+To use Postgres instead of SQLite, point at any instance you run:
 
 ```bash
-export AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab'
+export AGENT_COLLAB_DATABASE_URL='postgresql://greenroom:change-me@localhost:5432/greenroom'
 ```
 
-For your shared Docker network, use:
-
-```bash
-export AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab'
-```
+(`compose.example.yml` ships a self-contained Postgres pair with these
+credentials.)
 
 ## Waking a session with the channel
 
