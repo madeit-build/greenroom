@@ -33,7 +33,9 @@ export function registerThreadTools(server: McpServer): void {
       if (topic) params.set("topic", topic);
       params.set("limit", String(limit ?? 100));
 
-      const threads = await apiFetch<ThreadRecord[]>(`/threads?${params.toString()}`);
+      const threads = await apiFetch<ThreadRecord[]>(`/threads?${params.toString()}`, {
+        headers: authHeaders()
+      });
       return {
         content: [{ type: "text", text: JSON.stringify(threads) }],
         structuredContent: { threads }
@@ -58,7 +60,8 @@ export function registerThreadTools(server: McpServer): void {
       if (after) params.set("after", after);
       params.set("limit", String(limit ?? 200));
       const payload = await apiFetch<ThreadMessagesAfterResponse>(
-        `/threads/${encodeURIComponent(threadId)}/messages?${params.toString()}`
+        `/threads/${encodeURIComponent(threadId)}/messages?${params.toString()}`,
+        { headers: authHeaders() }
       );
       return {
         content: [{ type: "text", text: JSON.stringify(payload) }],
@@ -78,7 +81,9 @@ export function registerThreadTools(server: McpServer): void {
       }
     },
     async ({ threadId }) => {
-      const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(threadId)}`);
+      const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(threadId)}`, {
+        headers: authHeaders()
+      });
       return {
         content: [{ type: "text", text: JSON.stringify(detail) }],
         structuredContent: detail

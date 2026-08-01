@@ -46,7 +46,7 @@ export function registerPresenceTools(server: McpServer): void {
       inputSchema: {}
     },
     async () => {
-      const presence = await apiFetch<PresenceRecord[]>("/presence");
+      const presence = await apiFetch<PresenceRecord[]>("/presence", { headers: authHeaders() });
       return {
         content: [{ type: "text", text: JSON.stringify(presence) }],
         structuredContent: { presence }

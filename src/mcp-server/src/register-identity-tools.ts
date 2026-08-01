@@ -48,6 +48,17 @@ export async function chooseIdentity(input: {
     }
   );
 
+  // This is a raw fetch, not apiFetch, so it does not get apiFetch's
+  // unconditional issue-header capture for free. Claim's own response body
+  // never carries a credential (unlike adopt's), so this header is the only
+  // way one reaches this call -- the case that matters is a legacy identity
+  // whose first authenticated-shaped request happens to be a rename rather
+  // than the startup heartbeat, first-use-claiming server-side on this call.
+  const claimIssued = claim.headers?.get?.("X-Identity-Credential-Issued");
+  if (claimIssued) {
+    acceptIssuedCredential(claimIssued);
+  }
+
   if (claim.ok) {
     const identity = toIdentity(await claim.json());
     bind(identity);
@@ -114,6 +125,9 @@ export async function chooseIdentity(input: {
   // Adoption rotates the credential -- the response carries a freshly issued
   // one for the now-adopted handle. bind() takes it directly so the rotated
   // secret is held (in memory and persisted) before this function returns.
+  // (No separate X-Identity-Credential-Issued header check needed here, unlike
+  // claim above: adopt's body always carries a credential, so the body path
+  // already covers this raw fetch.)
   const body = (await adopt.json()) as {
     handle: string;
     display_name: string;

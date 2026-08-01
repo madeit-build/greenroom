@@ -14,12 +14,16 @@ export function authHeaders(): HeadersInit {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  // Captured before the request goes out: this is what decides whether the
-  // 401 handling below is "a credentialed request was refused" (invalidate)
-  // versus "an anonymous request 401'd" (nothing held, nothing to clear).
-  // Every call site in this codebase that sends a credential does so via
-  // authHeaders(), so this mirrors what actually went out on the wire.
-  const hadCredential = currentCredential() !== null;
+  // Read from the ACTUAL outgoing headers, not from currentCredential() !==
+  // null: that would only be a proxy for "did this call send a token," true
+  // only by the convention that every call site builds its headers via
+  // authHeaders(). A call site that forgets to (helpers.ts:34 once did,
+  // fetching a now-closed read route with no headers at all) would then have
+  // a 401 caused by missing auth mistaken for "the held credential is dead,"
+  // wiping a credential that was never sent and was still perfectly valid.
+  // Inspecting the real headers makes this correct regardless of what any
+  // call site does.
+  const sentToken = new Headers(init?.headers).has("X-Identity-Token");
   const response = await fetch(`${API_BASE_URL}${path}`, init);
 
   // The one-time issue header can ride any response, success or failure --
@@ -30,7 +34,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     acceptIssuedCredential(issued);
   }
 
-  if (response.status === 401 && hadCredential) {
+  if (response.status === 401 && sentToken) {
     // A credentialed request was refused: the secret this process is holding
     // no longer proves this handle (dead, or adopted out from under it). See
     // invalidateCredential's doc comment. This call still fails below --

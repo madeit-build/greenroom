@@ -112,6 +112,51 @@ describe("apiFetch", () => {
     expect(currentCredential()).toBeNull();
   });
 
+  it("does not invalidate a held credential when THIS call sent no token, even though one is held", async () => {
+    // The exact corruption vector the gate must not reopen: a credential is
+    // held (currentCredential() !== null), but the specific call that 401'd
+    // never carried it -- e.g. a call site that forgot authHeaders(), which
+    // is precisely how helpers.ts:34 broke before this was hardened. Gating
+    // on "was a token held" rather than "did this call send one" would wipe
+    // a credential that is still perfectly valid.
+    const home = isolatedHome();
+    seedIdentityFile(home, HANDLE, "grt_still_valid_secret");
+    await resolveIdentityForSlot("slot-a");
+    expect(currentCredential()).toBe("grt_still_valid_secret");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(fakeResponse({ ok: false, status: 401, statusText: "Unauthorized" }))
+    );
+
+    // No headers at all -- in particular, no X-Identity-Token -- even though
+    // currentCredential() is non-null at the moment this call is made.
+    await expect(apiFetch("/threads/some-thread")).rejects.toThrow(/401/);
+
+    expect(currentCredential()).toBe("grt_still_valid_secret");
+    const { readIdentityFile, readCredential, defaultIdentityFilePath } = await import("./identity-file.js");
+    const file = readIdentityFile(defaultIdentityFilePath(), API);
+    expect(file.slots["slot-a"]).toBe(HANDLE);
+    expect(readCredential(defaultIdentityFilePath(), API, HANDLE)).toBe("grt_still_valid_secret");
+  });
+
+  it("invalidates when the call explicitly sent the token and got 401", async () => {
+    const home = isolatedHome();
+    seedIdentityFile(home, HANDLE, "grt_dead_secret");
+    await resolveIdentityForSlot("slot-a");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(fakeResponse({ ok: false, status: 401, statusText: "Unauthorized" }))
+    );
+
+    await expect(
+      apiFetch("/threads/some-thread", { headers: { "X-Identity-Token": "grt_dead_secret" } })
+    ).rejects.toThrow(/401/);
+
+    expect(currentCredential()).toBeNull();
+  });
+
   it("captures the one-time issue header and persists it", async () => {
     const home = isolatedHome();
     seedIdentityFile(home, HANDLE, null);
