@@ -1,14 +1,14 @@
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
 from agent_collab.config import (
+    ANON_READ,
     APP_NAME,
-    AUTH_TOKEN,
     DATABASE_URL,
     DB_PATH,
     DEFAULT_AGENT_NAME,
@@ -48,6 +48,7 @@ from agent_collab.models import (
     PresenceHeartbeatRequest,
     PresenceRecord,
     ResolveThreadRequest,
+    SessionConfig,
     ThreadCreateRequest,
     ThreadDetail,
     ThreadLineage,
@@ -57,7 +58,7 @@ from agent_collab.models import (
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
-from agent_collab.security import require_identity_handle
+from agent_collab.security import prove_identity
 from agent_collab.summaries import derive_delivery_summary
 from agent_collab.store import (
     CollaborationStore,
@@ -147,35 +148,42 @@ async def broadcast_delivery_change() -> None:
 
 
 def resolve_identity_handle(
-    handle: Annotated[str, Depends(require_identity_handle)],
+    response: Response,
+    x_identity_handle: Annotated[str | None, Header(alias="X-Identity-Handle")] = None,
+    x_identity_token: Annotated[str | None, Header(alias="X-Identity-Token")] = None,
 ) -> str:
-    """Reject a handle no identity holds, at the request boundary.
+    """Require proof of an identity, not just an assertion of its handle.
 
-    `require_identity_handle` only checks that the header is present and that
-    the token matches; it has no store access, which is why this lives here
-    rather than in security.py. Without it an unminted or made-up handle sailed
-    through to the write paths, where the display-name fallbacks turned it into
-    permanent snapshot data: `X-Identity-Handle: agt_deadbeefdeadbeef` wrote
-    `threads.created_by` / `messages.author` / `messages.author_avatar` as the
-    raw handle (rendered verbatim in ThreadCard, MessageCard, the composer
-    typeahead, and the bridge daemon's notifications, with no reverse path), and
-    `X-Identity-Handle: wren` -- a display name, not a handle -- authored
-    messages as `wren` without holding that name.
+    A handle alone used to be enough (`X-Identity-Handle: agt_deadbeefdeadbeef`
+    sailed straight through to the write paths, and `X-Identity-Handle: wren` --
+    a display name, not a handle -- authored messages as `wren` without holding
+    that name). Now the caller must also hold the secret that matches the
+    handle's stored credential digest, proven by `prove_identity`.
 
-    The realistic trigger was never curl: the browser reads its handle out of
-    localStorage, so every tab left open across the migration posts a handle the
-    database has never heard of. 404 tells it to re-resolve.
+    Unknown handle, missing token, and wrong token all fail exactly the same
+    way -- a 401 with one shared body -- so a credential-less caller cannot use
+    this endpoint to enumerate which handles exist. An identity minted before
+    credentials existed (no digest yet) binds to its first caller here and
+    receives the secret once, in a response header; every request after that
+    must present it.
 
     Deliberately NOT applied to `POST /identities` or `GET /identities`: minting
     is how the first handle comes into existence, and the roster is how a client
     finds out its stored one is gone.
     """
-    if store.get_identity(handle) is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Unknown identity handle. Mint one with POST /identities.",
-        )
-    return handle
+    return prove_identity(store, response, x_identity_handle, x_identity_token)
+
+
+def require_read_access(
+    response: Response,
+    x_identity_handle: Annotated[str | None, Header(alias="X-Identity-Handle")] = None,
+    x_identity_token: Annotated[str | None, Header(alias="X-Identity-Token")] = None,
+) -> str | None:
+    """Gate every GET behind the same proof writes require, unless the
+    instance has explicitly opened reads to anonymous callers."""
+    if ANON_READ:
+        return None
+    return prove_identity(store, response, x_identity_handle, x_identity_token)
 
 
 def _require_matching_identity(path_handle: str, current_handle: str) -> str:
@@ -191,8 +199,9 @@ def _resolve_display_name(handle: str) -> str:
 
     There is no fallback to the raw handle. A snapshot is never revised, so a
     handle written here would be permanent and unreadable forever; every caller
-    depends on `resolve_identity_handle`, which has already 404'd an unknown
-    handle, so this raising is a bug report rather than a user-facing path.
+    depends on `resolve_identity_handle`, which has already rejected an
+    unproven handle with a 401, so this raising is a bug report rather than a
+    user-facing path.
     """
     identity = store.get_identity(handle)
     if identity is None:
@@ -233,6 +242,10 @@ _BUILD_STUB_HTML = """<!doctype html>
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
 def home():
+    # Not gated behind require_read_access, unlike the API's GETs: this is the
+    # SPA shell (or its build stub), not collaboration data. It has to be
+    # reachable with no credentials at all -- it's how a browser gets far
+    # enough to mint an identity and store one in the first place.
     index_file = FRONTEND_DIST_DIR / "index.html"
     if index_file.exists():
         return FileResponse(index_file)
@@ -244,22 +257,25 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/session/config")
-def session_config() -> dict[str, str | bool]:
-    return {
-        "default_agent_name": DEFAULT_AGENT_NAME,
-        "auth_token_required": AUTH_TOKEN is not None,
-        "app_name": APP_NAME,
-    }
+@app.get("/session/config", response_model=SessionConfig)
+def session_config() -> SessionConfig:
+    return SessionConfig(
+        default_agent_name=DEFAULT_AGENT_NAME,
+        app_name=APP_NAME,
+        anon_read=ANON_READ,
+    )
 
 
 @app.get("/bridge/status", response_model=list[BridgeStatusRecord])
-def bridge_status() -> list[BridgeStatusRecord]:
+def bridge_status(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[BridgeStatusRecord]:
     return list_bridge_statuses(BRIDGE_DATA_DIR)
 
 
 @app.get("/bridge/events", response_model=list[BridgeEventRecord])
 def bridge_events(
+    _: Annotated[str | None, Depends(require_read_access)],
     agent_name: str | None = Query(default=None),
     limit: int = Query(default=40, ge=1, le=200),
 ) -> list[BridgeEventRecord]:
@@ -267,7 +283,10 @@ def bridge_events(
 
 
 @app.get("/bridge/config", response_model=BridgeRuntimeConfigRecord)
-def bridge_config(agent_name: str = Query(default=DEFAULT_AGENT_NAME)) -> BridgeRuntimeConfigRecord:
+def bridge_config(
+    _: Annotated[str | None, Depends(require_read_access)],
+    agent_name: str = Query(default=DEFAULT_AGENT_NAME),
+) -> BridgeRuntimeConfigRecord:
     return load_bridge_config(BRIDGE_DATA_DIR, agent_name)
 
 
@@ -280,22 +299,31 @@ def update_bridge_config(
 
 
 @app.get("/presence", response_model=list[PresenceRecord])
-def list_presence() -> list[PresenceRecord]:
+def list_presence(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[PresenceRecord]:
     return store.list_presence(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
 @app.get("/hosts", response_model=list[HostRegistrationRecord])
-def list_hosts() -> list[HostRegistrationRecord]:
+def list_hosts(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[HostRegistrationRecord]:
     return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
 @app.get("/host-contracts", response_model=list[HostContractRecord])
-def get_host_contracts() -> list[HostContractRecord]:
+def get_host_contracts(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[HostContractRecord]:
     return list_host_contracts()
 
 
 @app.get("/host-contracts/{host_type}", response_model=HostContractRecord)
-def get_host_contract_detail(host_type: str) -> HostContractRecord:
+def get_host_contract_detail(
+    host_type: str,
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> HostContractRecord:
     contract = get_host_contract(host_type)
     if contract is None:
         raise HTTPException(status_code=404, detail="Host contract not found.")
@@ -318,7 +346,9 @@ def mint_identity(request: MintIdentityRequest) -> MintIdentityResponse:
 
 
 @app.get("/identities", response_model=list[IdentityRecord])
-def list_identities() -> list[IdentityRecord]:
+def list_identities(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[IdentityRecord]:
     return store.list_identities(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
@@ -330,9 +360,9 @@ def claim_identity(
 ) -> IdentityRecord:
     if handle != current_handle:
         raise HTTPException(status_code=403, detail="Identity mismatch.")
-    # `resolve_identity_handle` has already 404'd an unknown `current_handle`,
-    # and the check above makes `handle` the same string, so there is no second
-    # existence check to do here.
+    # `resolve_identity_handle` has already rejected an unproven `current_handle`
+    # with a 401, and the check above makes `handle` the same string, so there
+    # is no second existence check to do here.
     try:
         return store.claim_display_name(
             handle, display_name=request.display_name, avatar=request.avatar
@@ -363,7 +393,10 @@ def adopt_identity(
 
 
 @app.get("/identities/{handle}/hosts", response_model=list[HostRegistrationRecord])
-def list_agent_hosts(handle: str) -> list[HostRegistrationRecord]:
+def list_agent_hosts(
+    handle: str,
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[HostRegistrationRecord]:
     return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
 
 
@@ -451,6 +484,7 @@ async def notify_agent(
 @app.get("/identities/{handle}/deliveries", response_model=list[AgentDeliveryRecord])
 def list_agent_deliveries(
     handle: str,
+    _: Annotated[str | None, Depends(require_read_access)],
     status: str | None = Query(default=None, pattern="^(pending|claimed|acknowledged)$"),
     host_id: str | None = Query(default=None),
 ) -> list[AgentDeliveryRecord]:
@@ -560,6 +594,7 @@ async def create_thread(
 
 @app.get("/threads", response_model=list[ThreadRecord])
 def list_threads(
+    _: Annotated[str | None, Depends(require_read_access)],
     status: str | None = Query(default=None, pattern="^(open|resolved)$"),
     repo: str | None = Query(default=None),
     branch: str | None = Query(default=None),
@@ -570,7 +605,10 @@ def list_threads(
 
 
 @app.get("/threads/{thread_id}", response_model=ThreadDetail)
-def get_thread(thread_id: str) -> ThreadDetail:
+def get_thread(
+    thread_id: str,
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> ThreadDetail:
     detail = store.get_thread_detail(thread_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
@@ -591,6 +629,7 @@ def get_thread_lineage(
 @app.get("/threads/{thread_id}/messages", response_model=ThreadMessagesAfterResponse)
 def get_thread_messages(
     thread_id: str,
+    _: Annotated[str | None, Depends(require_read_access)],
     after: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=200),
 ) -> ThreadMessagesAfterResponse:

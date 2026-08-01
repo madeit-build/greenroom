@@ -182,6 +182,13 @@ def build_client(tmp_path: Path) -> TestClient:
     return TestClient(app)
 
 
+def identity_headers(minted: dict) -> dict[str, str]:
+    """`POST /identities` always returns a fresh credential alongside the
+    handle (Task 1); every HTTP-minted identity in this file authenticates
+    with both, the same as `mint_with_secret` does for store-minted ones."""
+    return {"X-Identity-Handle": minted["handle"], "X-Identity-Token": minted["credential"]}
+
+
 def test_minting_an_identity_over_http(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     response = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"})
@@ -193,9 +200,11 @@ def test_minting_an_identity_over_http(tmp_path: Path) -> None:
 
 def test_listing_the_roster(tmp_path: Path) -> None:
     client = build_client(tmp_path)
-    client.post("/identities", json={"display_name": "wren"})
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
     client.post("/identities", json={"display_name": "dex"})
-    names = {row["display_name"] for row in client.get("/identities").json()}
+    names = {
+        row["display_name"] for row in client.get("/identities", headers=identity_headers(wren)).json()
+    }
     assert names == {"wren", "dex"}
 
 
@@ -212,7 +221,7 @@ def test_claiming_a_held_name_is_refused_without_leaking_the_holders_handle(
     response = client.post(
         f"/identities/{other['handle']}/claim",
         json={"display_name": "wren"},
-        headers={"X-Identity-Handle": other["handle"]},
+        headers=identity_headers(other),
     )
     assert response.status_code == 409
     detail = response.json()["detail"]
@@ -227,7 +236,7 @@ def test_an_unmentionable_name_is_refused_with_the_grammar(tmp_path: Path) -> No
     response = client.post(
         f"/identities/{identity['handle']}/claim",
         json={"display_name": "wren!"},
-        headers={"X-Identity-Handle": identity["handle"]},
+        headers=identity_headers(identity),
     )
     assert response.status_code == 400
     assert "mentioned" in response.json()["detail"]
@@ -237,7 +246,7 @@ def test_a_message_is_signed_with_the_name_held_at_the_time(tmp_path: Path) -> N
     """The property the column split exists for. Do not delete this test."""
     client = build_client(tmp_path)
     identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
-    headers = {"X-Identity-Handle": identity["handle"]}
+    headers = identity_headers(identity)
 
     thread = client.post(
         "/threads", json={"topic": "T", "summary": "S"}, headers=headers
@@ -254,7 +263,7 @@ def test_a_message_is_signed_with_the_name_held_at_the_time(tmp_path: Path) -> N
         headers=headers,
     )
 
-    detail = client.get(f"/threads/{thread['id']}").json()
+    detail = client.get(f"/threads/{thread['id']}", headers=headers).json()
     assert detail["messages"][0]["author"] == "wren"
     assert detail["messages"][0]["author_avatar"] == "🪡"
 
@@ -262,7 +271,7 @@ def test_a_message_is_signed_with_the_name_held_at_the_time(tmp_path: Path) -> N
 def test_a_thread_reports_both_the_author_handle_and_the_display_snapshot(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
-    headers = {"X-Identity-Handle": identity["handle"]}
+    headers = identity_headers(identity)
 
     thread = client.post(
         "/threads", json={"topic": "T", "summary": "S"}, headers=headers
@@ -273,7 +282,7 @@ def test_a_thread_reports_both_the_author_handle_and_the_display_snapshot(tmp_pa
         headers=headers,
     )
 
-    listed = client.get("/threads").json()
+    listed = client.get("/threads", headers=headers).json()
     record = next(row for row in listed if row["id"] == thread["id"])
     assert record["last_message_author_handle"] == identity["handle"]
     assert record["last_message_author"] == "wren"
@@ -286,7 +295,7 @@ def test_a_thread_last_author_handle_survives_a_rename(tmp_path: Path) -> None:
     whatever name was held when the message was posted."""
     client = build_client(tmp_path)
     identity = client.post("/identities", json={"display_name": "wren", "avatar": "🪡"}).json()
-    headers = {"X-Identity-Handle": identity["handle"]}
+    headers = identity_headers(identity)
 
     thread = client.post(
         "/threads", json={"topic": "T", "summary": "S"}, headers=headers
@@ -303,7 +312,7 @@ def test_a_thread_last_author_handle_survives_a_rename(tmp_path: Path) -> None:
         headers=headers,
     )
 
-    listed = client.get("/threads").json()
+    listed = client.get("/threads", headers=headers).json()
     record = next(row for row in listed if row["id"] == thread["id"])
     assert record["last_message_author_handle"] == identity["handle"]
     assert record["last_message_author"] == "wren"
@@ -313,8 +322,8 @@ def test_a_rename_carries_the_inbox(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()
     dex = client.post("/identities", json={"display_name": "dex"}).json()
-    wren_headers = {"X-Identity-Handle": wren["handle"]}
-    dex_headers = {"X-Identity-Handle": dex["handle"]}
+    wren_headers = identity_headers(wren)
+    dex_headers = identity_headers(dex)
 
     thread = client.post(
         "/threads", json={"topic": "T", "summary": "S"},
@@ -346,6 +355,9 @@ UNMINTED_HANDLE = "agt_deadbeefdeadbeef"
 
 def test_an_unminted_handle_is_refused_before_it_can_write(tmp_path: Path) -> None:
     client = build_client(tmp_path)
+    # An identity to read back with -- reads are closed too now, so proving
+    # nothing was written needs a caller who can pass the read gate.
+    reader = client.post("/identities", json={"display_name": "wren"}).json()
 
     response = client.post(
         "/threads",
@@ -353,10 +365,10 @@ def test_an_unminted_handle_is_refused_before_it_can_write(tmp_path: Path) -> No
         headers={"X-Identity-Handle": UNMINTED_HANDLE},
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 401
     # And nothing was written under it. `threads.created_by` is a snapshot: a
     # raw handle landing there could never be corrected.
-    assert client.get("/threads").json() == []
+    assert client.get("/threads", headers=identity_headers(reader)).json() == []
 
 
 def test_a_display_name_in_the_handle_header_is_refused(tmp_path: Path) -> None:
@@ -365,10 +377,11 @@ def test_a_display_name_in_the_handle_header_is_refused(tmp_path: Path) -> None:
     `messages.author`."""
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()
+    wren_headers = identity_headers(wren)
     thread = client.post(
         "/threads",
         json={"topic": "T", "summary": "S"},
-        headers={"X-Identity-Handle": wren["handle"]},
+        headers=wren_headers,
     ).json()
 
     response = client.post(
@@ -377,8 +390,8 @@ def test_a_display_name_in_the_handle_header_is_refused(tmp_path: Path) -> None:
         headers={"X-Identity-Handle": "wren"},
     )
 
-    assert response.status_code == 404
-    assert client.get(f"/threads/{thread['id']}").json()["messages"] == []
+    assert response.status_code == 401
+    assert client.get(f"/threads/{thread['id']}", headers=wren_headers).json()["messages"] == []
 
 
 @pytest.mark.parametrize(
@@ -403,21 +416,30 @@ def test_every_handle_dependent_route_refuses_an_unminted_handle(
     if body is not None:
         kwargs["json"] = body
 
-    assert getattr(client, method)(path, **kwargs).status_code == 404
+    assert getattr(client, method)(path, **kwargs).status_code == 401
 
 
-def test_minting_and_the_roster_stay_open_without_a_valid_handle(tmp_path: Path) -> None:
-    """The two routes that must never require a handle: minting is how the
-    first one comes into existence, and the roster is how a browser holding a
-    stale localStorage handle finds out it is gone."""
+def test_minting_stays_open_without_a_valid_handle(tmp_path: Path) -> None:
+    """Minting is the one route that must never require a handle already --
+    it is how the first one comes into existence."""
     client = build_client(tmp_path)
     stale = {"X-Identity-Handle": UNMINTED_HANDLE}
 
     minted = client.post("/identities", json={"display_name": "wren"}, headers=stale)
     assert minted.status_code == 200
+
+
+def test_the_roster_route_now_requires_proof_of_identity(tmp_path: Path) -> None:
+    """Unlike minting, GET /identities used to stay open the same way -- a
+    browser holding a stale localStorage handle could always find out it was
+    gone. Reads close behind proof-of-identity like every other GET now, so
+    that door is gone too; a stale or unminted handle gets the same 401 a
+    write would."""
+    client = build_client(tmp_path)
+    stale = {"X-Identity-Handle": UNMINTED_HANDLE}
+
     roster = client.get("/identities", headers=stale)
-    assert roster.status_code == 200
-    assert [row["display_name"] for row in roster.json()] == ["wren"]
+    assert roster.status_code == 401
 
 
 def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
@@ -426,7 +448,7 @@ def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
     channel.ts renders that value as the `sender` of a woken session."""
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()
-    headers = {"X-Identity-Handle": wren["handle"]}
+    headers = identity_headers(wren)
     thread = client.post(
         "/threads", json={"topic": "T", "summary": "S"}, headers=headers
     ).json()
@@ -437,7 +459,7 @@ def test_a_caller_cannot_choose_its_own_author(tmp_path: Path) -> None:
         headers=headers,
     )
 
-    detail = client.get(f"/threads/{thread['id']}").json()
+    detail = client.get(f"/threads/{thread['id']}", headers=headers).json()
     assert detail["messages"][0]["author"] == "wren"
     assert detail["thread"]["last_message_author"] == "wren"
 
@@ -547,13 +569,14 @@ def test_get_identity_reports_liveness_too(tmp_path: Path) -> None:
 def test_the_roster_route_reports_liveness(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     wren = client.post("/identities", json={"display_name": "wren"}).json()
+    wren_headers = identity_headers(wren)
     client.post(
         f"/identities/{wren['handle']}/hosts/heartbeat",
         json={"host_id": "h1", "host_type": "mcp-stdio", "capabilities": ["notify"]},
-        headers={"X-Identity-Handle": wren["handle"]},
+        headers=wren_headers,
     )
 
-    roster = client.get("/identities").json()
+    roster = client.get("/identities", headers=wren_headers).json()
 
     assert next(row for row in roster if row["handle"] == wren["handle"])["has_live_host"] is True
 

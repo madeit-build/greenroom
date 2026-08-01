@@ -54,6 +54,8 @@ from agent_collab.store import (
     InvalidThreadReferenceError,
     MigrationReport,
     ThreadAlreadyDecidedError,
+    _MISSING_IDENTITY,
+    _MissingIdentitySentinel,
 )
 
 # Floor for a NULL recency value while merging rows that collide under name
@@ -1962,6 +1964,19 @@ class PostgresCollaborationStore:
                 )
                 row = cursor.fetchone()
         return row["credential_hash"] if row is not None else None
+
+    def get_identity_credential_hash_if_identity_exists(
+        self, handle: str
+    ) -> str | None | _MissingIdentitySentinel:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT credential_hash FROM identities WHERE handle = %s", (handle,)
+                )
+                row = cursor.fetchone()
+        if row is None:
+            return _MISSING_IDENTITY
+        return row["credential_hash"]
 
     def get_identity(self, handle: str, *, ttl_seconds: int | None = None) -> IdentityRecord | None:
         with self._connect() as connection:

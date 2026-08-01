@@ -14,11 +14,14 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
     client = TestClient(app)
 
     # X-Identity-Handle carries a handle the server issued, never a name the
-    # caller picked: every write route resolves it and 404s an unknown one.
-    dex = client.post("/identities", json={"display_name": "dex"}).json()["handle"]
-    wren = client.post("/identities", json={"display_name": "wren"}).json()["handle"]
-    dex_headers = {"X-Identity-Handle": dex}
-    wren_headers = {"X-Identity-Handle": wren}
+    # caller picked: every write route requires it plus the credential minted
+    # alongside it, and 401s a handle/token pair that doesn't prove out.
+    dex_minted = client.post("/identities", json={"display_name": "dex"}).json()
+    wren_minted = client.post("/identities", json={"display_name": "wren"}).json()
+    dex = dex_minted["handle"]
+    wren = wren_minted["handle"]
+    dex_headers = {"X-Identity-Handle": dex, "X-Identity-Token": dex_minted["credential"]}
+    wren_headers = {"X-Identity-Handle": wren, "X-Identity-Token": wren_minted["credential"]}
 
     thread_response = client.post(
         "/threads",

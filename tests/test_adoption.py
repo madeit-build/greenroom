@@ -4,9 +4,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import agent_collab.main as main_module
+from agent_collab import credentials
 from agent_collab.main import app
 from agent_collab.models import HostHeartbeatRequest, PresenceHeartbeatRequest
 from agent_collab.store import CollaborationStore, IdentityIsLiveError
+from tests.conftest import auth_headers_for, mint_with_secret
 
 
 def build_client(tmp_path: Path) -> TestClient:
@@ -85,16 +87,19 @@ def test_a_provisional_identity_that_spoke_survives_adoption(tmp_path: Path) -> 
     store = main_module.store
     wren = store.mint_identity(display_name="wren")
     caller = store.mint_identity(provisional=True)
+    caller_secret, caller_digest = credentials.issue()
+    store.set_identity_credential_hash(caller.handle, caller_digest)
+    caller_headers = auth_headers_for(caller.handle, caller_secret)
 
     thread = client.post(
         "/threads",
         json={"topic": "T", "summary": "S"},
-        headers={"X-Identity-Handle": caller.handle},
+        headers=caller_headers,
     ).json()
     posted = client.post(
         f"/threads/{thread['id']}/messages",
         json={"summary": "spoke once", "details": "d", "artifacts": []},
-        headers={"X-Identity-Handle": caller.handle},
+        headers=caller_headers,
     )
     assert posted.status_code == 200, posted.text
 
@@ -148,11 +153,11 @@ def test_adoption_over_http_returns_the_adopted_identity(tmp_path: Path) -> None
     client = build_client(tmp_path)
     store = main_module.store
     wren = store.mint_identity(display_name="wren", avatar="🪡")
-    caller = store.mint_identity(provisional=True)
+    _caller, caller_headers = mint_with_secret(store)
 
     response = client.post(
         f"/identities/{wren.handle}/adopt",
-        headers={"X-Identity-Handle": caller.handle},
+        headers=caller_headers,
     )
 
     assert response.status_code == 200
@@ -162,17 +167,17 @@ def test_adoption_over_http_returns_the_adopted_identity(tmp_path: Path) -> None
 def test_adopting_a_live_identity_is_a_conflict_over_http(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     store = main_module.store
-    wren = store.mint_identity(display_name="wren")
-    caller = store.mint_identity(provisional=True)
+    wren, wren_headers = mint_with_secret(store, display_name="wren")
+    _caller, caller_headers = mint_with_secret(store)
     client.post(
         f"/identities/{wren.handle}/hosts/heartbeat",
         json={"host_id": "h1", "host_type": "mcp-stdio", "capabilities": ["notify"]},
-        headers={"X-Identity-Handle": wren.handle},
+        headers=wren_headers,
     )
 
     response = client.post(
         f"/identities/{wren.handle}/adopt",
-        headers={"X-Identity-Handle": caller.handle},
+        headers=caller_headers,
     )
 
     assert response.status_code == 409
@@ -180,11 +185,11 @@ def test_adopting_a_live_identity_is_a_conflict_over_http(tmp_path: Path) -> Non
 
 def test_adopting_an_unknown_identity_is_a_404_over_http(tmp_path: Path) -> None:
     client = build_client(tmp_path)
-    caller = main_module.store.mint_identity(provisional=True)
+    _caller, caller_headers = mint_with_secret(main_module.store)
 
     response = client.post(
         "/identities/agt_0000000000000000/adopt",
-        headers={"X-Identity-Handle": caller.handle},
+        headers=caller_headers,
     )
 
     assert response.status_code == 404
@@ -192,7 +197,8 @@ def test_adopting_an_unknown_identity_is_a_404_over_http(tmp_path: Path) -> None
 
 def test_adoption_requires_a_minted_caller(tmp_path: Path) -> None:
     """resolve_identity_handle gates every other identity route; adopt must not
-    be the one door an unminted handle can walk through."""
+    be the one door an unproven handle can walk through. Unknown handle and
+    missing/wrong credentials are indistinguishable: 401, same body."""
     client = build_client(tmp_path)
     wren = main_module.store.mint_identity(display_name="wren")
 
@@ -201,4 +207,4 @@ def test_adoption_requires_a_minted_caller(tmp_path: Path) -> None:
         headers={"X-Identity-Handle": "agt_9999999999999999"},
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 401

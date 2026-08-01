@@ -77,6 +77,23 @@ class IdentityIsLiveError(Exception):
     """An identity with a live host cannot be adopted."""
 
 
+class _MissingIdentitySentinel:
+    """Distinguishes 'no such identity' from 'identity exists, unclaimed'.
+
+    `get_identity_credential_hash_if_identity_exists` returns this sentinel,
+    `None`, or a digest -- three states, not two. Collapsing "no such
+    identity" into "unclaimed" would let a caller assert a handle that was
+    never minted and have first-use claim bind it into existence, which is
+    exactly the enumeration/forgery hole proof-of-identity exists to close.
+    """
+
+    def __repr__(self) -> str:  # pragma: no cover - debug aid only
+        return "MISSING_IDENTITY"
+
+
+_MISSING_IDENTITY = _MissingIdentitySentinel()
+
+
 class MigrationReport:
     """What the one-way `agent_name` -> `agent_handle` migration did, summarised
     to stderr once it has run.
@@ -209,6 +226,9 @@ class CollaborationStoreProtocol(Protocol):
     ) -> tuple[IdentityRecord, str]: ...
     def set_identity_credential_hash(self, handle: str, digest: str | None) -> None: ...
     def get_identity_credential_hash(self, handle: str) -> str | None: ...
+    def get_identity_credential_hash_if_identity_exists(
+        self, handle: str
+    ) -> str | None | _MissingIdentitySentinel: ...
     def get_identity(
         self, handle: str, *, ttl_seconds: int | None = None
     ) -> IdentityRecord | None: ...
@@ -2287,6 +2307,17 @@ class CollaborationStore:
                 "SELECT credential_hash FROM identities WHERE handle = ?", (handle,)
             ).fetchone()
         return row["credential_hash"] if row is not None else None
+
+    def get_identity_credential_hash_if_identity_exists(
+        self, handle: str
+    ) -> str | None | _MissingIdentitySentinel:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT credential_hash FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        if row is None:
+            return _MISSING_IDENTITY
+        return row["credential_hash"]
 
     @staticmethod
     def _live_handles(connection: sqlite3.Connection, ttl_seconds: int) -> set[str]:

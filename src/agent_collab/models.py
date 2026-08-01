@@ -83,6 +83,12 @@ def default_avatar_for_agent(agent_name: str) -> str:
     return normalized[:2].upper() if normalized else "•"
 
 
+class SessionConfig(BaseModel):
+    default_agent_name: str
+    app_name: str
+    anon_read: bool
+
+
 class ThreadCreateRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=200)
     summary: str = Field(min_length=1, max_length=500)
