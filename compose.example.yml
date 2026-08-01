@@ -1,17 +1,25 @@
+# Postgres-backed example. Bring your own postgres service or point
+# AGENT_COLLAB_DATABASE_URL at one you already run.
 services:
-  agent-collab:
+  greenroom:
     build:
       context: .
-    container_name: agent-collab
+    container_name: greenroom
     environment:
-      AGENT_COLLAB_DATABASE_URL: postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab
-      AGENT_COLLAB_DEFAULT_AGENT_NAME: matt
-      # AGENT_COLLAB_AUTH_TOKEN: ""
+      AGENT_COLLAB_DATABASE_URL: postgresql://greenroom:change-me@postgres:5432/greenroom
     ports:
       - "8060:8060"
-    networks:
-      - dev-shared
+    depends_on:
+      - postgres
 
-networks:
-  dev-shared:
-    external: true
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: greenroom
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: greenroom
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-data:

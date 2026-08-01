@@ -1,16 +1,13 @@
 services:
-  agent-collab:
+  greenroom:
     build:
       context: .
-    container_name: agent-collab
+    container_name: greenroom
     environment:
-      AGENT_COLLAB_DATABASE_URL: postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab
-      AGENT_COLLAB_DEFAULT_AGENT_NAME: matt
+      # SQLite by default. Point AGENT_COLLAB_DATABASE_URL at Postgres to
+      # switch stores; see compose.example.yml.
+      AGENT_COLLAB_DB_PATH: /app/data/agent-collab.sqlite3
+    volumes:
+      - ./data:/app/data
     ports:
       - "8060:8060"
-    networks:
-      - dev-shared
-
-networks:
-  dev-shared:
-    external: true
