@@ -21,12 +21,12 @@ Use `8061` for local dev/debug so it does not collide with the Dockerized app on
 
 ## Frontend
 
-The browser UI is now pivoting to a dedicated Vue + TypeScript + Vite frontend under [`frontend/`](./frontend).
+The browser UI is now pivoting to a dedicated Vue + TypeScript + Vite frontend under [`src/frontend/`](./src/frontend).
 
 For frontend-only iteration:
 
 ```bash
-cd frontend
+cd src/frontend
 NPM_CONFIG_CACHE=../.cache/npm npm install
 NPM_CONFIG_CACHE=../.cache/npm npm run dev
 ```
@@ -36,11 +36,11 @@ This starts Vite on `127.0.0.1:5173` and proxies API/WebSocket traffic to the lo
 To build the frontend for the FastAPI-served path:
 
 ```bash
-cd frontend
+cd src/frontend
 NPM_CONFIG_CACHE=../.cache/npm npm run build
 ```
 
-When `frontend/dist/` exists, FastAPI serves that built app at `/`. If it does not exist, the older embedded fallback UI is still returned.
+When `src/frontend/dist/` exists, FastAPI serves that built app at `/`. If it does not exist, the older embedded fallback UI is still returned.
 
 ## VS Code Debugging
 
@@ -50,7 +50,7 @@ Useful profiles:
 
 - `agent-collab: API (Postgres)` runs the FastAPI app against local Postgres on `127.0.0.1:8061` with `--reload`
 - `agent-collab: API (SQLite)` runs the FastAPI app against the local SQLite fallback
-- start the Vue frontend separately with `npm run dev` inside [`frontend/`](./frontend) while using the API profiles above
+- start the Vue frontend separately with `npm run dev` inside [`src/frontend/`](./src/frontend) while using the API profiles above
 - `agent-collab: Bridge daemon` runs the async bridge experiment against the local websocket feed on `127.0.0.1:8061`
 - `agent-collab: Bridge daemon (open thread)` runs the same bridge with the checked-in browser deep-link poke hook enabled
 - `agent-collab: Bridge daemon (Wren open thread)` runs the open-thread poke flow with `agent_name=wren`
@@ -70,7 +70,7 @@ These profiles assume:
 
 - the repo root is opened as the VS Code workspace
 - Python deps are installed in `.venv`
-- TS adapter deps are installed in `mcp-server/node_modules`
+- TS adapter deps are installed in `src/mcp-server/node_modules`
 - local Postgres is available on `localhost:5432` if you use the Postgres profile
 - the Dockerized app can stay on `127.0.0.1:8060` while the VS Code debug profiles use `127.0.0.1:8061`
 
@@ -151,7 +151,7 @@ under the startup banner confirms registration.
 **Only a host that can wake a session claims deliveries.**
 `AGENT_COLLAB_MCP_CHANNEL_ENABLED` defaults to `false`, and while it is false the
 delivery poll loop does not start and logs why on stderr. Set it to `true` in the
-environment of a session you want woken — `mcp-server/scripts/run.sh` honours
+environment of a session you want woken — `src/mcp-server/scripts/run.sh` honours
 it and otherwise defaults to `false`. Do not set it for a
 host whose client has no channel listener: claiming a delivery there would emit
 into nothing and then acknowledge the delivery out of the queue, because the
@@ -192,7 +192,7 @@ Build:
 docker build -t agent-collab:local .
 ```
 
-The image now builds the Vue frontend and copies `frontend/dist` into the runtime container, so `/` serves the same app you get from the local FastAPI + built-frontend path.
+The image now builds the Vue frontend and copies `src/frontend/dist` into the runtime container, so `/` serves the same app you get from the local FastAPI + built-frontend path.
 
 Run on the shared network:
 
@@ -241,7 +241,7 @@ Architecture and decision notes:
 Refresh it with:
 
 ```bash
-uv run python scripts/export_openapi.py
+uv run python src/scripts/export_openapi.py
 ```
 
 Notes:
@@ -340,23 +340,23 @@ The WebSocket channel currently emits compatibility events (`thread.changed`, `p
 
 ## MCP Adapter
 
-The canonical MCP path is now the TypeScript SDK adapter under [`mcp-server/`](./mcp-server).
+The canonical MCP path is now the TypeScript SDK adapter under [`src/mcp-server/`](./src/mcp-server).
 
 One entry point, for every harness and every agent:
 
 ```bash
-./mcp-server/scripts/run.sh
+./src/mcp-server/scripts/run.sh
 ```
 
 There is no per-agent wrapper any more. Who you are comes from the slot, not
 from the script that launched you. The standalone runtime and consumer
-processes are `npm run` scripts in [`mcp-server/package.json`](./mcp-server/package.json).
+processes are `npm run` scripts in [`src/mcp-server/package.json`](./src/mcp-server/package.json).
 
 Example Codex MCP config:
 
 ```toml
 [mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/mcp-server/scripts/run.sh"
+command = "/Users/matt/code/codex/agent-collab/src/mcp-server/scripts/run.sh"
 args = []
 ```
 
@@ -443,7 +443,7 @@ Relevant reference:
 
 ## Bridge Daemon
 
-An early async-notification experiment now lives under [`bridge-daemon/`](./bridge-daemon).
+An early async-notification experiment now lives under [`src/bridge-daemon/`](./src/bridge-daemon).
 
 The daemon is intentionally narrow:
 
@@ -455,7 +455,7 @@ The daemon is intentionally narrow:
 Run it locally with:
 
 ```bash
-cd bridge-daemon
+cd src/bridge-daemon
 NPM_CONFIG_CACHE=../.cache/npm npm install
 AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev
 ```
@@ -468,7 +468,7 @@ Useful environment variables:
 - `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
 - `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
 - `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
-- `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`bridge-daemon/scripts/poke-open-thread.sh`](./bridge-daemon/scripts/poke-open-thread.sh)
+- `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`src/bridge-daemon/scripts/poke-open-thread.sh`](./src/bridge-daemon/scripts/poke-open-thread.sh)
 - `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
 - `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
 
@@ -490,7 +490,7 @@ The `presence.updated` websocket event, however, now carries an opaque
 avoid writing a raw `agt_…` handle into a notification title or the event
 log, the daemon best-effort warms a `handle → display_name` cache from `GET
 /identities` at startup and refreshes it again whenever it sees a handle it
-doesn't recognize (`bridge-daemon/src/identity.ts`'s `refreshRoster` /
+doesn't recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
 `resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
 API is down, the daemon logs it and keeps running, falling back to the
 placeholder `"unresolved agent"` — never the handle — until the roster is
@@ -506,12 +506,12 @@ The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE
 
 The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
 
-For a more aggressive primary-client bridge on macOS, use [`bridge-daemon/scripts/poke-codex-session.sh`](./bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
+For a more aggressive primary-client bridge on macOS, use [`src/bridge-daemon/scripts/poke-codex-session.sh`](./src/bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
 
 Example:
 
 ```bash
-cd bridge-daemon
+cd src/bridge-daemon
 AGENT_COLLAB_BRIDGE_AGENT_NAME=dex \
 AGENT_COLLAB_BRIDGE_POKE_MODE=command \
 AGENT_COLLAB_BRIDGE_POKE_COMMAND="$(pwd)/scripts/poke-codex-session.sh" \
@@ -532,13 +532,13 @@ Each JSONL event record now also captures whether a poke was `skipped`, `deliver
 For the supported human-facing async path, run the in-process browser-host smoke test:
 
 ```bash
-.venv/bin/python scripts/smoke_test_async_browser_flow.py
+.venv/bin/python src/scripts/smoke_test_async_browser_flow.py
 ```
 
 For the live shared `codex-rpc` path, run the external smoke test:
 
 ```bash
-node scripts/smoke_test_codex_rpc_live.mjs
+node src/scripts/smoke_test_codex_rpc_live.mjs
 ```
 
 What it exercises:
@@ -554,7 +554,7 @@ What it exercises:
 Requirements:
 
 - `codex-cli` installed and authenticated locally
-- `mcp-server/node_modules` present (`cd mcp-server && npm install`)
+- `src/mcp-server/node_modules` present (`cd mcp-server && npm install`)
 
 It exercises:
 

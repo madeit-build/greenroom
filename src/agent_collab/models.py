@@ -98,7 +98,7 @@ class MessageCreateRequest(BaseModel):
     # X-Identity-Handle and nowhere else: a caller-supplied author let anyone
     # set `messages.author` -- a permanent write-time snapshot, rendered as the
     # `sender` attribute of a woken agent's session in
-    # mcp-server/src/channel.ts -- to any string they liked.
+    # src/mcp-server/src/channel.ts -- to any string they liked.
     summary: str | None = Field(default=None, max_length=500)
     details: str = Field(min_length=1)
     action_requested: str | None = Field(default=None, max_length=500)

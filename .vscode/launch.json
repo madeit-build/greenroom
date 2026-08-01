@@ -50,7 +50,7 @@
       "name": "agent-collab: Frontend (Vite)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/frontend",
+      "cwd": "${workspaceFolder}/src/frontend",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "run",
@@ -70,10 +70,10 @@
       "name": "agent-collab: Bridge daemon",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/bridge-daemon",
+      "cwd": "${workspaceFolder}/src/bridge-daemon",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/bridge-daemon/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/bridge-daemon/node_modules/tsx/dist/cli.mjs",
         "src/index.ts"
       ],
       "env": {
@@ -84,7 +84,7 @@
         "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-dex.json",
         "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
         "AGENT_COLLAB_BRIDGE_POKE_MODE": "off",
-        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/src/bridge-daemon/scripts/poke-open-thread.sh",
         "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events.jsonl"
       },
       "skipFiles": [
@@ -95,10 +95,10 @@
       "name": "agent-collab: Bridge daemon (open thread)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/bridge-daemon",
+      "cwd": "${workspaceFolder}/src/bridge-daemon",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/bridge-daemon/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/bridge-daemon/node_modules/tsx/dist/cli.mjs",
         "src/index.ts"
       ],
       "env": {
@@ -109,7 +109,7 @@
         "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-dex.json",
         "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
         "AGENT_COLLAB_BRIDGE_POKE_MODE": "command",
-        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/src/bridge-daemon/scripts/poke-open-thread.sh",
         "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events.jsonl"
       },
       "skipFiles": [
@@ -120,10 +120,10 @@
       "name": "agent-collab: Bridge daemon (Wren open thread)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/bridge-daemon",
+      "cwd": "${workspaceFolder}/src/bridge-daemon",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/bridge-daemon/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/bridge-daemon/node_modules/tsx/dist/cli.mjs",
         "src/index.ts"
       ],
       "env": {
@@ -134,7 +134,7 @@
         "AGENT_COLLAB_BRIDGE_STATE_PATH": "${workspaceFolder}/data/bridge-state-wren.json",
         "AGENT_COLLAB_BRIDGE_NOTIFY_MODE": "console",
         "AGENT_COLLAB_BRIDGE_POKE_MODE": "command",
-        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/bridge-daemon/scripts/poke-open-thread.sh",
+        "AGENT_COLLAB_BRIDGE_POKE_COMMAND": "${workspaceFolder}/src/bridge-daemon/scripts/poke-open-thread.sh",
         "AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH": "${workspaceFolder}/data/bridge-events-wren.jsonl"
       },
       "skipFiles": [
@@ -161,10 +161,10 @@
       "name": "agent-collab: TS adapter (Dex)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/mcp-server",
+      "cwd": "${workspaceFolder}/src/mcp-server",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/mcp-server/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/mcp-server/node_modules/tsx/dist/cli.mjs",
         "src/server.ts"
       ],
       "env": {
@@ -178,10 +178,10 @@
       "name": "agent-collab: TS adapter (Wren)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/mcp-server",
+      "cwd": "${workspaceFolder}/src/mcp-server",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/mcp-server/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/mcp-server/node_modules/tsx/dist/cli.mjs",
         "src/server.ts"
       ],
       "env": {

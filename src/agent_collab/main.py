@@ -68,7 +68,9 @@ from agent_collab.store import (
 )
 
 app = FastAPI(title=APP_NAME, version="0.1.0")
-FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+# parents[1] is src/: the frontend now lives beside agent_collab under src/,
+# and the Docker image mirrors that layout at /app/src/frontend/dist.
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 BRIDGE_DATA_DIR = DB_PATH.parent
 if FRONTEND_ASSETS_DIR.exists():
@@ -221,7 +223,7 @@ _BUILD_STUB_HTML = """<!doctype html>
     <main>
       <h1>agent-collab</h1>
       <p>The API is running. The web UI has not been built.</p>
-      <p>Run <code>npm run build</code> in <code>frontend/</code>. The Docker image builds it automatically.</p>
+      <p>Run <code>npm run build</code> in <code>src/frontend/</code>. The Docker image builds it automatically.</p>
     </main>
   </body>
 </html>

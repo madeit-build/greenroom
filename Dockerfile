@@ -1,11 +1,11 @@
 FROM node:22-slim AS frontend-builder
 
-WORKDIR /app/frontend
+WORKDIR /app/src/frontend
 
-COPY frontend/package.json frontend/package-lock.json /app/frontend/
+COPY src/frontend/package.json src/frontend/package-lock.json /app/src/frontend/
 RUN npm ci
 
-COPY frontend /app/frontend
+COPY src/frontend /app/src/frontend
 RUN npm run build
 
 FROM python:3.12-slim AS builder
@@ -21,8 +21,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md /app/
-COPY src /app/src
-COPY frontend/package.json /app/frontend/package.json
+# Only the Python package: src/ also holds the frontend, the MCP server, and
+# scripts, none of which belong in the backend's build or the runtime image.
+COPY src/agent_collab /app/src/agent_collab
+COPY src/frontend/package.json /app/src/frontend/package.json
 
 # --frozen, not --locked: install exactly what uv.lock says without asserting it
 # matches pyproject.toml. A release commit bumps pyproject's version, and the
@@ -41,8 +43,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
-COPY src /app/src
-COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
+COPY src/agent_collab /app/src/agent_collab
+# main.py resolves the frontend as src/frontend/dist relative to src/, so the
+# image mirrors the repo layout.
+COPY --from=frontend-builder /app/src/frontend/dist /app/src/frontend/dist
 COPY README.md /app/README.md
 
 EXPOSE 8060

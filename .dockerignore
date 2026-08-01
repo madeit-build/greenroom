@@ -6,3 +6,10 @@
 __pycache__
 *.pyc
 data
+# Never let host-installed deps or stale local builds into the image: the
+# frontend stage runs npm ci itself, and a macOS node_modules copied over it
+# would poison a linux build.
+**/node_modules
+src/frontend/dist
+src/mcp-server/dist
+*.tsbuildinfo
