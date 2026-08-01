@@ -48,7 +48,7 @@ export function maybeFireBrowserNotification(
   if (targetsCurrentThread(delivery, currentThreadId)) return;
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
 
-  const headline = delivery.summary || "New agent-collab delivery";
+  const headline = delivery.summary || "New Greenroom delivery";
   const from = delivery.sender_display_name ? ` from ${delivery.sender_display_name}` : "";
   const prefix =
     delivery.intent === "question" ? `Question${from}: ` :

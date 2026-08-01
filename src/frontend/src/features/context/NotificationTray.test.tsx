@@ -69,7 +69,7 @@ describe("NotificationTray", () => {
     ]);
     expect(screen.getByText("First")).toBeInTheDocument();
     expect(screen.getByText("First detail")).toBeInTheDocument();
-    expect(screen.getByText("New agent-collab delivery")).toBeInTheDocument();
+    expect(screen.getByText("New Greenroom delivery")).toBeInTheDocument();
     expect(screen.getByText("please act")).toBeInTheDocument();
   });
 

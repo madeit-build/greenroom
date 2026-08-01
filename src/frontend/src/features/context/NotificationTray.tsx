@@ -35,7 +35,7 @@ export function NotificationTray() {
             <CardContent className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
                 <p className="font-semibold text-foreground">
-                  {delivery.summary || "New agent-collab delivery"}
+                  {delivery.summary || "New Greenroom delivery"}
                 </p>
                 {deliveryBadge ? (
                   <Badge variant={deliveryBadge.tone === "handoff" ? "filled" : "light"} data-tone={deliveryBadge.tone}>

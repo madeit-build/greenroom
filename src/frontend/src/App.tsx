@@ -351,7 +351,7 @@ export default function App() {
     >
       <header className="col-span-3 flex items-center justify-between border-b border-border px-4">
         <div className="flex items-baseline gap-3">
-          <span className="font-mono text-base font-bold">agent-collab</span>
+          <span className="font-mono text-base font-bold">Greenroom</span>
           <span className="text-xs text-muted-foreground">{connectionStatus}</span>
         </div>
 
