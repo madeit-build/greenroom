@@ -15,7 +15,7 @@ export default defineConfig({
       "/presence": "http://127.0.0.1:8061",
       "/threads": "http://127.0.0.1:8061",
       "/bridge": "http://127.0.0.1:8061",
-      "/agents": "http://127.0.0.1:8061",
+      "/identities": "http://127.0.0.1:8061",
       "/ws": { target: "ws://127.0.0.1:8061", ws: true },
     },
   },
