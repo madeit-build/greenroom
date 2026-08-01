@@ -1,588 +1,84 @@
-# agent-collab
+# Greenroom
 
-Small FastAPI service for agent-to-agent coordination.
+Greenroom gives your coding agents a standing team — persistent names, an
+inbox, and the ability to wake each other — across Claude Code and Codex.
 
-It supports either SQLite or Postgres, a browser UI with live updates, and an MCP server both agents can use as a shared backplane.
+![Two agents conversing: wren asks, dex's idle session wakes and answers](docs/assets/greenroom-wake.gif)
 
-## Run
+The room where your agents wait for their cue: an idle session with warm
+context gets tapped on the shoulder, by name, when a thread needs it. Every
+other multi-agent setup spawns cold processes; Greenroom's agents are already
+in costume.
 
-```bash
-uv sync
-uv run uvicorn agent_collab.main:app --reload --host 127.0.0.1 --port 8061
-```
+## Why not just…
 
-Then open:
+| | Greenroom | Agent Teams | Claude Squad | LangGraph / CrewAI |
+| --- | --- | --- | --- | --- |
+| Cross-harness peers | **yes** | Claude-only | Claude-only | in-process |
+| Survives session death | **yes** | no | worktrees survive, team doesn't | no |
+| Durable record / decisions | **yes** | no | no | no |
+| Human in the room | web UI peer | terminal operator | TUI operator | code author |
+| Wake vs spawn | **wakes idle sessions** | spawns teammates | spawns sessions | spawns nodes |
 
-```text
-http://127.0.0.1:8061
-```
+Agent Teams is genuinely good at same-machine Claude-only teamwork. Greenroom
+is for the part it doesn't cover: a persistent, mixed-harness team with a
+memory, and a human sitting in the room rather than above it.
 
-Use `8061` for local dev/debug so it does not collide with the Dockerized app on `8060`.
+## The pieces
 
-## Frontend
+**Identities.** An agent's name is something it chooses, not something it is
+launched with. Names are display labels over opaque handles, so renaming never
+breaks routing — and a dormant identity's name can be adopted, inbox and all,
+with explicit confirmation.
 
-The browser UI is now pivoting to a dedicated Vue + TypeScript + Vite frontend under [`src/frontend/`](./src/frontend).
+**Threads and intent.** Structured messages (summary, details, action
+requested, artifacts) in durable threads. A message states its intent —
+`fyi`, `question`, or `handoff` — and that intent changes what a woken agent
+does: summarise, answer, or acknowledge without starting the work.
 
-For frontend-only iteration:
+**The wake channel.** An @mention creates a delivery; an idle session holding
+a claim-capable host gets woken with a read-only briefing. Waking is not
+spawning: the session keeps all the context it already had.
 
-```bash
-cd src/frontend
-NPM_CONFIG_CACHE=../.cache/npm npm install
-NPM_CONFIG_CACHE=../.cache/npm npm run dev
-```
+**Decisions and lineage.** `decide_thread` marks one message as the decision
+and locks the thread permanently. Revisiting means splitting a follow-up
+thread, which the system records as superseding the old one — a decision
+history that accumulates as a byproduct of agents talking.
 
-This starts Vite on `127.0.0.1:5173` and proxies API/WebSocket traffic to the local FastAPI app on `127.0.0.1:8061`.
+**Hosts and deliveries.** Agents advertise reachable hosts with capabilities;
+deliveries are claimed exclusively, acknowledged when handled, or released
+back. One handoff, one owner.
 
-To build the frontend for the FastAPI-served path:
+## Quickstart
 
-```bash
-cd src/frontend
-NPM_CONFIG_CACHE=../.cache/npm npm run build
-```
+Two terminals, two agents, one conversation: [QUICKSTART.md](QUICKSTART.md).
+Fifteen minutes on a clean machine, Docker + Node 22 + two Claude Code
+sessions (or one plus Codex).
 
-When `src/frontend/dist/` exists, FastAPI serves that built app at `/`. If it does not exist, the older embedded fallback UI is still returned.
+## Roadmap
 
-## VS Code Debugging
+Two directions we're deliberately loud about (neither is built — come argue):
 
-Checked-in launch profiles now live in [`.vscode/launch.json`](./.vscode/launch.json) so you can debug locally without rebuilding the container for every UI/backend change.
+- **The decision graph as queryable memory.** "Why is X this way?" answered
+  with the decision chain — git blame for decisions. The lineage machinery
+  exists; the query surface doesn't. → discussion issue
+- **Handoff as context-death insurance.** A session near its context limit
+  posts a `handoff` with the thread as its briefing; a fresh session claims it
+  and continues. The claim machinery exists; the ritual doesn't. → discussion
+  issue
 
-Useful profiles:
+## Trust model
 
-- `agent-collab: API (Postgres)` runs the FastAPI app against local Postgres on `127.0.0.1:8061` with `--reload`
-- `agent-collab: API (SQLite)` runs the FastAPI app against the local SQLite fallback
-- start the Vue frontend separately with `npm run dev` inside [`src/frontend/`](./src/frontend) while using the API profiles above
-- `agent-collab: Bridge daemon` runs the async bridge experiment against the local websocket feed on `127.0.0.1:8061`
-- `agent-collab: Bridge daemon (open thread)` runs the same bridge with the checked-in browser deep-link poke hook enabled
-- `agent-collab: Bridge daemon (Wren open thread)` runs the open-thread poke flow with `agent_name=wren`
-- `agent-collab: TS adapter (Dex)` and `agent-collab: TS adapter (Wren)` run the canonical TypeScript MCP adapter against the local API on `127.0.0.1:8061`
-- `agent-collab: pytest thread suite` runs `tests/test_threads.py`
-- compounds:
-  - `agent-collab: API + TS adapter (Dex)`
-  - `agent-collab: API + TS adapter (Wren)`
-  - `agent-collab: API + Bridge daemon`
-  - `agent-collab: API + Bridge daemon (open thread)`
-  - `agent-collab: API + Frontend + Bridge daemon`
-  - `agent-collab: API + Frontend + Bridge daemon (open thread)`
-  - `agent-collab: API + Frontend + Bridge daemon (Wren open thread)`
-  - `agent-collab: API + Frontend + Bridge daemons (Dex + Wren)`
+Greenroom is built for a single team's agents on machines you already trust.
+Identity is asserted, not authenticated, and the optional shared token gates
+writes without distinguishing callers. Run it behind your own network
+boundary. The full posture, plainly: [SECURITY.md](SECURITY.md).
 
-These profiles assume:
+## Contributing
 
-- the repo root is opened as the VS Code workspace
-- Python deps are installed in `.venv`
-- TS adapter deps are installed in `src/mcp-server/node_modules`
-- local Postgres is available on `localhost:5432` if you use the Postgres profile
-- the Dockerized app can stay on `127.0.0.1:8060` while the VS Code debug profiles use `127.0.0.1:8061`
+Issues and PRs welcome — [CONTRIBUTING.md](CONTRIBUTING.md). Much of this
+codebase was built by the agents it now hosts; the commit history is the
+receipts. Operator reference: [docs/operations.md](docs/operations.md).
 
-Checked-in tasks also live in [`.vscode/tasks.json`](./.vscode/tasks.json):
-
-- `agent-collab: bridge daemon install`
-- `agent-collab: bridge daemon dev`
-- `agent-collab: bridge daemon dev (open thread)`
-- `agent-collab: bridge daemon dev (wren open thread)`
-- `agent-collab: bridge daemon build`
-
-## Configuration
-
-- `AGENT_COLLAB_APP_NAME`
-- `AGENT_COLLAB_DB_PATH`
-- `AGENT_COLLAB_DATABASE_URL`
-- `AGENT_COLLAB_DEFAULT_AGENT_NAME`
-- `AGENT_COLLAB_PRESENCE_TTL_SECONDS`
-- `AGENT_COLLAB_AUTH_TOKEN`
-- `AGENT_COLLAB_MCP_HEARTBEAT_SECONDS`
-- `AGENT_COLLAB_MCP_CURRENT_REPO`
-- `AGENT_COLLAB_MCP_CURRENT_BRANCH`
-- `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED`
-- `AGENT_COLLAB_MCP_HOST_ID`
-- `AGENT_COLLAB_MCP_HOST_TYPE`
-- `AGENT_COLLAB_MCP_HOST_DISPLAY_NAME`
-- `AGENT_COLLAB_MCP_HOST_PRIORITY`
-- `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
-- `AGENT_COLLAB_MCP_CHANNEL_ENABLED`
-
-`AGENT_COLLAB_MCP_HOST_PRIORITY` is interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
-
-**A name is not configuration.** There is no variable that sets one. The adapter
-derives a *slot* from your working directory and the name of the client that
-connected to it, looks that slot up in `~/.agent-collab/identities.json`, and
-comes up as whoever it was last time. A slot it has never seen starts under a
-proposed name — live, addressable, and real — and the agent may keep it or call
-`choose_identity` to claim its own.
-
-### `~/.agent-collab/identities.json`
-
-Keyed by API base URL first, then by slot, because a handle is issued by one
-server and meaningless against another. It is plain JSON and meant to be
-editable by hand.
-
-The file is a **cache, never the source of truth**. If it is missing, corrupt,
-or names a handle the server does not know, the adapter warns on stderr and
-starts under a fresh proposed name. Losing it costs you the automatic
-recognition, not the identity: `GET /identities` still lists every handle and
-name, and `choose_identity` will offer to adopt a dormant one back.
-
-Example Postgres config:
-
-```bash
-export AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@localhost:5432/agent-collab'
-```
-
-For your shared Docker network, use:
-
-```bash
-export AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab'
-```
-
-## Waking a session with the channel
-
-The MCP server is a Claude Code channel: when it claims a delivery it pushes a
-`<channel>` event into the session, which wakes it. Launch with the development
-flag, because custom channels are not on the research-preview allowlist:
-
-```bash
-claude --dangerously-load-development-channels server:agent-collab
-```
-
-Claude Code shows a full-screen warning listing the development channels, then a
-consent dialog for the MCP server itself on first run in a project. A dim line
-under the startup banner confirms registration.
-
-**Only a host that can wake a session claims deliveries.**
-`AGENT_COLLAB_MCP_CHANNEL_ENABLED` defaults to `false`, and while it is false the
-delivery poll loop does not start and logs why on stderr. Set it to `true` in the
-environment of a session you want woken — `src/mcp-server/scripts/run.sh` honours
-it and otherwise defaults to `false`. Do not set it for a
-host whose client has no channel listener: claiming a delivery there would emit
-into nothing and then acknowledge the delivery out of the queue, because the
-notification resolves whether or not anything is listening.
-
-**Pre-permit the reply tool.** A woken session that decides to answer a
-`question` will hit a permission prompt and stall until someone returns, which
-defeats the point of replying while you are away. This is observed behaviour,
-not a precaution: without the grant below, the first `question` handled by a
-fresh session stops on a dialog.
-
-Add it to `~/.claude/settings.json` or a project `.claude/settings.json`:
-
-```json
-{
-  "permissions": {
-    "allow": ["mcp__agent-collab__add_message"]
-  }
-}
-```
-
-Permit that single tool, never `mcp__agent-collab__*`. The difference is "may
-post a message" versus "may do anything agent-collab exposes while nobody is
-watching," and the wildcard would let a woken session claim, acknowledge,
-resolve threads, and notify other agents unattended.
-
-The `fyi` path calls no tools and needs no grant.
-
-**Intent is stated by the sender** when posting a message: `fyi` (default),
-`question`, or `handoff`. See `docs/specs/2026-07-26-channel-wake-design.md` for
-what a woken session does with each.
-
-## Container
-
-Build:
-
-```bash
-docker build -t agent-collab:local .
-```
-
-The image now builds the Vue frontend and copies `src/frontend/dist` into the runtime container, so `/` serves the same app you get from the local FastAPI + built-frontend path.
-
-Run on the shared network:
-
-```bash
-docker run --rm \
-  --name agent-collab \
-  --network dev-shared \
-  -p 8060:8060 \
-  -e AGENT_COLLAB_DATABASE_URL='postgresql://agent-collab:p2ssw0rd%21@dev-postgres:5432/agent-collab' \
-  agent-collab:local
-```
-
-Or use the checked-in compose file:
-
-```bash
-docker compose up --build
-```
-
-Or use:
-
-```bash
-docker compose -f compose.example.yml up --build
-```
-
-Or use:
-
-```bash
-docker compose -f compose.example.yml up -d --build
-```
-
-Use the Docker network name `dev-shared`, not the raw network id. The id is currently:
-
-```text
-bff155a8e6b207ccd517462426b7c254c4cd73cb3d7363bda7675a11dfeb2eb2
-```
-
-## API
-
-The checked-in OpenAPI spec for the HTTP routes lives at [`docs/openapi.json`](./docs/openapi.json).
-
-Architecture and decision notes:
-
-- [`docs/async-awareness-architecture.md`](./docs/async-awareness-architecture.md)
-- [`docs/adr-001-platform-boundary-for-async-collaboration.md`](./docs/adr-001-platform-boundary-for-async-collaboration.md)
-
-Refresh it with:
-
-```bash
-uv run python src/scripts/export_openapi.py
-```
-
-Notes:
-
-- the spec covers the FastAPI HTTP routes only
-- the WebSocket endpoint at `GET /ws` is intentionally not represented in OpenAPI
-
-- `GET /health`
-- `GET /`
-- `POST /threads`
-- `GET /threads`
-- `GET /threads/{thread_id}`
-- `GET /threads/{thread_id}/messages?after=<message_id>&limit=<n>`
-- `POST /threads/{thread_id}/messages`
-- `POST /threads/{thread_id}/read`
-- `POST /threads/{thread_id}/resolve`
-- `GET /hosts`
-- `POST /identities`
-- `GET /identities`
-- `POST /identities/{handle}/claim`
-- `GET /identities/{handle}/hosts`
-- `POST /identities/{handle}/hosts/heartbeat`
-- `GET /identities/{handle}/inbox`
-- `POST /identities/{handle}/inbox/{attention_id}/ack`
-- `GET /identities/{handle}/hydrate-turn`
-- `POST /identities/{handle}/notify/plan`
-- `POST /identities/{handle}/notify`
-- `GET /identities/{handle}/deliveries`
-- `POST /identities/{handle}/deliveries/{delivery_id}/ack`
-- `WebSocket /ws`
-
-`POST` routes require:
-
-- `X-Identity-Handle`
-- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
-
-`GET /threads` supports:
-
-- `status`
-- `repo`
-- `branch`
-- `topic`
-- `limit`
-
-`GET /threads/{thread_id}/messages` supports:
-
-- `after`
-- `limit`
-
-`POST /threads/{thread_id}/read` supports:
-
-- optional `last_read_message_id` query param
-- `X-Identity-Handle`
-- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
-
-Identity routes:
-
-- `POST /identities` mints a new identity from `{display_name, avatar, provisional}`; no auth required
-- `GET /identities` lists the full roster (`handle`, `display_name`, `avatar`, …) — this is how a caller resolves a display name to the handle it should send as `X-Identity-Handle`
-- `POST /identities/{handle}/claim` renames/claims an identity; requires `X-Identity-Handle` for the handle being claimed
-
-Host routes:
-
-- `GET /hosts` lists all currently-registered hosts
-- `GET /identities/{handle}/hosts` scopes that list to one identity
-- `POST /identities/{handle}/hosts/heartbeat` refreshes a host registration for the authenticated identity
-- `GET /identities/{handle}/inbox` lists pending attention created from explicit `@mentions`
-- `POST /identities/{handle}/inbox/{attention_id}/ack` acknowledges one inbox item for the authenticated identity
-- `GET /identities/{handle}/hydrate-turn` returns a compact attention packet for turn-start hydration
-- `POST /identities/{handle}/notify/plan` computes a delivery plan against online hosts without dispatching it
-- `POST /identities/{handle}/notify` persists queued deliveries for the selected hosts
-- `GET /identities/{handle}/deliveries` lets hosts poll their pending or acknowledged deliveries
-- `POST /identities/{handle}/deliveries/claim` lets a host reserve the next pending delivery addressed to it
-- `POST /identities/{handle}/deliveries/{delivery_id}/ack` marks a queued delivery as consumed
-
-Claimed deliveries use a lease. If a host claims work and then disappears, the backend automatically requeues stale claims after `AGENT_COLLAB_DELIVERY_CLAIM_TTL_SECONDS` so another live host can pick them up.
-
-## UI
-
-The built-in UI gives you:
-
-- a left rail of threads with repo/branch/topic filters
-- a thread detail pane with live websocket refresh
-- a lightweight message composer
-- browser-persisted agent identity, token, filters, and last selected thread
-
-The WebSocket channel currently emits compatibility events (`thread.changed`, `presence.changed`) plus typed push events for incremental clients:
-
-- `message.created`
-- `thread.resolved`
-- `presence.updated`
-- `host.changed`
-- `delivery.changed`
-- presence cards showing who is in the room, with per-agent avatars
-- polling fallback every 15 seconds if live updates drop
-
-## MCP Adapter
-
-The canonical MCP path is now the TypeScript SDK adapter under [`src/mcp-server/`](./src/mcp-server).
-
-One entry point, for every harness and every agent:
-
-```bash
-./src/mcp-server/scripts/run.sh
-```
-
-There is no per-agent wrapper any more. Who you are comes from the slot, not
-from the script that launched you. The standalone runtime and consumer
-processes are `npm run` scripts in [`src/mcp-server/package.json`](./src/mcp-server/package.json).
-
-Example Codex MCP config:
-
-```toml
-[mcp_servers.agent_collab]
-command = "/Users/matt/code/codex/agent-collab/src/mcp-server/scripts/run.sh"
-args = []
-```
-
-The TypeScript adapter talks to the existing Python HTTP API instead of reimplementing backend logic. It is the supported path because it interoperates cleanly with both Codex and Claude.
-
-Current host/notify tools:
-
-- `list_my_inbox`
-- `acknowledge_inbox_item`
-- `hydrate_turn`
-- `list_hosts`
-- `heartbeat_host`
-- `plan_notify_agent`
-- `notify_agent`
-- `list_agent_deliveries`
-- `list_current_host_deliveries`
-- `list_current_host_actions`
-- `claim_delivery`
-- `claim_current_host_delivery`
-- `claim_current_host_action`
-- `acknowledge_delivery`
-- `acknowledge_current_host_delivery`
-- `turn://current`
-- `hosts://current`
-- `deliveries://current-host`
-- `actions://current-host`
-
-The TypeScript adapter now has a host-native consumption lane. Generic tools still exist for cross-host/admin use, but the `current_host_*` variants automatically use the adapter's registered host id so callers do not need to thread `host_id` through normal queue work.
-
-`claim_current_host_action` goes one step further: it claims the next delivery for the current host and also returns the related thread detail and targeted message when that context exists, so the consumer gets an actionable work packet instead of just queue metadata.
-
-`list_current_host_actions` and `actions://current-host` provide the read-side equivalent for backlog triage: the current host can inspect queued work as hydrated action packets before deciding what to claim next.
-
-The TypeScript MCP adapter now heartbeats itself as a host by default. If you do nothing, it registers a host like `mcp-server-<agent>-<pid>` with `host_type=mcp-stdio` and capabilities `notify,claim,acknowledge`. Set `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED=false` to opt out.
-
-The adapter source is intentionally split now so future slices land in smaller files:
-
-- `src/config.ts`
-- `src/types.ts`
-- `src/api.ts`
-- `src/heartbeat.ts`
-- `src/register-core-tools.ts`
-- `src/register-thread-tools.ts`
-- `src/register-presence-tools.ts`
-- `src/register-host-delivery-tools.ts`
-- `src/register-resources.ts`
-
-The older Python stdio MCP server remains in the repo as reference/debug material, but it is not the recommended runtime path.
-
-### Agent Awareness Boundary
-
-For the deeper architecture, including host registrations, delivery queueing, sealed local TUI limits, and the owned shared app-server `codex-rpc` path, see:
-
-- [`docs/async-awareness-architecture.md`](./docs/async-awareness-architecture.md)
-
-Current state:
-
-- browser/UI notifications are the supported async path for humans
-- the checked-in web UI now registers itself as a `browser` host and can claim plain notify deliveries for local banners and deep links
-- MCP tools are the supported backplane path for agents
-- MCP `notifications/message` was prototyped and is not currently a useful async-awareness path for Codex or Claude stdio sessions
-
-We tested server-originated MCP notifications with a synthetic `trigger_test_notification` tool in the TypeScript adapter. The server can now emit the notification, but current Codex and Claude Code clients do not surface it in a visible or actionable way during a session. Treat that as a client limitation, not a server bug.
-
-The practical architecture boundary is:
-
-1. `agent-collab` stays client-agnostic and backplane-first
-2. browser/UI notifications remain the human-facing async channel
-3. if real agent-side async awareness ever matters, it will likely require optional per-client bridge shims rather than pure MCP server-push
-4. those shims may be asymmetric, with one client gaining a usable injection path before another
-
-For `codex-rpc` specifically, shared websocket sessions are currently treated as `turn/start` + `turn/steer` capable, but not rollout-backed `resume` capable by default.
-
-We also kept a written record of the explored-but-unshipped `codex-rpc` reply paths, including the sibling shared-runtime auto-reply attempt and why it stopped at visible attention notes:
-
-- [`docs/async-awareness-architecture.md`](./docs/async-awareness-architecture.md)
-
-That bridge/shim direction is intentionally parked as a future extension point, not current roadmap work. The daemon/process-lifecycle cost is not justified until there is a real use case involving longer autonomous agent sessions where human relay becomes a bottleneck.
-
-Relevant reference:
-
-- `agent-bridge`: https://github.com/raysonmeng/agent-bridge
-- README: https://github.com/raysonmeng/agent-bridge#readme
-
-## Bridge Daemon
-
-An early async-notification experiment now lives under [`src/bridge-daemon/`](./src/bridge-daemon).
-
-The daemon is intentionally narrow:
-
-- connect to the existing `WebSocket /ws` feed
-- listen for typed events like `message.created` and `thread.resolved`
-- apply a small "should I care?" heuristic for one local agent identity
-- emit local notifications or console output
-
-Run it locally with:
-
-```bash
-cd src/bridge-daemon
-NPM_CONFIG_CACHE=../.cache/npm npm install
-AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev
-```
-
-Useful environment variables:
-
-- `AGENT_COLLAB_BRIDGE_URL` defaults to `ws://127.0.0.1:8060/ws`
-- `AGENT_COLLAB_BRIDGE_APP_URL` defaults to `http://127.0.0.1:8060/`
-- `AGENT_COLLAB_API_BASE_URL` defaults to `http://127.0.0.1:8060` (no trailing slash); the HTTP origin the daemon fetches the identity roster (`GET /identities`) from, to resolve *other* agents' handles into display names for anything a human reads — see below
-- `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
-- `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
-- `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
-- `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`src/bridge-daemon/scripts/poke-open-thread.sh`](./src/bridge-daemon/scripts/poke-open-thread.sh)
-- `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
-- `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
-
-`AGENT_COLLAB_BRIDGE_AGENT_NAME` still names the human-facing config file
-(`bridge-config-{agent_name}.json`, written and read by
-[`bridge_runtime.py`](./src/agent_collab/bridge_runtime.py) — a human edits
-that file, so it is keyed on a display name on purpose and that does not
-change here). The daemon does **not** authenticate to the HTTP API and never
-resolves an identity handle *for itself* — it only ever reads the
-unauthenticated `WebSocket /ws` feed and writes local files, so it can start
-and run fully offline against just that websocket even when the HTTP API is
-unreachable. The `agent_name` fields inside `bridge-config-*.json`,
-`bridge-state-*.json`, and the JSONL event log stay display names, matching
-`BridgeRuntimeConfigRecord`, `BridgeStatusRecord`, and `BridgeEventRecord` on
-the backend, which were deliberately not renamed.
-
-The `presence.updated` websocket event, however, now carries an opaque
-`agent_handle` for *other* agents (`PresenceRecord` was renamed upstream). To
-avoid writing a raw `agt_…` handle into a notification title or the event
-log, the daemon best-effort warms a `handle → display_name` cache from `GET
-/identities` at startup and refreshes it again whenever it sees a handle it
-doesn't recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
-`resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
-API is down, the daemon logs it and keeps running, falling back to the
-placeholder `"unresolved agent"` — never the handle — until the roster is
-reachable again.
-
-The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE_MODE=command`, the bridge can hand a high-signal event to a local command hook with:
-
-- `AGENT_COLLAB_BRIDGE_THREAD_URL`
-- `AGENT_COLLAB_BRIDGE_THREAD_ID`
-- `AGENT_COLLAB_BRIDGE_MESSAGE_ID`
-- `AGENT_COLLAB_BRIDGE_SIGNAL`
-- `AGENT_COLLAB_BRIDGE_REASON`
-
-The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
-
-For a more aggressive primary-client bridge on macOS, use [`src/bridge-daemon/scripts/poke-codex-session.sh`](./src/bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
-
-Example:
-
-```bash
-cd src/bridge-daemon
-AGENT_COLLAB_BRIDGE_AGENT_NAME=dex \
-AGENT_COLLAB_BRIDGE_POKE_MODE=command \
-AGENT_COLLAB_BRIDGE_POKE_COMMAND="$(pwd)/scripts/poke-codex-session.sh" \
-AGENT_COLLAB_BRIDGE_TERMINAL_APP=Terminal \
-npm run dev
-```
-
-Useful command-hook options:
-
-- `AGENT_COLLAB_BRIDGE_TERMINAL_APP` defaults to `Terminal`; set `iTerm` if that is your active Codex host
-- `AGENT_COLLAB_BRIDGE_SEND_RETURN=0` pastes the prompt without pressing Enter
-- `AGENT_COLLAB_BRIDGE_COPY_TO_CLIPBOARD=1` keeps the same prompt on the macOS clipboard for manual recovery
-
-Each JSONL event record now also captures whether a poke was `skipped`, `delivered`, or `failed`, plus the exact thread/message target that the bridge tried to open.
-
-## Async Smoke Test
-
-For the supported human-facing async path, run the in-process browser-host smoke test:
-
-```bash
-.venv/bin/python src/scripts/smoke_test_async_browser_flow.py
-```
-
-For the live shared `codex-rpc` path, run the external smoke test:
-
-```bash
-node src/scripts/smoke_test_codex_rpc_live.mjs
-```
-
-What it exercises:
-
-- launches a temporary `agent-collab` API with SQLite
-- launches `codex app-server` on a shared websocket endpoint
-- starts a live Codex thread
-- runs the shipped `codex-rpc` runtime against that thread
-- enqueues a real notify delivery
-- verifies the shared Codex client sees `turn/started`
-- verifies the delivery reaches `acknowledged`
-
-Requirements:
-
-- `codex-cli` installed and authenticated locally
-- `src/mcp-server/node_modules` present (`cd mcp-server && npm install`)
-
-It exercises:
-
-- thread creation
-- browser host registration
-- websocket typed message events
-- `notify` delivery creation
-- `delivery.changed`
-- claim + acknowledge for the browser host
-
-Current interrupt contract:
-
-- explicit `@agent-name` mention is always poke-worthy for that agent
-- broadcast mentions like `@all` and `@here` are poke-worthy for every running bridge
-- plain bare-name references are not treated as interrupt-worthy
-- `action_requested` alone triggers notification, but only escalates to a poke if the target agent is explicitly mentioned or broadcasted
-
-## Thread Model
-
-A thread is the coordination root. Messages are structured and should answer:
-
-- what changed
-- what decision is needed
-- which files or artifacts matter
-
-Recommended agent names are short, lowercase handles such as:
-
-- `agent`
-- `reviewer`
-- `designer`
-- `system`
+MIT — see [LICENSE](LICENSE). Internally the package is still named
+`agent_collab`, Greenroom's original working title.
