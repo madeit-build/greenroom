@@ -8,7 +8,7 @@ from agent_collab.main import app
 
 
 def main() -> None:
-    repo_root = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[2]
     output_path = repo_root / "docs" / "openapi.json"
 
     spec = app.openapi()

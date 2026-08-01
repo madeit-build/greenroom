@@ -82,7 +82,7 @@ _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]+")
 def normalize_avatar(value: str | None) -> str | None:
     """Strip and bound an avatar rather than rejecting it.
 
-    Same posture as the meta sanitiser in mcp-server/src/channel.ts: a mangled
+    Same posture as the meta sanitiser in src/mcp-server/src/channel.ts: a mangled
     avatar is still an avatar, and losing a character costs less than refusing
     the whole identity. Eight characters is generous enough for a multi-codepoint
     emoji and short enough to stay a badge.

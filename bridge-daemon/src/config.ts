@@ -25,7 +25,7 @@ export interface BridgeConfig {
 const defaultWebsocketUrl = "ws://127.0.0.1:8060/ws";
 const defaultAppBaseUrl = "http://127.0.0.1:8060/";
 // Same env var name the backend and mcp-server already use for the HTTP
-// API origin (no trailing slash - see mcp-server/src/config.ts). Kept
+// API origin (no trailing slash - see src/mcp-server/src/config.ts). Kept
 // distinct from appBaseUrl above, which is the browser-facing deep-link base
 // and may legitimately point somewhere else (e.g. a dev server port).
 const defaultApiBaseUrl = "http://127.0.0.1:8060";

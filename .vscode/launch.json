@@ -50,7 +50,7 @@
       "name": "agent-collab: Frontend (Vite)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/frontend",
+      "cwd": "${workspaceFolder}/src/frontend",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "run",
@@ -161,10 +161,10 @@
       "name": "agent-collab: TS adapter (Dex)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/mcp-server",
+      "cwd": "${workspaceFolder}/src/mcp-server",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/mcp-server/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/mcp-server/node_modules/tsx/dist/cli.mjs",
         "src/server.ts"
       ],
       "env": {
@@ -178,10 +178,10 @@
       "name": "agent-collab: TS adapter (Wren)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/mcp-server",
+      "cwd": "${workspaceFolder}/src/mcp-server",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "${workspaceFolder}/mcp-server/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/src/mcp-server/node_modules/tsx/dist/cli.mjs",
         "src/server.ts"
       ],
       "env": {

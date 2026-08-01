@@ -6,8 +6,8 @@ __pycache__/
 data/
 docs/wip-notes.md
 node_modules/
-frontend/dist/
-mcp-server/dist/
+src/frontend/dist/
+src/mcp-server/dist/
 *.tsbuildinfo
-frontend/.vitest-localstorage.db*
+src/frontend/.vitest-localstorage.db*
 .DS_Store

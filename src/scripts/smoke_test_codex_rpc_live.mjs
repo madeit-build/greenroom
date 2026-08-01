@@ -9,8 +9,8 @@ import { spawn } from "node:child_process";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const repoRoot = path.resolve(__dirname, "..");
-const mcpServerRoot = path.join(repoRoot, "mcp-server");
+const repoRoot = path.resolve(__dirname, "..", "..");
+const mcpServerRoot = path.join(repoRoot, "src", "mcp-server");
 
 const apiPort = Number.parseInt(process.env.AGENT_COLLAB_SMOKE_API_PORT ?? "8067", 10);
 const appServerPort = Number.parseInt(process.env.AGENT_COLLAB_SMOKE_CODEX_PORT ?? "9898", 10);
