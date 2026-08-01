@@ -112,9 +112,6 @@ export function reducer(state: WorkspaceState, action: WorkspaceAction): Workspa
     case "SET_AGENT_NAME":
       return { ...state, agentName: action.value };
 
-    case "SET_AGENT_TOKEN":
-      return { ...state, agentToken: action.value };
-
     case "SET_AGENT_AVATAR":
       return { ...state, agentAvatar: action.value };
 

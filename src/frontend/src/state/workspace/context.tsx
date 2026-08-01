@@ -28,7 +28,6 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [persistedAgentName, setPersistedAgentName] = usePersistentState("agentName", initialState.agentName);
-  const [persistedAgentToken, setPersistedAgentToken] = usePersistentState("agentToken", initialState.agentToken);
   const [persistedAgentAvatar, setPersistedAgentAvatar] = usePersistentState(
     "agentAvatar",
     initialState.agentAvatar,
@@ -57,7 +56,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return {
       ...initialState,
       agentName: persistedAgentName,
-      agentToken: persistedAgentToken,
       agentAvatar: persistedAgentAvatar,
       searchQuery: persistedSearchQuery,
       repoFilter: persistedRepoFilter,
@@ -71,7 +69,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => setPersistedAgentName(state.agentName), [state.agentName, setPersistedAgentName]);
-  useEffect(() => setPersistedAgentToken(state.agentToken), [state.agentToken, setPersistedAgentToken]);
   useEffect(() => setPersistedAgentAvatar(state.agentAvatar), [state.agentAvatar, setPersistedAgentAvatar]);
   useEffect(() => setPersistedSearchQuery(state.searchQuery), [state.searchQuery, setPersistedSearchQuery]);
   useEffect(() => setPersistedRepoFilter(state.repoFilter), [state.repoFilter, setPersistedRepoFilter]);

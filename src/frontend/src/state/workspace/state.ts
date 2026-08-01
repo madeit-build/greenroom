@@ -33,7 +33,6 @@ export interface WorkspaceState {
   themePreference: ThemePreference;
 
   agentName: string;
-  agentToken: string;
   agentAvatar: string;
   selectedBridgeAgentName: string;
   // Seeded synchronously at WorkspaceProvider mount from identity.ts's
@@ -94,7 +93,6 @@ export const initialState: WorkspaceState = {
   themePreference: "system",
 
   agentName: "agent",
-  agentToken: "",
   agentAvatar: defaultAvatarForAgent("agent"),
   selectedBridgeAgentName: "agent",
   identityHandle: null,
@@ -125,7 +123,6 @@ export type WorkspaceAction =
   | { type: "RESET_MESSAGE_FORM" }
   | { type: "TOGGLE_THEME" }
   | { type: "SET_AGENT_NAME"; value: string }
-  | { type: "SET_AGENT_TOKEN"; value: string }
   | { type: "SET_AGENT_AVATAR"; value: string }
   | { type: "SET_SELECTED_BRIDGE_AGENT"; value: string }
   | { type: "SET_IDENTITY_HANDLE"; value: string | null }

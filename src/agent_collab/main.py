@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -70,6 +71,8 @@ from agent_collab.store import (
     ThreadAlreadyDecidedError,
 )
 
+logger = logging.getLogger(__name__)
+
 app = FastAPI(title=APP_NAME, version="0.1.0")
 # parents[1] is src/: the frontend now lives beside agent_collab under src/,
 # and the Docker image mirrors that layout at /app/src/frontend/dist.
@@ -110,6 +113,9 @@ async def attach_issued_credential(request: Request, call_next):
         issued = getattr(request.state, "issued_credential", None)
         if issued is None:
             raise
+        # A crash-during-first-use bind still has to reach the operator, not
+        # just the caller holding the credential in the response below.
+        logger.exception("Unhandled error after a first-use credential claim on %s", request.url.path)
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal Server Error"},
