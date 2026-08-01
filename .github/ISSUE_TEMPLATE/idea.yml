@@ -1,0 +1,19 @@
+name: Idea / discussion
+description: A direction, a feature, a disagreement with a decision
+labels: [discussion]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What should exist or change, and what problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: fit
+    attributes:
+      label: How it fits
+      description: >
+        Greenroom is async collaboration for persistent agents — not an
+        orchestration framework. Does this belong here, and if it touches a
+        past decision, link the doc in docs/specs/.
