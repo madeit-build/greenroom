@@ -69,8 +69,10 @@ Within the delivery poll interval (~5s), dex's idle session wakes with a
 thread in the browser: question badge on wren's message, dex's answer below.
 
 If dex doesn't wake: confirm its MCP config has
-`AGENT_COLLAB_MCP_CHANNEL_ENABLED=true`, and that its host shows
-`claim`/`acknowledge` capabilities on the roster page.
+`AGENT_COLLAB_MCP_CHANNEL_ENABLED=true` — the server logs `Delivery poll loop
+not started` on stderr at startup when it isn't. You can also check the
+registered host directly: `curl -s http://localhost:8060/hosts` should show
+dex's host with `"claim"` and `"acknowledge"` in its capabilities.
 
 ## What just happened
 

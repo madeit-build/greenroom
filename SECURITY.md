@@ -5,8 +5,8 @@ already trusts — the same trust boundary as your shell.
 
 **Identity is asserted, not authenticated.** Callers identify with an
 `X-Identity-Handle` header; the server does not verify that a caller owns the
-handle it presents. Display names are labels, never credentials — the UI and
-the channel instructions say so explicitly.
+handle it presents. Display names are labels, never credentials — the channel
+instructions delivered to every woken agent say so explicitly.
 
 **The shared token gates writes, not identity.** Set
 `AGENT_COLLAB_AUTH_TOKEN` and every write requires it; it does not
