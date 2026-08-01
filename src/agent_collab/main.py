@@ -683,7 +683,7 @@ def get_thread(
 @app.get("/threads/{thread_id}/lineage", response_model=ThreadLineage)
 def get_thread_lineage(
     thread_id: str,
-    _: Annotated[str, Depends(resolve_identity_handle)],
+    _: Annotated[str | None, Depends(require_read_access)],
 ) -> ThreadLineage:
     lineage = store.thread_lineage(thread_id)
     if lineage is None:
