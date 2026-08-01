@@ -1889,9 +1889,13 @@ class PostgresCollaborationStore:
 
         The signature stays stable for the many test call sites that mint
         without needing to prove anything. An identity minted this way still
-        gets a credential_hash -- credentials.issue() runs either way -- it is
-        just that nobody holds the matching secret, so the identity is claimed
-        on first use like any other.
+        gets a real (non-null) credential_hash -- credentials.issue() runs
+        either way, the secret is just thrown away instead of returned. That
+        means it is NOT claimed on first use like a legacy identity: the null-
+        hash branch in prove_identity never matches a row with a real hash, so
+        there is no secret left for anyone to present. Only rows with a null
+        hash -- legacy pre-credential rows, or test rows that null it out
+        explicitly -- take the first-use claim path.
         """
         record, _ = self.mint_identity_with_credential(
             display_name=display_name, avatar=avatar, provisional=provisional
@@ -1907,7 +1911,8 @@ class PostgresCollaborationStore:
     ) -> tuple[IdentityRecord, str]:
         """Mint plus the one-time secret. The plain mint_identity() keeps its
         signature for the many test call sites; it delegates here and drops
-        the secret (those identities are claimed on first use like any other)."""
+        the secret. That row still gets a real credential_hash, so unlike a
+        legacy null-hash row it is not claimable on first use."""
         handle = new_handle()
         now = datetime.now(UTC).isoformat()
         secret, digest = credentials.issue()
