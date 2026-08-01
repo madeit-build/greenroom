@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -116,4 +116,35 @@ describe("the identity file", () => {
   it("clearSlotBinding on an empty file does not throw", () => {
     expect(() => clearSlotBinding(tempFile(), "http://a", "slot-a")).not.toThrow();
   });
+
+  // Permissions: this file now holds bearer credentials, so it needs
+  // ~/.ssh-grade protection, not the 0644 a public roster cache was fine
+  // with. POSIX-only -- chmod is largely a no-op on Windows.
+  (process.platform === "win32" ? it.skip : it)(
+    "a credential write leaves the file at mode 0600",
+    () => {
+      const path = tempFile();
+      writeCredential(path, "http://a", "agt_1", "grt_secret");
+      const mode = statSync(path).mode & 0o777;
+      expect(mode).toBe(0o600);
+    }
+  );
+
+  (process.platform === "win32" ? it.skip : it)(
+    "tightens a pre-existing 0644 file the first time a credential is written",
+    () => {
+      // Every install predating this file's credentials map has a
+      // world-readable identities.json. writeFileSync's `mode` option only
+      // applies when a file is newly created, so the tighten has to be
+      // active, not just "write new files correctly."
+      const path = tempFile();
+      writeFileSync(path, "{}", "utf8");
+      chmodSync(path, 0o644);
+      expect(statSync(path).mode & 0o777).toBe(0o644);
+
+      writeCredential(path, "http://a", "agt_1", "grt_secret");
+
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
+  );
 });

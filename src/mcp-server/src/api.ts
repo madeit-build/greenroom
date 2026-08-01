@@ -35,6 +35,14 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     // no longer proves this handle (dead, or adopted out from under it). See
     // invalidateCredential's doc comment. This call still fails below --
     // recovery is "next launch resolves fresh," not a transparent retry.
+    //
+    // Treating 401 as definitive -- "this credential is dead, discard it" --
+    // is safe because the server's own contract makes it definitive: 401 is
+    // reserved for genuine credential mismatch (unknown handle or a token
+    // that does not match the stored hash), while transient failures
+    // (timeouts, 5xx, connection errors) surface as something other than
+    // 401. A spurious 401 that discards a still-valid credential is not a
+    // failure mode this server produces.
     invalidateCredential();
   }
 

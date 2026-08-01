@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -78,12 +78,30 @@ export function writeSlotBinding(
 // Shared by every writer below (and by writeSlotBinding above, in spirit):
 // the file is a cache, so a write failure degrades to "this session will not
 // be remembered" rather than throwing. Identity must never stop the server.
+//
+// Now that this file can hold bearer credentials, it needs ~/.ssh-grade
+// permissions, not the 0644/0755 a public roster cache was fine with. The
+// `mode` on mkdirSync/writeFileSync only takes effect when the dir/file is
+// newly *created* -- it does nothing to a file or directory that already
+// exists, which every pre-Task-4 install does. The chmodSync call below is
+// the load-bearing part: it actively tightens a pre-existing 0644
+// identities.json the first time a credential lands in it, on every write
+// thereafter too. Best-effort like the rest of this file -- a filesystem
+// without POSIX permissions, a file owned by another user, or Windows (where
+// chmod is largely a no-op) must not stop identity from working, so a
+// tighten failure is logged and swallowed, never fatal.
 function persist(path: string, all: Record<string, ServerEntry>, what: string): void {
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`, "utf8");
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   } catch (error) {
     console.error(`agent-collab: could not ${what} to ${path}; this session will not be remembered: ${error}`);
+    return;
+  }
+  try {
+    chmodSync(path, 0o600);
+  } catch (error) {
+    console.error(`agent-collab: could not tighten permissions on ${path}: ${error}`);
   }
 }
 
