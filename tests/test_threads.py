@@ -752,6 +752,27 @@ def test_deliveries_route_requires_matching_identity(tmp_path: Path) -> None:
     assert response.status_code == 403
 
 
+def test_hosts_route_requires_matching_identity(tmp_path: Path) -> None:
+    """A personal host roster, same as /inbox and /deliveries: proof of
+    identity is not enough on its own, it has to be *this* identity's. Before
+    this was regated, any proven caller could read another agent's host
+    metadata (app_url, current_thread_id)."""
+    client = build_client(tmp_path)
+    dex_headers = identity_headers(client, "dex")
+    wren_headers = identity_headers(client, "wren")
+    client.post(
+        f"/identities/{identity_handle(client, 'dex')}/hosts/heartbeat",
+        json={"host_id": "h1", "host_type": "mcp-stdio", "capabilities": ["notify"]},
+        headers=dex_headers,
+    )
+
+    response = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/hosts",
+        headers=wren_headers,
+    )
+    assert response.status_code == 403
+
+
 def test_thread_message_mentions_enqueue_delivery_for_live_target(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     matt_headers = identity_headers(client, "matt")

@@ -208,6 +208,42 @@ def test_first_use_still_delivers_the_secret_when_the_route_fails(tmp_path: Path
     assert follow_up.status_code == 200
 
 
+def test_first_use_still_delivers_the_secret_when_the_route_crashes(tmp_path: Path) -> None:
+    """Same failure class as the 404 case above, but a bare exception rather
+    than an HTTPException. ExceptionMiddleware only converts HTTPException
+    subclasses into responses; anything else propagates straight through
+    `call_next` as a raised exception, not a response -- so the header
+    middleware has nothing to attach to unless it catches. A route that binds
+    an identity and then crashes with something unexpected (a
+    sqlite3.OperationalError under write contention is a realistic trigger)
+    must still deliver the secret it just minted."""
+    store = build_store(tmp_path)
+    legacy = store.mint_identity(display_name="dex", avatar="Y")
+    store.set_identity_credential_hash(legacy.handle, None)  # type: ignore[arg-type]
+
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        with patch.object(
+            store, "create_thread", side_effect=RuntimeError("simulated crash after binding")
+        ):
+            crashed = client.post(
+                "/threads",
+                json={"topic": "T", "summary": "S"},
+                headers={"X-Identity-Handle": legacy.handle},
+            )
+        assert crashed.status_code == 500
+        issued = crashed.headers.get("X-Identity-Credential-Issued")
+        assert issued and issued.startswith("grt_")
+
+        # The crash happened after binding; the secret survives it.
+        follow_up = client.post(
+            "/threads",
+            json={"topic": "T2", "summary": "S2"},
+            headers={"X-Identity-Handle": legacy.handle, "X-Identity-Token": issued},
+        )
+    assert follow_up.status_code == 200
+
+
 def test_first_use_ignores_a_caller_supplied_token(tmp_path: Path) -> None:
     """The server mints its own secret on first-use claim; a token the caller
     happened to send alongside an unclaimed handle is never trusted as the
@@ -261,7 +297,7 @@ def test_ws_refuses_an_unclaimed_identity_even_with_a_handle(tmp_path: Path) -> 
 
 def test_ws_with_a_claimed_identitys_proof_connects(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    identity, headers = mint_with_secret(store, display_name="dex")
+    _identity, headers = mint_with_secret(store, display_name="dex")
     with patch.object(main_module, "store", store):
         client = TestClient(app)
         url = f"/ws?handle={headers['X-Identity-Handle']}&token={headers['X-Identity-Token']}"

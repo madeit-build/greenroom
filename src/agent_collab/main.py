@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
@@ -82,7 +82,7 @@ if FRONTEND_ASSETS_DIR.exists():
 @app.middleware("http")
 async def attach_issued_credential(request: Request, call_next):
     """Delivers a claim-on-first-use secret on whatever response the request
-    that minted it produces -- success or error.
+    that minted it produces -- success, an HTTPException, or a raw crash.
 
     `prove_identity` cannot set the header itself: it runs inside a FastAPI
     dependency, and FastAPI discards a dependency's `Response` mutations once
@@ -90,11 +90,30 @@ async def attach_issued_credential(request: Request, call_next):
     handoff, anything). A caller whose very first request happens to also be
     malformed would otherwise bind an identity to a secret it was never
     handed -- locked out permanently, no way to recover except adoption of
-    its own freshly-claimed handle. Reading `request.state` here, after
-    `call_next` has run the full route (including its exception handling),
-    means the header goes out regardless of which response wins.
+    its own freshly-claimed handle.
+
+    An HTTPException is turned into a response by FastAPI's exception
+    handling *before* it reaches us, so reading `request.state` after
+    `call_next` returns is enough for that case. A plain exception is not:
+    `ServerErrorMiddleware` sits outside this middleware in the stack, so
+    `call_next` itself raises instead of returning a 500 -- there is no
+    response for us to attach the header to unless we build one. Catching
+    here and returning our own 500 (carrying the header, if one was issued)
+    is what keeps a first-use bind from stranding its secret when the route
+    it happened to be on then hits something unexpected, like a
+    `sqlite3.OperationalError` under write contention.
     """
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        issued = getattr(request.state, "issued_credential", None)
+        if issued is None:
+            raise
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal Server Error"},
+            headers={ISSUE_HEADER: issued},
+        )
     issued = getattr(request.state, "issued_credential", None)
     if issued is not None:
         response.headers[ISSUE_HEADER] = issued
@@ -418,9 +437,14 @@ def adopt_identity(
 @app.get("/identities/{handle}/hosts", response_model=list[HostRegistrationRecord])
 def list_agent_hosts(
     handle: str,
-    _: Annotated[str | None, Depends(require_read_access)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> list[HostRegistrationRecord]:
-    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
+    # A personal host roster, same as /inbox and /deliveries: proof of
+    # identity alone is not enough, it has to be *this* identity's. A bare
+    # require_read_access let any proven caller -- or, under ANON_READ,
+    # anyone -- read another agent's host metadata (app_url, current_thread_id).
+    resolved_handle = _require_matching_identity(handle, current_handle)
+    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=resolved_handle)
 
 
 @app.post("/presence/heartbeat", response_model=PresenceRecord)
