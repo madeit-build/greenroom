@@ -392,8 +392,13 @@ async def heartbeat_host_registration(
 def plan_agent_notification(
     handle: str,
     request: NotifyAgentRequest,
-    _: Annotated[str, Depends(resolve_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> NotifyAgentPlan:
+    if request.sender_display_name is None:
+        sender = store.get_identity(current_handle)
+        request = request.model_copy(
+            update={"sender_display_name": sender.display_name if sender else None}
+        )
     hosts = [
         host
         for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
@@ -427,8 +432,13 @@ def plan_agent_notification(
 async def notify_agent(
     handle: str,
     request: NotifyAgentRequest,
-    _: Annotated[str, Depends(resolve_identity_handle)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> NotifyAgentResult:
+    if request.sender_display_name is None:
+        sender = store.get_identity(current_handle)
+        request = request.model_copy(
+            update={"sender_display_name": sender.display_name if sender else None}
+        )
     plan, deliveries = store.enqueue_agent_notification(
         agent_handle=handle,
         request=request,
@@ -658,6 +668,7 @@ async def add_message(
                 required_capabilities=["claim", "acknowledge"],
                 intent=message.intent,
                 fanout="best",
+                sender_display_name=message.author,
             ),
             ttl_seconds=PRESENCE_TTL_SECONDS,
             claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,

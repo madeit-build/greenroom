@@ -201,7 +201,8 @@ class PostgresCollaborationStore:
                         status TEXT NOT NULL,
                         created_at TIMESTAMPTZ NOT NULL,
                         claimed_at TIMESTAMPTZ,
-                        acknowledged_at TIMESTAMPTZ
+                        acknowledged_at TIMESTAMPTZ,
+                        sender_display_name TEXT
                     )
                     """
                 )
@@ -266,6 +267,12 @@ class PostgresCollaborationStore:
                     """
                     ALTER TABLE agent_deliveries
                     ADD COLUMN IF NOT EXISTS intent TEXT NOT NULL DEFAULT 'fyi'
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE agent_deliveries
+                    ADD COLUMN IF NOT EXISTS sender_display_name TEXT
                     """
                 )
                 cursor.execute(
@@ -1434,14 +1441,15 @@ class PostgresCollaborationStore:
                         created_at=created_at,
                         claimed_at=None,
                         acknowledged_at=None,
+                        sender_display_name=request.sender_display_name,
                     )
                     cursor.execute(
                         """
                         INSERT INTO agent_deliveries (
                             id, agent_handle, host_id, host_type, reason, summary, details, action_requested,
-                            thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at
+                            thread_id, message_id, thread_url, required_capabilities_json, intent, status, created_at, claimed_at, acknowledged_at, sender_display_name
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             delivery.id,
@@ -1461,6 +1469,7 @@ class PostgresCollaborationStore:
                             delivery.created_at,
                             delivery.claimed_at,
                             delivery.acknowledged_at,
+                            delivery.sender_display_name,
                         ),
                     )
                     deliveries.append(delivery)
@@ -1744,6 +1753,7 @@ class PostgresCollaborationStore:
             created_at=row["created_at"],
             claimed_at=row["claimed_at"],
             acknowledged_at=row["acknowledged_at"],
+            sender_display_name=row.get("sender_display_name"),
         )
 
     @staticmethod
