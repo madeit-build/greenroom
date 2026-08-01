@@ -464,7 +464,6 @@ class AgentDeliveryRecord(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     claimed_at: datetime | None = None
     acknowledged_at: datetime | None = None
-    sender_display_name: str | None = None
 
 
 class NotifyAgentResult(NotifyAgentPlan):
