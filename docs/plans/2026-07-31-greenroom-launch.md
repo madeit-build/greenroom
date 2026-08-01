@@ -882,6 +882,13 @@ retires the composer-intent spec's outstanding manual checks:
 
 Any failure: fix, re-run the gate. Nothing past this line until it passes.
 
+- [ ] **Gate 2 — identity and authentication.** Added 2026-07-31 after plan
+  approval: Matt will not take the repo public on the asserted-identity model
+  alone. A robust identity/authentication design gets its own spec and plan
+  (brainstorm pending; will land in `docs/specs/`) and ships before the next
+  step. That work owns revising `SECURITY.md`, which until then documents the
+  current posture honestly. Everything above this line proceeds regardless.
+
 - [ ] **Step 5: [MATT] Flip public and release**
 
 GitHub → Settings → Danger Zone → make public. Confirm LICENSE renders on the
