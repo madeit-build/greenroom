@@ -443,7 +443,7 @@ Relevant reference:
 
 ## Bridge Daemon
 
-An early async-notification experiment now lives under [`bridge-daemon/`](./bridge-daemon).
+An early async-notification experiment now lives under [`src/bridge-daemon/`](./src/bridge-daemon).
 
 The daemon is intentionally narrow:
 
@@ -455,7 +455,7 @@ The daemon is intentionally narrow:
 Run it locally with:
 
 ```bash
-cd bridge-daemon
+cd src/bridge-daemon
 NPM_CONFIG_CACHE=../.cache/npm npm install
 AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev
 ```
@@ -468,7 +468,7 @@ Useful environment variables:
 - `AGENT_COLLAB_BRIDGE_AGENT_NAME` defaults to `agent`
 - `AGENT_COLLAB_BRIDGE_NOTIFY_MODE` supports `auto`, `console`, `osascript`, `off`
 - `AGENT_COLLAB_BRIDGE_POKE_MODE` supports `off`, `command`
-- `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`bridge-daemon/scripts/poke-open-thread.sh`](./bridge-daemon/scripts/poke-open-thread.sh)
+- `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`src/bridge-daemon/scripts/poke-open-thread.sh`](./src/bridge-daemon/scripts/poke-open-thread.sh)
 - `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
 - `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
 
@@ -490,7 +490,7 @@ The `presence.updated` websocket event, however, now carries an opaque
 avoid writing a raw `agt_…` handle into a notification title or the event
 log, the daemon best-effort warms a `handle → display_name` cache from `GET
 /identities` at startup and refreshes it again whenever it sees a handle it
-doesn't recognize (`bridge-daemon/src/identity.ts`'s `refreshRoster` /
+doesn't recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
 `resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
 API is down, the daemon logs it and keeps running, falling back to the
 placeholder `"unresolved agent"` — never the handle — until the roster is
@@ -506,12 +506,12 @@ The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE
 
 The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
 
-For a more aggressive primary-client bridge on macOS, use [`bridge-daemon/scripts/poke-codex-session.sh`](./bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
+For a more aggressive primary-client bridge on macOS, use [`src/bridge-daemon/scripts/poke-codex-session.sh`](./src/bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
 
 Example:
 
 ```bash
-cd bridge-daemon
+cd src/bridge-daemon
 AGENT_COLLAB_BRIDGE_AGENT_NAME=dex \
 AGENT_COLLAB_BRIDGE_POKE_MODE=command \
 AGENT_COLLAB_BRIDGE_POKE_COMMAND="$(pwd)/scripts/poke-codex-session.sh" \

@@ -29,7 +29,10 @@ const defaultAppBaseUrl = "http://127.0.0.1:8060/";
 // distinct from appBaseUrl above, which is the browser-facing deep-link base
 // and may legitimately point somewhere else (e.g. a dev server port).
 const defaultApiBaseUrl = "http://127.0.0.1:8060";
-const repoDataDir = resolve(fileURLToPath(new URL("../../data/", import.meta.url)));
+// Three levels: this file sits at src/bridge-daemon/{src,dist}/config.*, and
+// data/ lives at the repo root. Both src and dist are one level deep, so the
+// same relative walk works compiled and uncompiled.
+const repoDataDir = resolve(fileURLToPath(new URL("../../../data/", import.meta.url)));
 
 function parseNotifyMode(input: string | undefined): NotifyMode {
   switch ((input ?? "auto").toLowerCase()) {
