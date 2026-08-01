@@ -22,6 +22,7 @@ function delivery(overrides: Partial<AgentDeliveryRecord> = {}): AgentDeliveryRe
     thread_url: null,
     required_capabilities: [],
     intent: "fyi",
+    sender_display_name: null,
     status: "pending",
     created_at: "2026-07-18T00:00:00.000Z",
     claimed_at: null,
@@ -235,6 +236,66 @@ describe("maybeFireBrowserNotification", () => {
 
     maybeFireBrowserNotification(
       delivery({ id: "d1", intent: "fyi", summary: "just a note" }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("just a note", expect.anything());
+  });
+
+  test("a question with a sender names them in the title", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "question", summary: "can you look", sender_display_name: "wren" }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("Question from wren: can you look", expect.anything());
+  });
+
+  test("a question with no sender falls back to the bare prefix", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "question", summary: "can you look", sender_display_name: null }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("Question: can you look", expect.anything());
+  });
+
+  test("an fyi never names a sender in the title", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "fyi", summary: "just a note", sender_display_name: "wren" }),
       null,
       vi.fn(),
     );

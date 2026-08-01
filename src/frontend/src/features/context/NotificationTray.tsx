@@ -43,6 +43,9 @@ export function NotificationTray() {
                   </Badge>
                 ) : null}
               </div>
+              {delivery.sender_display_name ? (
+                <p className="text-xs text-muted-foreground">from {delivery.sender_display_name}</p>
+              ) : null}
               <p className="text-sm text-muted-foreground">
                 {delivery.details || delivery.action_requested || "Open the thread for context."}
               </p>
