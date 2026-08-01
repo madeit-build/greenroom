@@ -394,11 +394,7 @@ def plan_agent_notification(
     request: NotifyAgentRequest,
     current_handle: Annotated[str, Depends(resolve_identity_handle)],
 ) -> NotifyAgentPlan:
-    if request.sender_display_name is None:
-        sender = store.get_identity(current_handle)
-        request = request.model_copy(
-            update={"sender_display_name": sender.display_name if sender else None}
-        )
+    # No sender defaulting here: NotifyAgentPlan doesn't carry it; notify_agent does.
     hosts = [
         host
         for host in store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
