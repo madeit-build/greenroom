@@ -16,7 +16,6 @@ This repro uses the TypeScript SDK's built-in `StdioServerTransport`, which in t
 ## Environment
 
 - `AGENT_COLLAB_API_BASE_URL`
-- `AGENT_COLLAB_AUTH_TOKEN`
 - `AGENT_COLLAB_MCP_CURRENT_REPO`
 - `AGENT_COLLAB_MCP_CURRENT_BRANCH`
 - `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED`

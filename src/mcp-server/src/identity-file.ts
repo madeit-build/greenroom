@@ -12,6 +12,9 @@ export interface StoredIdentity {
 interface ServerEntry {
   slots: Record<string, string>;
   roster: StoredIdentity[];
+  // handle -> secret. Optional so files written before this field existed
+  // still parse: `entry?.credentials ?? {}` everywhere this is read.
+  credentials?: Record<string, string>;
 }
 
 export function defaultIdentityFilePath(): string {
@@ -69,12 +72,54 @@ export function writeSlotBinding(
   ];
 
   all[apiBaseUrl] = entry;
+  persist(path, all, "persist identity");
+}
+
+// Shared by every writer below (and by writeSlotBinding above, in spirit):
+// the file is a cache, so a write failure degrades to "this session will not
+// be remembered" rather than throwing. Identity must never stop the server.
+function persist(path: string, all: Record<string, ServerEntry>, what: string): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`, "utf8");
   } catch (error) {
-    console.error(
-      `agent-collab: could not persist identity to ${path}; this session will not be remembered: ${error}`
-    );
+    console.error(`agent-collab: could not ${what} to ${path}; this session will not be remembered: ${error}`);
   }
+}
+
+// The secret side of a slot binding, kept in its own map (handle -> secret)
+// rather than folded into StoredIdentity: the roster is shown back to agents
+// (via whoami), and a credential must never appear anywhere that gets echoed.
+export function readCredential(path: string, apiBaseUrl: string, handle: string): string | null {
+  const entry = readAll(path)[apiBaseUrl];
+  return entry?.credentials?.[handle] ?? null;
+}
+
+export function writeCredential(path: string, apiBaseUrl: string, handle: string, secret: string): void {
+  const all = readAll(path);
+  const entry: ServerEntry = all[apiBaseUrl] ?? { slots: {}, roster: [] };
+  entry.credentials = { ...(entry.credentials ?? {}), [handle]: secret };
+  all[apiBaseUrl] = entry;
+  persist(path, all, "persist credential");
+}
+
+// The other half of a dead credential's recovery: called once a request has
+// come back 401 against a handle this slot held. Removing the slot binding
+// (not just the credential) means the next resolution finds no memory at all
+// for this slot and mints fresh, rather than optimistically re-handing out a
+// handle whose stored secret is now known to be wrong. Never throws -- same
+// posture as every other write here.
+export function clearSlotBinding(path: string, apiBaseUrl: string, slot: string): void {
+  const all = readAll(path);
+  const entry = all[apiBaseUrl];
+  if (!entry) {
+    return;
+  }
+  const handle = entry.slots[slot];
+  delete entry.slots[slot];
+  if (handle && entry.credentials) {
+    delete entry.credentials[handle];
+  }
+  all[apiBaseUrl] = entry;
+  persist(path, all, "clear the slot binding");
 }

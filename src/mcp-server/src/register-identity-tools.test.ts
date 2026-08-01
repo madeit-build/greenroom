@@ -47,6 +47,9 @@ describe("choose_identity", () => {
   }
 
   const WREN = { handle: "agt_1111111111111111", display_name: "wren", avatar: "🪡" };
+  // adopt's real response carries a freshly rotated credential (claim's does
+  // not -- claiming renames in place, it does not rotate).
+  const WREN_ADOPTED = { ...WREN, credential: "grt_rotated_secret" };
 
   it("claims a free name", async () => {
     stubServer({ claim: { ok: true, status: 200, body: WREN } });
@@ -86,13 +89,26 @@ describe("choose_identity", () => {
     stubServer({
       claim: { ok: false, status: 409, body: { detail: "'wren' is held." } },
       roster: [{ ...WREN, has_live_host: false }],
-      adopt: { ok: true, status: 200, body: WREN }
+      adopt: { ok: true, status: 200, body: WREN_ADOPTED }
     });
 
     const result = await chooseIdentity({ name: "wren", adopt: true });
 
     expect(result.outcome).toBe("adopted");
     expect(result.identity?.displayName).toBe("wren");
+  });
+
+  it("holds the rotated credential adoption returns", async () => {
+    const { currentCredential } = await import("./identity.js");
+    stubServer({
+      claim: { ok: false, status: 409, body: { detail: "'wren' is held." } },
+      roster: [{ ...WREN, has_live_host: false }],
+      adopt: { ok: true, status: 200, body: WREN_ADOPTED }
+    });
+
+    await chooseIdentity({ name: "wren", adopt: true });
+
+    expect(currentCredential()).toBe(WREN_ADOPTED.credential);
   });
 
   it("refuses an unmentionable name with the grammar the server sends back", async () => {
