@@ -1978,6 +1978,20 @@ class PostgresCollaborationStore:
             return _MISSING_IDENTITY
         return row["credential_hash"]
 
+    def claim_identity_credential(self, handle: str, digest: str) -> bool:
+        """Atomic first-use claim -- see the SQLite implementation's
+        docstring for why this has to be an UPDATE guarded by
+        `credential_hash IS NULL` rather than a SELECT-then-UPDATE."""
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE identities SET credential_hash = %s WHERE handle = %s AND credential_hash IS NULL",
+                    (digest, handle),
+                )
+                claimed = cursor.rowcount == 1
+            connection.commit()
+        return claimed
+
     def get_identity(self, handle: str, *, ttl_seconds: int | None = None) -> IdentityRecord | None:
         with self._connect() as connection:
             with connection.cursor() as cursor:

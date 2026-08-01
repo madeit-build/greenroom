@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -58,7 +58,7 @@ from agent_collab.models import (
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
-from agent_collab.security import prove_identity
+from agent_collab.security import ISSUE_HEADER, identity_is_proven_and_claimed, prove_identity
 from agent_collab.summaries import derive_delivery_summary
 from agent_collab.store import (
     CollaborationStore,
@@ -77,6 +77,28 @@ FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 BRIDGE_DATA_DIR = DB_PATH.parent
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend-assets")
+
+
+@app.middleware("http")
+async def attach_issued_credential(request: Request, call_next):
+    """Delivers a claim-on-first-use secret on whatever response the request
+    that minted it produces -- success or error.
+
+    `prove_identity` cannot set the header itself: it runs inside a FastAPI
+    dependency, and FastAPI discards a dependency's `Response` mutations once
+    the route it guards raises (a 404 on an unknown thread, a 422 on a bad
+    handoff, anything). A caller whose very first request happens to also be
+    malformed would otherwise bind an identity to a secret it was never
+    handed -- locked out permanently, no way to recover except adoption of
+    its own freshly-claimed handle. Reading `request.state` here, after
+    `call_next` has run the full route (including its exception handling),
+    means the header goes out regardless of which response wins.
+    """
+    response = await call_next(request)
+    issued = getattr(request.state, "issued_credential", None)
+    if issued is not None:
+        response.headers[ISSUE_HEADER] = issued
+    return response
 
 
 def build_store() -> CollaborationStoreProtocol:
@@ -148,7 +170,7 @@ async def broadcast_delivery_change() -> None:
 
 
 def resolve_identity_handle(
-    response: Response,
+    request: Request,
     x_identity_handle: Annotated[str | None, Header(alias="X-Identity-Handle")] = None,
     x_identity_token: Annotated[str | None, Header(alias="X-Identity-Token")] = None,
 ) -> str:
@@ -164,18 +186,19 @@ def resolve_identity_handle(
     way -- a 401 with one shared body -- so a credential-less caller cannot use
     this endpoint to enumerate which handles exist. An identity minted before
     credentials existed (no digest yet) binds to its first caller here and
-    receives the secret once, in a response header; every request after that
-    must present it.
+    receives the secret once, via the `attach_issued_credential` middleware;
+    every request after that must present it.
 
-    Deliberately NOT applied to `POST /identities` or `GET /identities`: minting
-    is how the first handle comes into existence, and the roster is how a client
-    finds out its stored one is gone.
+    Deliberately NOT applied to `POST /identities`: minting is how the first
+    handle comes into existence. `GET /identities` is not exempt -- like every
+    other read, it closes behind `require_read_access` unless `ANON_READ` is
+    set.
     """
-    return prove_identity(store, response, x_identity_handle, x_identity_token)
+    return prove_identity(store, request, x_identity_handle, x_identity_token)
 
 
 def require_read_access(
-    response: Response,
+    request: Request,
     x_identity_handle: Annotated[str | None, Header(alias="X-Identity-Handle")] = None,
     x_identity_token: Annotated[str | None, Header(alias="X-Identity-Token")] = None,
 ) -> str | None:
@@ -183,7 +206,7 @@ def require_read_access(
     instance has explicitly opened reads to anonymous callers."""
     if ANON_READ:
         return None
-    return prove_identity(store, response, x_identity_handle, x_identity_token)
+    return prove_identity(store, request, x_identity_handle, x_identity_token)
 
 
 def _require_matching_identity(path_handle: str, current_handle: str) -> str:
@@ -484,12 +507,17 @@ async def notify_agent(
 @app.get("/identities/{handle}/deliveries", response_model=list[AgentDeliveryRecord])
 def list_agent_deliveries(
     handle: str,
-    _: Annotated[str | None, Depends(require_read_access)],
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
     status: str | None = Query(default=None, pattern="^(pending|claimed|acknowledged)$"),
     host_id: str | None = Query(default=None),
 ) -> list[AgentDeliveryRecord]:
+    # A personal delivery queue, same as /inbox: proof of identity alone is
+    # not enough, it must be *this* identity's. Regated from a bare
+    # require_read_access, which would have let any proven caller -- or, under
+    # ANON_READ, anyone at all -- page through another agent's queue.
+    resolved_handle = _require_matching_identity(handle, current_handle)
     return store.list_agent_deliveries(
-        agent_handle=handle,
+        agent_handle=resolved_handle,
         status=status,
         host_id=host_id,
         claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
@@ -777,7 +805,24 @@ def mark_thread_read(
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket) -> None:
+async def websocket_endpoint(
+    websocket: WebSocket,
+    handle: str | None = None,
+    token: str | None = None,
+) -> None:
+    """Every broadcast is full message bodies -- summary, details, author --
+    so this socket is a read, and reads close behind proof the same as every
+    GET. A browser cannot set headers on a WebSocket handshake, so the proof
+    travels as query params instead.
+
+    No first-use claim here: an unclaimed identity is refused outright rather
+    than bound, because there is no response header on a WS handshake to hand
+    the minted secret back on -- claiming here would permanently strand it.
+    Claim over HTTP first, then connect.
+    """
+    if not ANON_READ and not identity_is_proven_and_claimed(store, handle, token):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     connections.add(websocket)
     try:

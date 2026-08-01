@@ -51,7 +51,11 @@ def test_websocket_emits_delivery_changed_for_notify(tmp_path: Path) -> None:
     )
     assert host_response.status_code == 200
 
-    with client.websocket_connect("/ws") as websocket:
+    # WS /ws proves identity via query params -- a browser cannot set
+    # WebSocket handshake headers, so handle+token travel this way instead.
+    with client.websocket_connect(
+        f"/ws?handle={dex}&token={dex_minted['credential']}"
+    ) as websocket:
         websocket.send_text("ready")
 
         notify_response = client.post(

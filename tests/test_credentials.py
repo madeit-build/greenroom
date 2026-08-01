@@ -1,6 +1,9 @@
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import agent_collab.main as main_module
@@ -121,3 +124,155 @@ def test_session_config_is_open_and_reports_anon_read(tmp_path: Path) -> None:
         response = client.get("/session/config")
     assert response.status_code == 200
     assert response.json()["anon_read"] is False
+
+
+# --- Review round 2: the claim path had two proven defects fixed together.
+# (I2) a dependency's Response mutations are discarded when the route it
+# guards later raises, so a first-use claim on a request that goes on to 404
+# used to lock the identity to a secret its caller was never handed. (I3) the
+# original claim was SELECT-then-UPDATE: two concurrent first-use requests
+# could both observe "unclaimed" and both believe they won.
+
+
+def test_concurrent_first_use_claims_have_exactly_one_winner(tmp_path: Path) -> None:
+    """Reproduces the reviewer's barrier-synchronized race. claim_identity_credential's
+    `UPDATE ... WHERE credential_hash IS NULL` is the fix: SQLite serializes the
+    write, so exactly one of two simultaneous first-use requests can ever land
+    its digest, no matter how tightly the two threads are synchronized."""
+    store = build_store(tmp_path)
+    legacy = store.mint_identity(display_name="dex", avatar="Y")
+    store.set_identity_credential_hash(legacy.handle, None)  # type: ignore[arg-type]
+
+    barrier = threading.Barrier(2)
+    results: list = [None, None]
+
+    def claim(index: int, client: TestClient) -> None:
+        barrier.wait()
+        results[index] = client.post(
+            "/threads",
+            json={"topic": "T", "summary": "S"},
+            headers={"X-Identity-Handle": legacy.handle},
+        )
+
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        runners = [threading.Thread(target=claim, args=(i, client)) for i in range(2)]
+        for runner in runners:
+            runner.start()
+        for runner in runners:
+            runner.join()
+
+    statuses = sorted(response.status_code for response in results)
+    assert statuses == [200, 401], "exactly one caller should win the claim, the other 401s"
+
+    winner = next(response for response in results if response.status_code == 200)
+    issued = winner.headers.get("X-Identity-Credential-Issued")
+    assert issued and issued.startswith("grt_")
+
+    # One identity, one secret: the winner's issued credential keeps working.
+    with patch.object(main_module, "store", store):
+        follow_up = TestClient(app).post(
+            "/threads",
+            json={"topic": "T2", "summary": "S2"},
+            headers={"X-Identity-Handle": legacy.handle, "X-Identity-Token": issued},
+        )
+    assert follow_up.status_code == 200
+
+
+def test_first_use_still_delivers_the_secret_when_the_route_fails(tmp_path: Path) -> None:
+    """A first-use claim that binds and then hits a 404 (or any other route
+    failure) must still hand back the secret it just minted -- otherwise the
+    identity is locked to a credential nobody was ever given. The
+    attach_issued_credential middleware, not the dependency's Response, is
+    what guarantees this."""
+    store = build_store(tmp_path)
+    legacy = store.mint_identity(display_name="dex", avatar="Y")
+    store.set_identity_credential_hash(legacy.handle, None)  # type: ignore[arg-type]
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        failed = client.post(
+            f"/identities/{legacy.handle}/inbox/nonexistent-attention-id/ack",
+            headers={"X-Identity-Handle": legacy.handle},
+        )
+        assert failed.status_code == 404
+        issued = failed.headers.get("X-Identity-Credential-Issued")
+        assert issued and issued.startswith("grt_")
+
+        # The identity bound on the failed request; the secret it was handed
+        # on that same failed request works on the next one.
+        follow_up = client.post(
+            "/threads",
+            json={"topic": "T", "summary": "S"},
+            headers={"X-Identity-Handle": legacy.handle, "X-Identity-Token": issued},
+        )
+    assert follow_up.status_code == 200
+
+
+def test_first_use_ignores_a_caller_supplied_token(tmp_path: Path) -> None:
+    """The server mints its own secret on first-use claim; a token the caller
+    happened to send alongside an unclaimed handle is never trusted as the
+    credential to bind."""
+    store = build_store(tmp_path)
+    legacy = store.mint_identity(display_name="dex", avatar="Y")
+    store.set_identity_credential_hash(legacy.handle, None)  # type: ignore[arg-type]
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        response = client.post(
+            "/threads",
+            json={"topic": "T", "summary": "S"},
+            headers={"X-Identity-Handle": legacy.handle, "X-Identity-Token": "grt_attacker_chosen"},
+        )
+    assert response.status_code == 200
+    issued = response.headers.get("X-Identity-Credential-Issued")
+    assert issued and issued.startswith("grt_")
+    assert issued != "grt_attacker_chosen"
+    stored = store.get_identity_credential_hash(legacy.handle)
+    assert not credentials.matches("grt_attacker_chosen", stored)
+    assert credentials.matches(issued, stored)
+
+
+# --- C1: WS /ws streams full message bodies (summary, details, author), so
+# it is a read and closes behind proof the same as every GET. No first-use
+# claim over the socket -- there is no response header on a handshake to
+# carry a minted secret back on, so an unclaimed identity is refused outright.
+
+
+def test_ws_without_proof_is_refused_pre_accept(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        with pytest.raises(WebSocketDisconnect) as excinfo:
+            with client.websocket_connect("/ws"):
+                pass
+    assert excinfo.value.code == 1008
+
+
+def test_ws_refuses_an_unclaimed_identity_even_with_a_handle(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    legacy = store.mint_identity(display_name="dex", avatar="Y")
+    store.set_identity_credential_hash(legacy.handle, None)  # type: ignore[arg-type]
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        with pytest.raises(WebSocketDisconnect) as excinfo:
+            with client.websocket_connect(f"/ws?handle={legacy.handle}&token=whatever"):
+                pass
+    assert excinfo.value.code == 1008
+
+
+def test_ws_with_a_claimed_identitys_proof_connects(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    identity, headers = mint_with_secret(store, display_name="dex")
+    with patch.object(main_module, "store", store):
+        client = TestClient(app)
+        url = f"/ws?handle={headers['X-Identity-Handle']}&token={headers['X-Identity-Token']}"
+        with client.websocket_connect(url) as websocket:
+            websocket.send_text("ready")
+
+
+def test_ws_stays_open_under_anon_read(tmp_path: Path, monkeypatch) -> None:
+    store = build_store(tmp_path)
+    with patch.object(main_module, "store", store):
+        monkeypatch.setattr(main_module, "ANON_READ", True)
+        client = TestClient(app)
+        with client.websocket_connect("/ws") as websocket:
+            websocket.send_text("ready")

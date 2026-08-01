@@ -229,6 +229,7 @@ class CollaborationStoreProtocol(Protocol):
     def get_identity_credential_hash_if_identity_exists(
         self, handle: str
     ) -> str | None | _MissingIdentitySentinel: ...
+    def claim_identity_credential(self, handle: str, digest: str) -> bool: ...
     def get_identity(
         self, handle: str, *, ttl_seconds: int | None = None
     ) -> IdentityRecord | None: ...
@@ -2318,6 +2319,20 @@ class CollaborationStore:
         if row is None:
             return _MISSING_IDENTITY
         return row["credential_hash"]
+
+    def claim_identity_credential(self, handle: str, digest: str) -> bool:
+        """Atomic first-use claim. `WHERE credential_hash IS NULL` is the
+        entire race fix: a SELECT-then-UPDATE lets two concurrent callers
+        both observe "unclaimed" and both walk away believing they won, one
+        holding a secret the row no longer matches. This UPDATE can only ever
+        match a still-unclaimed row, so at most one caller's digest lands --
+        `rowcount` tells each caller whether it was the one."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE identities SET credential_hash = ? WHERE handle = ? AND credential_hash IS NULL",
+                (digest, handle),
+            )
+        return cursor.rowcount == 1
 
     @staticmethod
     def _live_handles(connection: sqlite3.Connection, ttl_seconds: int) -> set[str]:

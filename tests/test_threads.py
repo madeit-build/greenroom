@@ -444,7 +444,10 @@ def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     )
     thread_id = create_response.json()["id"]
 
-    with client.websocket_connect("/ws") as websocket:
+    # WS /ws proves identity via query params -- a browser cannot set
+    # WebSocket handshake headers, so handle+token travel this way instead.
+    ws_url = f"/ws?handle={headers['X-Identity-Handle']}&token={headers['X-Identity-Token']}"
+    with client.websocket_connect(ws_url) as websocket:
         websocket.send_text("ready")
         message_response = client.post(
             f"/threads/{thread_id}/messages",
@@ -732,6 +735,21 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
         headers=dex_headers,
     )
     assert len(pending_after_ack.json()) == 1
+
+
+def test_deliveries_route_requires_matching_identity(tmp_path: Path) -> None:
+    """A personal delivery queue, same as /inbox: proof of identity is not
+    enough on its own, it has to be *this* identity's. Before this was
+    regated, any proven caller could page through another agent's queue."""
+    client = build_client(tmp_path)
+    dex_headers = identity_headers(client, "dex")
+    wren_headers = identity_headers(client, "wren")
+
+    response = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        headers=wren_headers,
+    )
+    assert response.status_code == 403
 
 
 def test_thread_message_mentions_enqueue_delivery_for_live_target(tmp_path: Path) -> None:
