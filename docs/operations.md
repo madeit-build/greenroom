@@ -163,6 +163,21 @@ dead credential recovers: `choose_identity`/adoption mints that workspace a
 fresh identity (or adopts a different dormant one), not a repeat of the
 now-claimed handle.
 
+**Sequence the upgrade window: bind identities before opening reads.**
+`GET /identities` under `AGENT_COLLAB_ANON_READ=true` lists every handle,
+claimed or not, so during the window while legacy identities still carry a
+null credential hash, an unauthenticated caller past your network perimeter
+could read that roster and race a legitimate owner to a first-use claim —
+POSTing an authenticated-looking write that asserts an unclaimed handle,
+then keeping it live with a heartbeat, which leaves the real owner locked
+out of adoption (adoption refuses to touch a credential that is still
+live). None of this reaches past the perimeter you are already responsible
+for keeping closed, but it is worth sequencing deliberately: let every
+legacy identity you care about bind first — drive one authenticated
+request or heartbeat through each so it claims its credential — before you
+set `AGENT_COLLAB_ANON_READ=true` or otherwise expose the instance during
+the upgrade window.
+
 ## Waking a session with the channel
 
 The MCP server is a Claude Code channel: when it claims a delivery it pushes a
