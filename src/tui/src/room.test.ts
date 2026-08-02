@@ -19,9 +19,22 @@ function deps(overrides = {}) {
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
     postMessage: async () => message(),
     markThreadRead: async () => {},
+    decideThread: async () => thread(),
     connect: () => ({ close: () => {} }),
     ...overrides,
   } as never;
+}
+
+function thread(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "t-1", topic: "port conflict", summary: "", created_by: "h-me", repo: null, branch: null,
+    tags: [], status: "open", created_at: "now", updated_at: "now", latest_message_at: null,
+    last_message_author: null, last_message_author_handle: null, message_count: 0,
+    has_action_requested: false, latest_message_mentions: [], latest_message_has_broadcast: false,
+    parent_thread_id: null, source_message_id: null, resolved_at: null, resolution_note: null,
+    decision_message_id: null, decided_by: null,
+    ...overrides,
+  };
 }
 
 // Shared by several reply() tests below: gets a room past its initial
@@ -463,23 +476,209 @@ test("openThread snapshots the thread's currently known message_count into readC
   room.close();
 });
 
-test("openThread closes the overlay", async () => {
+test("openThread closes whichever modal was open", async () => {
   const room = createRoom(deps());
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
 
   room.openOverlay();
-  expect(room.getState().overlayOpen).toBe(true);
+  expect(room.getState().modal).toBe("threadPicker");
   room.openThread("t-1");
-  expect(room.getState().overlayOpen).toBe(false);
+  expect(room.getState().modal).toBe("none");
   room.close();
 });
 
-test("openOverlay and closeOverlay toggle overlayOpen", () => {
+test("openOverlay and closeModal toggle modal between none and threadPicker", () => {
   const room = createRoom(deps());
-  expect(room.getState().overlayOpen).toBe(false);
+  expect(room.getState().modal).toBe("none");
   room.openOverlay();
-  expect(room.getState().overlayOpen).toBe(true);
-  room.closeOverlay();
-  expect(room.getState().overlayOpen).toBe(false);
+  expect(room.getState().modal).toBe("threadPicker");
+  room.closeModal();
+  expect(room.getState().modal).toBe("none");
+  room.close();
+});
+
+// Task 13: openConfirmDecision, decideWithLatest, and closeModal.
+
+test("openConfirmDecision and closeModal toggle modal between none and confirmDecision", () => {
+  const room = createRoom(deps());
+  room.openConfirmDecision();
+  expect(room.getState().modal).toBe("confirmDecision");
+  room.closeModal();
+  expect(room.getState().modal).toBe("none");
+  room.close();
+});
+
+// The plan's central design constraint: POST /threads/{id}/decision
+// requires message_id (DecideThreadRequest, agent_collab/models.py:119-120)
+// -- decideWithLatest names state.messages.at(-1), the newest message this
+// client's own live view has for the active thread, not some other
+// derivation.
+test("decideWithLatest calls decideThread with the active thread and its newest known message id", async () => {
+  const decideThread = vi.fn(async () => thread({ decision_message_id: "m-2", decided_by: "Matt" }));
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-1" }), message({ id: "m-2" })],
+  }));
+  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(2));
+
+  await room.decideWithLatest();
+  expect(decideThread).toHaveBeenCalledTimes(1);
+  const [, threadId, messageId] = decideThread.mock.calls[0] as [unknown, string, string];
+  expect(threadId).toBe("t-1");
+  expect(messageId).toBe("m-2");
+  room.close();
+});
+
+test("a successful decide merges the returned thread into state.threads and closes the modal", async () => {
+  const decideThread = vi.fn(async () => thread({ decision_message_id: "m-2", decided_by: "Matt", status: "resolved" }));
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-2" })],
+  }));
+  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+  room.openConfirmDecision();
+
+  await room.decideWithLatest();
+  expect(room.getState().modal).toBe("none");
+  expect(room.getState().error).toBeNull();
+  expect(room.getState().threads[0]).toMatchObject({ decision_message_id: "m-2", decided_by: "Matt" });
+  room.close();
+});
+
+test("pending is true only for the span of decideWithLatest's request", async () => {
+  let resolveDecide: (value: unknown) => void = () => {};
+  const decideThread = vi.fn(() => new Promise((resolve) => { resolveDecide = resolve; }));
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  }));
+  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+
+  expect(room.getState().pending).toBe(false);
+  const decidePromise = room.decideWithLatest();
+  expect(room.getState().pending).toBe(true);
+  resolveDecide(thread({ decision_message_id: "m-1" }));
+  await decidePromise;
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+// Requirement 2 from the task: an empty thread has nothing to decide with.
+// decideWithLatest itself still rejects if ever called in that state (the
+// live UI never calls it there -- see ConfirmDecision.tsx), but the point of
+// this test is the other half: the server is never touched.
+test("decideWithLatest against a thread with no messages rejects without calling decideThread", async () => {
+  const decideThread = vi.fn(async () => thread());
+  const room = createRoom(deps({ decideThread }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1"); // the base fixture's listMessagesAfter returns an empty page
+
+  await expect(room.decideWithLatest()).rejects.toThrow("nothing to decide with");
+  expect(decideThread).not.toHaveBeenCalled();
+  room.close();
+});
+
+test("decideWithLatest with no active thread rejects, logs, and never calls decideThread", async () => {
+  const decideThread = vi.fn(async () => thread());
+  const log = vi.fn();
+  const room = createRoom(deps({ decideThread, diagnostics: { log, tail: () => [] } }));
+
+  await expect(room.decideWithLatest()).rejects.toThrow("no active thread to decide");
+  expect(decideThread).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith("room.decide.failed", { threadId: null, status: undefined });
+  expect(room.getState().error).toBe("no active thread to decide");
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+// Requirement 5: a failing decide must surface and must not lose the
+// human's place -- surfacing is state.error; "not lose the human's place"
+// is state.modal staying exactly where it was (unlike the success test
+// above, this one asserts modal is UNCHANGED, not closed).
+test("a failing decide (409, already decided) sets state.error with the server's own wording and leaves modal open", async () => {
+  const decideThread = vi.fn(async () => { throw new ApiError(409, "Thread is already decided."); });
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  }));
+  const log = vi.fn();
+  const room = createRoom(deps({ decideThread, listMessagesAfter, diagnostics: { log, tail: () => [] } }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+  room.openConfirmDecision();
+
+  await expect(room.decideWithLatest()).rejects.toThrow();
+  expect(room.getState().error).toBe("Thread is already decided.");
+  expect(room.getState().modal).toBe("confirmDecision"); // not closed -- the human's place is preserved
+  expect(room.getState().pending).toBe(false);
+  expect(log).toHaveBeenCalledWith("room.decide.failed", { threadId: "t-1", status: 409 });
+  room.close();
+});
+
+test("a 422 (message_id not on this thread) also sets state.error with the server's own wording", async () => {
+  const decideThread = vi.fn(async () => { throw new ApiError(422, "message_id does not belong to this thread."); });
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  }));
+  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+
+  await expect(room.decideWithLatest()).rejects.toThrow();
+  expect(room.getState().error).toBe("message_id does not belong to this thread.");
+  room.close();
+});
+
+test("a network throw (not an ApiError) also sets state.error and rejects", async () => {
+  const decideThread = vi.fn(async () => { throw new TypeError("fetch failed"); });
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  }));
+  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+
+  await expect(room.decideWithLatest()).rejects.toThrow("fetch failed");
+  expect(room.getState().error).toBe("fetch failed");
+  room.close();
+});
+
+// Same staleness class reply() already guards against: the active thread
+// can change while the decide POST is still in flight. `pending` clears
+// either way; the thread-list merge, `error: null`, and closing the modal
+// all belong to whichever thread/modal was active when the call was MADE,
+// not whatever is on screen when it happens to settle.
+test("a decide that settles after the active thread has changed clears pending without touching the new thread's state", async () => {
+  let resolveDecide: (value: unknown) => void = () => {};
+  const decideThread = vi.fn(() => new Promise((resolve) => { resolveDecide = resolve; }));
+  const listThreads = vi.fn(async () => [thread({ id: "t-1" }), thread({ id: "t-2", topic: "other" })]);
+  const listMessagesAfter = vi.fn(async (_options: unknown, threadId: string) => ({
+    thread_id: threadId, after: null, messages: threadId === "t-1" ? [message({ id: "m-1" })] : [],
+  }));
+  const room = createRoom(deps({ decideThread, listThreads, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(2));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+
+  const decidePromise = room.decideWithLatest(); // in flight for t-1
+  expect(room.getState().pending).toBe(true);
+
+  room.openThread("t-2"); // switches away while the t-1 decide is still outstanding
+  await vi.waitFor(() => expect(room.getState().activeThreadId).toBe("t-2"));
+
+  resolveDecide(thread({ id: "t-1", decision_message_id: "m-1" })); // the stale t-1 decide finally resolves
+  await decidePromise;
+
+  expect(room.getState().pending).toBe(false); // cleared regardless of the thread switch
+  expect(room.getState().modal).toBe("none"); // t-2's own modal state, untouched by the stale settle
+  expect(room.getState().threads.find((t) => t.id === "t-1")?.decision_message_id).toBeNull(); // not merged in
   room.close();
 });

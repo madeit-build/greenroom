@@ -1,6 +1,7 @@
 import {
-  ApiError, connectSocket, listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence,
-  listThreads as apiListThreads, markThreadRead as apiMarkThreadRead, postMessage as apiPostMessage, refreshRoster,
+  ApiError, connectSocket, decideThread as apiDecideThread, listMessagesAfter as apiListMessagesAfter,
+  listPresence as apiListPresence, listThreads as apiListThreads, markThreadRead as apiMarkThreadRead,
+  postMessage as apiPostMessage, refreshRoster,
   type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageIntent, type MessageRecord,
   type PresenceRecord, type SocketHandle, type SocketHandlers, type SocketOptions, type SocketStatus,
   type ThreadMessagesAfterResponse, type ThreadRecord,
@@ -26,6 +27,21 @@ export interface RosterEntry {
   avatar: string | null;
 }
 
+// What is currently taking over the single-column pane, in place of
+// Feed+Composer -- ThreadOverlay ("threadPicker"), Task 13's own
+// ConfirmDecision ("confirmDecision"), or nothing ("none"). One field, not
+// one boolean per modal: Task 12 shipped `overlayOpen: boolean` alone, and
+// this task is the one the carry-in review flagged for it -- a second
+// independent boolean (say, `confirmDecisionOpen`) would let both be true at
+// once, which is exactly the "^k reopens the picker underneath the
+// confirmation prompt" bug the review called out, and would leave Escape/
+// Enter ambiguous about which modal they apply to. A single "what is open"
+// field makes the two mutually exclusive by construction -- there is no
+// state to represent "both", so there is nothing for a guard to get wrong.
+// Task 14's new-thread form is expected to add a fourth member here
+// ("newThread") rather than a fourth boolean anywhere else.
+export type RoomModal = "none" | "threadPicker" | "confirmDecision";
+
 export interface RoomState {
   status: SocketStatus;
   presence: PresenceRecord[];
@@ -36,20 +52,20 @@ export interface RoomState {
   // Extends the brief's literal RoomState -- see room.ts's module comment
   // below for why this earns its place instead of living outside the store.
   identities: RosterEntry[];
-  // True for exactly the span of one in-flight reply() call. Composer's
-  // `busy` prop is wired straight to this (see App.tsx) -- it is real
-  // network latency, not a local UI-only flag, which is why it lives on
-  // RoomState next to `error` rather than as component state.
+  // True for exactly the span of one in-flight reply() OR decideWithLatest()
+  // call -- the two never overlap in practice (each is only reachable from a
+  // modal that replaces Feed+Composer while the other's trigger is
+  // mounted), so one flag genuinely means "a write is in flight" for both,
+  // the same way it already covers only reply() as of Task 11. Composer's
+  // `busy` prop and ConfirmDecision's `busy` prop are both wired straight to
+  // this.
   pending: boolean;
-  // True while ThreadOverlay is the thing on screen. Lives on RoomState (not
-  // as component-local state in App/RoomView) because Task 13's confirmation
-  // prompt and Task 14's new-thread form are separate modals that also need
-  // to answer "is a modal already up" before opening themselves -- room.ts
-  // is the one place all three can check and set that from, the same reason
-  // `pending` lives here instead of in Composer. The overlay's own
-  // SELECTION index is a different question and does NOT live here -- see
-  // ThreadOverlay.tsx's module comment for why that one stays local.
-  overlayOpen: boolean;
+  // What ThreadOverlay/ConfirmDecision/(Task 14's new-thread form) are
+  // rendered in place of -- see RoomModal's own comment above for why this
+  // replaced Task 12's `overlayOpen: boolean`. RoomView's guards ("is
+  // anything already open") now read `modal !== "none"` once, instead of
+  // needing to grow a new `&& !state.xOpen` clause per modal.
+  modal: RoomModal;
   // A client-side, session-only "have I looked at this" snapshot: threadId
   // -> the ThreadRecord.message_count seen the moment that thread was last
   // opened via openThread(). This is NOT the server's read cursor (see
@@ -86,6 +102,12 @@ export interface RoomDeps {
   // markRead's own comment below for why a required dependency and a
   // non-blocking failure are not a contradiction.
   markThreadRead(options: ApiOptions, threadId: string, lastReadMessageId: string | null): Promise<void>;
+  // Required, matching postMessage/markThreadRead above: naming the message
+  // that decides a thread is this task's own job. POST
+  // /threads/{id}/decision, never /resolve -- see decideWithLatest's own
+  // comment for why (the latter is `deprecated=True`, main.py:788, and
+  // rejects mutating a thread that already has a decision_message_id).
+  decideThread(options: ApiOptions, threadId: string, messageId: string): Promise<ThreadRecord>;
   // Optional: the room.test.ts fixture (the plan's own fixed test, Task
   // 8 Step 2) never supplies this or `diagnostics`, so both must degrade to
   // "do nothing" rather than throw when absent.
@@ -103,12 +125,21 @@ export interface Room {
   // openThread is part of the surface starting now, and later tasks should
   // keep extending this Room interface rather than inventing a parallel one.
   openThread(threadId: string): void;
-  // Both close over the same `overlayOpen` flag openThread also writes to
-  // (picking a thread dismisses the picker) -- see RoomState.overlayOpen's
-  // own comment for why this lives on the store rather than as component
-  // state in whatever renders ThreadOverlay.
+  // Sets `state.modal`, which openThread also writes to (picking a thread
+  // dismisses whatever modal was open) -- see RoomModal's own comment for
+  // why this lives on the store rather than as component state in whatever
+  // renders ThreadOverlay/ConfirmDecision.
   openOverlay(): void;
-  closeOverlay(): void;
+  // Task 13's own modal trigger, same shape as openOverlay above. Does NOT
+  // take the message to quote -- RoomView reads `state.messages.at(-1)`
+  // fresh on every render instead (see decideWithLatest's own comment for
+  // why a snapshot taken at open time would be the wrong choice here).
+  openConfirmDecision(): void;
+  // Generalizes Task 12's closeOverlay: closes whichever modal is currently
+  // open, not "the overlay" specifically. ThreadOverlay's onDismiss and
+  // ConfirmDecision's onCancel both wire to this same method -- there is one
+  // way to close a modal in this app, not one per modal.
+  closeModal(): void;
   // Posts to the active thread and never sends `summary` -- the server
   // derives the delivery headline itself (derive_delivery_summary,
   // src/agent_collab/summaries.py) precisely so it is never authored twice.
@@ -116,6 +147,10 @@ export interface Room {
   // updating `state.error`/`state.pending` itself, so a caller that only
   // cares about rendering the resulting state doesn't have to also catch.
   reply(details: string, intent: MessageIntent): Promise<void>;
+  // Names `state.messages.at(-1)` as the thread's decision. Same
+  // writes-throw convention as reply() -- see its own comment for what
+  // "the newest message this client knows" is and is not honest to claim.
+  decideWithLatest(): Promise<void>;
   close(): void;
 }
 
@@ -133,7 +168,7 @@ function initialState(): RoomState {
     error: null,
     identities: [],
     pending: false,
-    overlayOpen: false,
+    modal: "none",
     readCounts: {},
   };
 }
@@ -156,6 +191,21 @@ function replyErrorMessage(error: unknown): string {
     if (detail && typeof detail === "object" && "message" in detail && typeof (detail as { message: unknown }).message === "string") {
       return (detail as { message: string }).message;
     }
+    return error.message;
+  }
+  return errorMessage(error);
+}
+
+// A 409 (already decided, ThreadAlreadyDecidedError -> HTTPException(409,
+// str(error)), main.py:822-823) and a 422 (message_id not on this thread,
+// InvalidThreadReferenceError -> HTTPException(422, str(error)),
+// main.py:824-825) both carry a plain STRING detail -- unlike reply()'s 409
+// above, decide_thread never builds an object detail, so this is simpler
+// than replyErrorMessage rather than a copy of it.
+function decideErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const detail = error.detail;
+    if (typeof detail === "string") return detail;
     return error.message;
   }
   return errorMessage(error);
@@ -370,6 +420,103 @@ export function createRoom(deps: RoomDeps): Room {
     }
   }
 
+  // Names `state.messages.at(-1)` -- the newest message THIS CLIENT'S OWN
+  // LIVE VIEW has for the active thread -- as the thread's decision (POST
+  // /threads/{id}/decision, never the deprecated /resolve: main.py:788 locks
+  // that route from ever mutating a thread that already has a
+  // decision_message_id, and /decision is the only route that takes one at
+  // all, DecideThreadRequest, models.py:119-120).
+  //
+  // Whether that id is genuinely the thread's true newest message depends
+  // entirely on how it got into `state.messages`, and is NOT always true:
+  //  - While connected, every message.created broadcast for the active
+  //    thread is appended live (appendMessageIfNew) and MAX_FEED_MESSAGES
+  //    windowing only ever drops from the OLD end (loadMessages'
+  //    `.slice(-MAX_FEED_MESSAGES)`) -- so for a thread opened and then
+  //    watched live, the last entry really is the newest message that
+  //    exists anywhere.
+  //  - But the INITIAL fetch a fresh openThread() kicks off
+  //    (`listMessagesAfter(..., after: null)`) hits GET
+  //    /threads/{id}/messages with no cursor, and the store's own query for
+  //    that case is `ORDER BY created_at ASC LIMIT 200`
+  //    (agent_collab/store.py:1517) -- the OLDEST 200 messages, not the
+  //    newest. For a thread with 200 or fewer messages total that is the
+  //    same set either way, so this is silent. For a thread with MORE than
+  //    200 messages that this client is opening for the first time this
+  //    session, `state.messages.at(-1)` after that fetch is the 200th
+  //    message chronologically, not the thread's true newest -- and nothing
+  //    in this file ever pages forward to recover the remainder unless a
+  //    disconnect/reconnect cycle happens to trigger
+  //    `refreshAfterReconnect`'s cursor-based catch-up. This is a
+  //    pre-existing shape of GET /threads/{id}/messages (unchanged by this
+  //    task, and not a file this task's brief scopes touching), not
+  //    something decideWithLatest can correct for client-side -- there is no
+  //    "give me the tail" query this endpoint exposes today. In practice
+  //    every thread this feature is likely used against is well under 200
+  //    messages, but the honest caveat is: for a long-lived thread nobody
+  //    has watched live from early on, Ctrl-R can propose a message that is
+  //    NOT actually the newest one that exists.
+  async function decideWithLatest(): Promise<void> {
+    const threadId = state.activeThreadId;
+    const messageId = state.messages.at(-1)?.id ?? null;
+    try {
+      // Neither guard is reachable through the live UI today --
+      // ConfirmDecision.tsx never wires 'y' to onConfirm when there is no
+      // message to quote (its own module comment), and RoomView only opens
+      // this modal when there is an active thread. Same "guard lives inside
+      // the try, log unconditionally" reasoning as reply()'s own "no active
+      // thread" guard above: `decideWithLatest` is a public Room method,
+      // and a guard that silently skipped the log here would stop being
+      // unreachable the moment some future caller (a test, Task 14) reached
+      // it directly.
+      if (!threadId) {
+        throw new Error("no active thread to decide");
+      }
+      if (!messageId) {
+        throw new Error("nothing to decide with");
+      }
+      setState({ pending: true });
+      const thread = await deps.decideThread(apiOptions, threadId, messageId);
+      // Same staleness class as reply()'s success branch: the active thread
+      // can change while this POST is in flight. `pending` always clears
+      // (it tracks this request's own lifecycle); the thread-list merge,
+      // `error: null`, and closing the modal are all skipped on a stale
+      // settle, for the same reason reply() skips `error: null` there --
+      // none of the three belong to whatever thread/modal is on screen now.
+      if (closed || state.activeThreadId !== threadId) {
+        setState({ pending: false });
+        return;
+      }
+      // Optimistic merge, same shape as appendMessageIfNew: updates
+      // state.threads immediately with the server's own returned
+      // ThreadRecord (now carrying decision_message_id/decided_by/status)
+      // rather than waiting on the thread.changed broadcast this endpoint
+      // also fires (broadcast_thread_resolved, main.py:828) to round-trip
+      // back through loadThreads(). RoomView reads `decision_message_id`
+      // off `state.threads` to decide whether Composer or the decided
+      // banner renders, so this is what makes that switch instant instead
+      // of lagging one socket round trip behind.
+      const threads = state.threads.map((existing) => (existing.id === thread.id ? thread : existing));
+      setState({ pending: false, error: null, threads, modal: "none" });
+    } catch (error) {
+      deps.diagnostics?.log("room.decide.failed", {
+        threadId, status: error instanceof ApiError ? error.status : undefined,
+      });
+      if (closed || state.activeThreadId !== threadId) {
+        setState({ pending: false });
+        throw error;
+      }
+      // `modal` is deliberately left alone here (unlike the success branch,
+      // which always closes it) -- requirement 5's "must not lose the
+      // human's place": a failing decide leaves ConfirmDecision mounted, now
+      // showing this same error next to the prompt it failed against, so
+      // the human can retry or back out with 'n'/Escape rather than being
+      // dropped back to the feed with no explanation.
+      setState({ pending: false, error: decideErrorMessage(error) });
+      throw error;
+    }
+  }
+
   // A reconnect is a fresh handshake, not a resumed session -- any
   // thread.changed/presence.changed/host.changed/delivery.changed broadcast
   // sent while disconnected is simply gone, and there is no "changes since
@@ -523,19 +670,23 @@ export function createRoom(deps: RoomDeps): Room {
         activeThreadId: threadId,
         messages: [],
         error: null,
-        overlayOpen: false,
+        modal: "none",
         readCounts: { ...state.readCounts, [threadId]: knownCount },
       });
       deps.diagnostics?.log("room.thread.opened", { threadId });
       void loadMessages(threadId, null);
     },
     openOverlay() {
-      setState({ overlayOpen: true });
+      setState({ modal: "threadPicker" });
     },
-    closeOverlay() {
-      setState({ overlayOpen: false });
+    openConfirmDecision() {
+      setState({ modal: "confirmDecision" });
+    },
+    closeModal() {
+      setState({ modal: "none" });
     },
     reply,
+    decideWithLatest,
     close() {
       closed = true;
       socketHandle.close();
@@ -556,6 +707,7 @@ export function realRoomDeps(
     listMessagesAfter: apiListMessagesAfter,
     postMessage: apiPostMessage,
     markThreadRead: apiMarkThreadRead,
+    decideThread: apiDecideThread,
     connect: connectSocket,
     listIdentities: (options) => refreshRoster(options.apiBaseUrl, options.handle, options.token),
     diagnostics,

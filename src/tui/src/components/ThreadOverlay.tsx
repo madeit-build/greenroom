@@ -30,14 +30,14 @@ function isUnread(thread: ThreadRecord, activeThreadId: string | null, readCount
 }
 
 // SELECTION index lives here as plain useState, deliberately NOT on
-// RoomState next to `overlayOpen` -- it means nothing to anything other
-// than this component's own render, the same way Composer's `focusedIndex`
-// (Task 10) never left Composer either. RoomView fully unmounts this
-// component when `overlayOpen` goes false (see App.tsx: the overlay
-// replaces Feed+Composer rather than sitting beside them, so there is
-// nowhere to render both at once anyway) and mounts a fresh instance when
-// it reopens, so a plain useState here already resets to the first thread
-// on every open -- no explicit reset code needed, same trick RoomView's
+// RoomState next to `modal` -- it means nothing to anything other than this
+// component's own render, the same way Composer's `focusedIndex` (Task 10)
+// never left Composer either. RoomView fully unmounts this component when
+// `state.modal` moves off "threadPicker" (see App.tsx: the overlay replaces
+// Feed+Composer rather than sitting beside them, so there is nowhere to
+// render both at once anyway) and mounts a fresh instance when it reopens,
+// so a plain useState here already resets to the first thread on every open
+// -- no explicit reset code needed, same trick RoomView's
 // `composerGeneration` key uses for Composer.
 export function ThreadOverlay({ threads, activeThreadId, readCounts, onPick, onDismiss }: ThreadOverlayProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);

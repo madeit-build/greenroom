@@ -14,7 +14,7 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     error: null,
     identities: [],
     pending: false,
-    overlayOpen: false,
+    modal: "none",
     readCounts: {},
     ...overrides,
   };
@@ -25,15 +25,16 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
 // Task 11 wires a real one through from App.
 const noopReply = async () => {};
 
-// Same rationale, for the three thread-switching callbacks Task 12 adds:
-// every RoomView test that doesn't exercise Ctrl-K/overlay picking still
-// needs *some* well-typed callback wired up, since RoomView's own useInput
-// (Ctrl-K) is mounted unconditionally now, regardless of which branch is on
-// screen.
+// Same rationale, for the thread-switching and decide callbacks Task 12/13
+// add: every RoomView test that doesn't exercise Ctrl-K/Ctrl-R still needs
+// *some* well-typed callback wired up, since RoomView's own useInput is
+// mounted unconditionally now, regardless of which branch is on screen.
 const noopThreadCallbacks = {
   onPickThread: () => {},
   onOpenOverlay: () => {},
-  onDismissOverlay: () => {},
+  onOpenConfirmDecision: () => {},
+  onDismissModal: () => {},
+  onDecideWithLatest: async () => {},
 };
 
 async function waitForFrame(lastFrame: () => string | undefined, needle: string): Promise<void> {
@@ -128,15 +129,16 @@ test("with an active thread, renders the feed and the reply composer instead of 
 });
 
 // Task 12's honest answer to "renders over the feed, not beside it": Ink has
-// no z-index, so this is a swap, not a stack. With overlayOpen true, neither
-// Feed's message nor Composer's placeholder is mounted at all, even though
-// activeThreadId and messages are both set -- proving the overlay branch
-// really does win outright rather than merely being drawn in front.
-test("with overlayOpen, renders the thread overlay instead of the feed and composer", () => {
+// no z-index, so this is a swap, not a stack. With modal set to
+// "threadPicker", neither Feed's message nor Composer's placeholder is
+// mounted at all, even though activeThreadId and messages are both set --
+// proving the overlay branch really does win outright rather than merely
+// being drawn in front.
+test("with modal set to threadPicker, renders the thread overlay instead of the feed and composer", () => {
   const { lastFrame } = render(
     <RoomView
       state={state({
-        overlayOpen: true,
+        modal: "threadPicker",
         activeThreadId: "t-1",
         threads: [thread({ id: "t-1", topic: "port conflict" })],
         messages: [message({ details: "should not be visible while the overlay is up" })],
@@ -180,7 +182,7 @@ test("Ctrl-K is a no-op while the overlay is already open or a reply is pending"
   const onOpenOverlay = vi.fn();
   const { stdin, rerender } = render(
     <RoomView
-      state={state({ overlayOpen: true, threads: [thread({ id: "t-1" })] })}
+      state={state({ modal: "threadPicker", threads: [thread({ id: "t-1" })] })}
       you="h-me"
       onReply={noopReply}
       {...noopThreadCallbacks}
@@ -255,6 +257,7 @@ test("App wires a live room through to RoomView", async () => {
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
     postMessage: async () => message(),
     markThreadRead: async () => {},
+    decideThread: async () => thread(),
     connect: () => ({ close: () => {} }),
   } as never;
 
@@ -280,6 +283,7 @@ test("Ctrl-K then Enter opens a thread through a live App, reaching Feed and Com
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
     postMessage: async () => message(),
     markThreadRead,
+    decideThread: async () => thread(),
     connect: () => ({ close: () => {} }),
   } as never;
 
@@ -476,4 +480,290 @@ test("Escape (when not busy) discards the draft via onCancel", async () => {
     expect(lastFrame() ?? "").not.toContain("second-guessing this one");
   });
   expect(lastFrame() ?? "").toContain("type a reply");
+});
+
+// Task 13: Ctrl-R, ConfirmDecision, and the decided banner.
+
+test("Ctrl-R calls onOpenConfirmDecision for an active, undecided thread", async () => {
+  const onOpenConfirmDecision = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenConfirmDecision={onOpenConfirmDecision}
+    />
+  );
+  await press(stdin, "\x12"); // Ctrl-R
+  expect(onOpenConfirmDecision).toHaveBeenCalledTimes(1);
+});
+
+test("Ctrl-R is a no-op with no active thread", async () => {
+  const onOpenConfirmDecision = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({ threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenConfirmDecision={onOpenConfirmDecision}
+    />
+  );
+  await press(stdin, "\x12");
+  expect(onOpenConfirmDecision).not.toHaveBeenCalled();
+});
+
+// A decided thread has nothing left to decide -- pressing Ctrl-R again would
+// only reach the server for a 409 the human already knows about (they just
+// saw the banner). Blocked at the same guard as "modal already open"/
+// "pending", not by ConfirmDecision itself refusing to render.
+test("Ctrl-R is a no-op once the active thread is already decided", async () => {
+  const onOpenConfirmDecision = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1", decision_message_id: "m-1", decided_by: "Matt" })],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenConfirmDecision={onOpenConfirmDecision}
+    />
+  );
+  await press(stdin, "\x12");
+  expect(onOpenConfirmDecision).not.toHaveBeenCalled();
+});
+
+test("Ctrl-R is a no-op while a modal is already open or a request is pending", async () => {
+  const onOpenConfirmDecision = vi.fn();
+  const { stdin, rerender } = render(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })], modal: "threadPicker" })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenConfirmDecision={onOpenConfirmDecision}
+    />
+  );
+  await press(stdin, "\x12");
+  expect(onOpenConfirmDecision).not.toHaveBeenCalled();
+
+  rerender(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })], pending: true })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenConfirmDecision={onOpenConfirmDecision}
+    />
+  );
+  await press(stdin, "\x12");
+  expect(onOpenConfirmDecision).not.toHaveBeenCalled();
+});
+
+// With modal set to confirmDecision, RoomView quotes state.messages.at(-1)
+// -- the newest message in the store, read fresh rather than snapshotted --
+// and resolves its author through the same displayNameFor roster lookup
+// Feed/Header already use, not the raw handle.
+test("with modal confirmDecision, renders the prompt quoting the newest message with its resolved display name", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        modal: "confirmDecision",
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1" })],
+        messages: [message({ id: "m-1", author: "h-wren", details: "first" }), message({ id: "m-2", author: "h-wren", details: "ship it" })],
+        identities: [{ handle: "h-wren", display_name: "Wren", avatar: null }],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain('decide with Wren: "ship it"? y/n');
+  expect(frame).not.toContain("type a reply"); // Composer not mounted
+  expect(frame).not.toContain("first"); // the older message, not quoted
+});
+
+test("with modal confirmDecision and no messages, renders 'nothing to decide with'", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({ modal: "confirmDecision", activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  expect(lastFrame() ?? "").toContain("nothing to decide with");
+});
+
+test("pressing y in the confirm prompt calls onDecideWithLatest", async () => {
+  const onDecideWithLatest = vi.fn(async () => {});
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        modal: "confirmDecision", activeThreadId: "t-1", threads: [thread({ id: "t-1" })],
+        messages: [message({ id: "m-1" })],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onDecideWithLatest={onDecideWithLatest}
+    />
+  );
+  await press(stdin, "y");
+  expect(onDecideWithLatest).toHaveBeenCalledTimes(1);
+});
+
+test("pressing n in the confirm prompt calls onDismissModal, not onDecideWithLatest", async () => {
+  const onDecideWithLatest = vi.fn(async () => {});
+  const onDismissModal = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        modal: "confirmDecision", activeThreadId: "t-1", threads: [thread({ id: "t-1" })],
+        messages: [message({ id: "m-1" })],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onDecideWithLatest={onDecideWithLatest}
+      onDismissModal={onDismissModal}
+    />
+  );
+  await press(stdin, "n");
+  expect(onDismissModal).toHaveBeenCalledTimes(1);
+  expect(onDecideWithLatest).not.toHaveBeenCalled();
+});
+
+// Requirement 5, exercised through the real confirm path (typed 'y' ->
+// a rejected onDecideWithLatest), mirroring how the 422/409/network-throw
+// reply tests above drive App's actual continuation rather than asserting
+// about room.ts's state in isolation. onDecideWithLatest rejecting leaves
+// state.modal untouched (room.ts's own contract) -- this asserts the prompt
+// really does stay mounted with the error next to it, not just that the
+// promise settled.
+test("a failing decide leaves the confirm prompt mounted with the error inside it", async () => {
+  const onDecideWithLatest = vi.fn(async () => {
+    throw new Error("Thread is already decided.");
+  });
+  const activeState = state({
+    modal: "confirmDecision", activeThreadId: "t-1", threads: [thread({ id: "t-1" })],
+    messages: [message({ id: "m-1", details: "ship it" })],
+  });
+  const { lastFrame, stdin, rerender } = render(
+    <RoomView state={activeState} you="h-me" onReply={noopReply} {...noopThreadCallbacks} onDecideWithLatest={onDecideWithLatest} />
+  );
+  await press(stdin, "y");
+  await vi.waitFor(() => expect(onDecideWithLatest).toHaveBeenCalledTimes(1));
+  // Let handleConfirmDecision's own .catch() continuation on this same call
+  // actually run before rerendering with the failure's state -- same
+  // zero-delay-tick reasoning as the reply failure tests above (ordinary
+  // microtask work, no timers or I/O of its own).
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  rerender(
+    <RoomView
+      state={{ ...activeState, error: "Thread is already decided." }}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onDecideWithLatest={onDecideWithLatest}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("Thread is already decided.");
+  expect(frame).toContain('decide with'); // the prompt itself, still there
+});
+
+// Requirement 4: once a thread is decided, Composer is replaced by a banner
+// -- nothing invites typing into a thread the human (or someone else) just
+// closed, and there is no need to wait for a 409 to find that out.
+test("a decided thread shows the decided banner instead of the composer", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1", decision_message_id: "m-1", decided_by: "Matt" })],
+        messages: [message({ id: "m-1", details: "ship it" })],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("decided by Matt");
+  expect(frame).toContain('"ship it"');
+  expect(frame).not.toContain("type a reply");
+});
+
+// The other half of requirement 3's honesty: if the decision message itself
+// isn't in state.messages (this client never fetched it -- see
+// decidedBannerText's own comment in App.tsx), the banner still renders
+// something true rather than crashing or showing an empty quote.
+test("a decided thread with no matching message in state still renders a banner, without a quote", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1", decision_message_id: "m-missing", decided_by: "Matt" })],
+        messages: [],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("decided by Matt");
+  expect(frame).not.toContain("type a reply");
+});
+
+// The full round trip through a live App: Ctrl-R opens the prompt quoting
+// the one message already in the feed, 'y' calls the real decideThread, and
+// the thread coming back with decision_message_id set swaps the composer
+// for the decided banner -- the same "actually reachable through keyboard
+// navigation" bar Task 12's own live Ctrl-K/Enter test sets.
+test("Ctrl-R then y decides a thread through a live App, reaching the decided banner", async () => {
+  const decideThread = vi.fn(async () => thread({
+    id: "t-1", topic: "port conflict", decision_message_id: "m-1", decided_by: "Matt", status: "resolved",
+  }));
+  const deps = {
+    options: { apiBaseUrl: "http://x", handle: "h-me", token: "grt_t" },
+    websocketUrl: "ws://x/ws",
+    listPresence: async () => [],
+    listThreads: async () => [thread({ id: "t-1", topic: "port conflict" })],
+    listMessagesAfter: async () => ({
+      thread_id: "t-1", after: null, messages: [message({ id: "m-1", details: "ship it" })],
+    }),
+    postMessage: async () => message(),
+    markThreadRead: async () => {},
+    decideThread,
+    connect: () => ({ close: () => {} }),
+  } as never;
+
+  const { lastFrame, stdin } = render(<App deps={deps} you="h-me" />);
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("port conflict"));
+
+  await press(stdin, "\x0b"); // Ctrl-K
+  await waitForFrame(lastFrame, "Threads");
+  await press(stdin, "\r"); // opens t-1
+  await waitForFrame(lastFrame, "type a reply");
+
+  await press(stdin, "\x12"); // Ctrl-R
+  await waitForFrame(lastFrame, "ship it");
+  expect(lastFrame() ?? "").toContain("y/n");
+
+  await press(stdin, "y");
+  await vi.waitFor(() => expect(decideThread).toHaveBeenCalledTimes(1));
+  const [, threadId, messageId] = decideThread.mock.calls[0] as [unknown, string, string];
+  expect(threadId).toBe("t-1");
+  expect(messageId).toBe("m-1");
+
+  await waitForFrame(lastFrame, "decided by Matt");
+  expect(lastFrame() ?? "").not.toContain("type a reply");
 });
