@@ -583,26 +583,53 @@ export function defaultIdentityFilePath(): string {
   return join(homedir(), ".agent-collab", "identities.json");
 }
 
-function readAll(path: string): Record<string, ServerEntry> {
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"));
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
-  } catch {
-    // The file is a cache; the server is authoritative. Every failure here
-    // degrades to "no memory", never to a crash.
-    return {};
+export class CredentialStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CredentialStoreError";
   }
 }
 
+// Reads degrade, writes throw. That split is the whole design: a read that
+// cannot find a credential can safely say "none", but a write that treats an
+// unreadable file as empty would replace the MCP server's agent credentials
+// with only the human's.
+function readAll(path: string): Record<string, ServerEntry> {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new CredentialStoreError(`Cannot read the identity file at ${path}: ${error}`);
+  }
+
+  const parsed = JSON.parse(raw) as unknown;
+  // Array.isArray is load-bearing. `typeof [] === "object"` passes a naive
+  // guard, and assigning a string key to an array is silently dropped by
+  // JSON.stringify -- the credential would vanish with no error at all.
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new CredentialStoreError(`The identity file at ${path} is not an object.`);
+  }
+  return parsed as Record<string, ServerEntry>;
+}
+
 export function readHumanCredential(path: string, apiBaseUrl: string): HumanCredential | null {
-  const entry = readAll(path)[apiBaseUrl];
-  const human = entry?.human;
+  let all: Record<string, ServerEntry>;
+  try {
+    all = readAll(path);
+  } catch {
+    return null;
+  }
+  const human = all[apiBaseUrl]?.human;
   if (!human || typeof human.handle !== "string" || typeof human.secret !== "string") {
     return null;
   }
   return { handle: human.handle, secret: human.secret };
 }
 
+// Throws on every failure. `greenroom login` has just minted a credential and
+// is about to tell a human they are logged in; a silent void return would make
+// that claim false.
 export function writeHumanCredential(path: string, apiBaseUrl: string, credential: HumanCredential): void {
   const all = readAll(path);
   all[apiBaseUrl] = { ...(all[apiBaseUrl] ?? {}), human: credential };
