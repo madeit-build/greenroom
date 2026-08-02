@@ -245,9 +245,49 @@ test("pending is true only for the span of the request", async () => {
   room.close();
 });
 
-test("reply rejects when there is no active thread", async () => {
-  const room = createRoom(deps());
+// Fix round 1: the "no active thread" guard used to throw BEFORE the
+// try/catch, so this one failure path never reached room.reply.failed or
+// state.error even though every other reply() failure does. The plan's
+// Interfaces block requires room.reply.failed unconditionally -- this
+// asserts the log and the error, not just the rejection, so a regression
+// that reintroduces the early throw is actually caught.
+test("reply rejects when there is no active thread, and still logs room.reply.failed and sets state.error", async () => {
+  const log = vi.fn();
+  const room = createRoom(deps({ diagnostics: { log, tail: () => [] } }));
   await expect(room.reply("hi", "fyi")).rejects.toThrow();
+  expect(log).toHaveBeenCalledWith("room.reply.failed", { threadId: null, status: undefined });
+  expect(room.getState().error).toBe("no active thread to reply in");
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+// Fix round 1: a stale reply settling after the active thread has changed
+// must still clear `pending` (it tracks "has this specific request settled
+// yet", not which thread is displayed) but must NOT stomp whatever error
+// the *new* thread has already put on state.error -- the same staleness
+// class loadMessages/appendMessageIfNew already guard against, applied to
+// reply()'s own success branch.
+test("a reply that settles after the active thread has changed clears pending without erasing the new thread's own error", async () => {
+  let resolvePost: (value: unknown) => void = () => {};
+  const postMessage = vi.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
+  const listMessagesAfter = vi.fn(async (_options: unknown, threadId: string) => {
+    if (threadId === "t-2") throw new Error("boom");
+    return { thread_id: threadId, after: null, messages: [] };
+  });
+  const room = await openedRoom({ postMessage, listMessagesAfter }); // opens t-1
+
+  const replyPromise = room.reply("hi", "fyi"); // in flight for t-1
+  expect(room.getState().pending).toBe(true);
+
+  room.openThread("t-2"); // switches away while the t-1 reply is still outstanding
+  await vi.waitFor(() => expect(room.getState().error).toBe("could not load messages for this thread"));
+
+  resolvePost(message({ id: "m-stale" })); // the stale t-1 reply finally resolves
+  await replyPromise;
+
+  expect(room.getState().pending).toBe(false); // cleared regardless of the thread switch
+  expect(room.getState().messages.some((m) => (m as { id: string }).id === "m-stale")).toBe(false);
+  expect(room.getState().error).toBe("could not load messages for this thread"); // t-2's own error survives
   room.close();
 });
 

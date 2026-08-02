@@ -239,24 +239,46 @@ export function createRoom(deps: RoomDeps): Room {
   // before the rejection is rethrown (writes throw -- Task 3's
   // convention), so a caller that only renders RoomState doesn't have to
   // also catch, but one that wants to (e.g. a future retry) still can.
+  //
+  // The "no active thread" guard lives INSIDE the try, not before it: every
+  // failure this function can produce, including that one, must reach
+  // `room.reply.failed` and `state.error` the same way. The live UI cannot
+  // hit this path today (Composer only renders once a thread is open), but
+  // `reply` is a public method on `Room` and Tasks 12-14 all add new
+  // callers -- a guard that silently skips the log is exactly the kind of
+  // thing that stops being unreachable without anyone noticing.
   async function reply(details: string, intent: MessageIntent): Promise<void> {
     const threadId = state.activeThreadId;
-    if (!threadId) {
-      throw new Error("no active thread to reply in");
-    }
-    setState({ pending: true });
     try {
+      if (!threadId) {
+        throw new Error("no active thread to reply in");
+      }
+      setState({ pending: true });
       const message = await deps.postMessage(apiOptions, threadId, { details, intent });
       // Order-independent: if the message.created broadcast for this same
       // message already landed while this POST was in flight,
       // appendMessageIfNew's id check makes this a no-op rather than a
       // second row.
       appendMessageIfNew(threadId, message);
+      // The active thread can change while this POST is in flight (nothing
+      // does that yet, but reply() is a public method Tasks 12-14 all add
+      // callers to -- same staleness class loadMessages/appendMessageIfNew
+      // already guard against). `error: null` only belongs to whichever
+      // thread is now displayed, so it is skipped on a stale settle; but
+      // `pending` is not thread-scoped -- it means "the request this call
+      // made hasn't settled yet" -- so it is always cleared. Guarding it
+      // too would leave a *different* thread's composer stuck showing busy
+      // forever once the stale request finally resolves.
+      if (closed || state.activeThreadId !== threadId) {
+        setState({ pending: false });
+        return;
+      }
       setState({ pending: false, error: null });
     } catch (error) {
       // Never the message body, never the token -- only enough to diagnose
-      // *that* a reply failed and against which thread/status, matching the
-      // no-body convention api.ts's own `api.error` log already follows.
+      // *that* a reply failed and against which thread/status (null when
+      // there was no active thread to begin with), matching the no-body
+      // convention api.ts's own `api.error` log already follows.
       deps.diagnostics?.log("room.reply.failed", {
         threadId, status: error instanceof ApiError ? error.status : undefined,
       });

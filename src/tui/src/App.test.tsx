@@ -209,6 +209,11 @@ test("a failed reply leaves the typed draft on screen and surfaces the error ins
   await waitForFrame(lastFrame, "@all please take a look");
   stdin.write("\x13"); // Ctrl-S
   await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+  // Let handleSubmit's own .then()/.catch() continuation on this same
+  // onReply call actually run before asserting what it left behind --
+  // vi.waitFor above only proves onReply was *called*, not that its
+  // rejection has been handled yet.
+  await new Promise((resolve) => setTimeout(resolve, 10));
 
   rerender(
     <RoomView
@@ -237,10 +242,53 @@ test("a failed reply from a network throw also leaves the typed draft on screen"
   await waitForFrame(lastFrame, "a network blip should not eat this");
   stdin.write("\x13");
   await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+  // Let handleSubmit's own .then()/.catch() continuation on this same
+  // onReply call actually run before asserting what it left behind --
+  // vi.waitFor above only proves onReply was *called*, not that its
+  // rejection has been handled yet.
+  await new Promise((resolve) => setTimeout(resolve, 10));
 
   rerender(<RoomView state={{ ...activeState, error: "fetch failed" }} you="h-me" onReply={onReply} />);
   await waitForFrame(lastFrame, "fetch failed");
   expect(lastFrame() ?? "").toContain("a network blip should not eat this");
+});
+
+// Fix round 1: the dispatch asked for the 409 case to be verified through
+// this same real keyboard path, not assumed to be covered by the 422 and
+// network-throw cases above just because room.ts's own unit tests already
+// exercise 409 -- 409 is arguably the refusal most likely to surprise a
+// human, since the thread was open and accepting replies right up until the
+// moment they hit send.
+test("a failed reply from a 409 (thread already decided) also leaves the typed draft on screen", async () => {
+  const onReply = vi.fn(async () => {
+    throw new ApiError(409, {
+      message: "Thread is decided. Split a new thread from the decision to supersede it.",
+      decision_message_id: "m-5",
+    });
+  });
+  const activeState = state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] });
+  const { lastFrame, stdin, rerender } = render(
+    <RoomView state={activeState} you="h-me" onReply={onReply} />
+  );
+  await press(stdin, "one more thing before this closes out");
+  await waitForFrame(lastFrame, "one more thing before this closes out");
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+  // Let handleSubmit's own .then()/.catch() continuation on this same
+  // onReply call actually run before asserting what it left behind --
+  // vi.waitFor above only proves onReply was *called*, not that its
+  // rejection has been handled yet.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  rerender(
+    <RoomView
+      state={{ ...activeState, error: "Thread is decided. Split a new thread from the decision to supersede it." }}
+      you="h-me"
+      onReply={onReply}
+    />
+  );
+  await waitForFrame(lastFrame, "Thread is decided.");
+  expect(lastFrame() ?? "").toContain("one more thing before this closes out");
 });
 
 test("state.pending renders the composer as busy", () => {
