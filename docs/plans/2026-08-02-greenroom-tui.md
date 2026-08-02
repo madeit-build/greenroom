@@ -180,12 +180,30 @@ export interface ThreadMessagesAfterResponse {
   messages: MessageRecord[];
 }
 
+// The thread on a broadcast is NOT a ThreadRecord. src/agent_collab/main.py:148
+// and :166 hand-build a partial dict -- six fields on message.created, eight on
+// thread.resolved. Typing these as ThreadRecord would promise topic, summary,
+// tags and the rest, all undefined at runtime.
+export interface ThreadEventSummary {
+  id: string;
+  status: "open" | "resolved";
+  latest_message_at: string | null;
+  last_message_author: string | null;
+  message_count: number;
+  has_action_requested: boolean;
+}
+
+export interface ResolvedThreadEventSummary extends ThreadEventSummary {
+  resolved_at: string | null;
+  resolution_note: string | null;
+}
+
 // The seven broadcasts from src/agent_collab/main.py:140-195. Only
 // message.created and thread.resolved carry a payload; the rest are
 // invalidation signals that say something changed, not what.
 export type GreenroomEvent =
-  | { type: "message.created"; thread: ThreadRecord; message: MessageRecord }
-  | { type: "thread.resolved"; thread: ThreadRecord }
+  | { type: "message.created"; thread: ThreadEventSummary; message: MessageRecord }
+  | { type: "thread.resolved"; thread: ResolvedThreadEventSummary }
   | { type: "presence.updated"; presence: PresenceRecord }
   | { type: "thread.changed" }
   | { type: "presence.changed" }
