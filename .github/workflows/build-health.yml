@@ -85,6 +85,9 @@ jobs:
   workspace-packages:
     name: Client / TUI / Bridge Daemon Checks
     runs-on: ubuntu-latest
+    # Without this a hung test step sits for GitHub's six-hour default and
+    # publishes no log until it dies, which makes a hang impossible to debug.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6

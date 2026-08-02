@@ -1,6 +1,13 @@
 import { EventEmitter } from "node:events";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { DiagnosticEvent, Diagnostics } from "./diagnostics.js";
+
+// Eight tests install fake timers and restore them inline at the end of the
+// body, which is skipped entirely if the test throws first. A leaked fake
+// clock then hangs every later test that awaits a real tick.
+afterEach(() => {
+  vi.useRealTimers();
+});
 import { connectSocket, type SocketStatus } from "./socket.js";
 
 class FakeSocket extends EventEmitter {
