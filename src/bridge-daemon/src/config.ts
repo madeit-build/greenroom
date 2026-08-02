@@ -20,6 +20,13 @@ export interface BridgeConfig {
   pokeCooldownMs: number;
   directMentionNames: string[];
   eventLogPath: string;
+  // Separate from eventLogPath: this is the low-level *connection* log
+  // (socket.status/socket.error from connectSocket's diagnostics seam),
+  // never populated with business-level signal/poke data, and redacted the
+  // same way every other @greenroom/client diagnostics sink is. Only wired
+  // when an identity is configured (see index.ts) -- the anonymous fallback
+  // path keeps its own pre-migration console-only error logging unchanged.
+  diagnosticsPath: string;
   identityHandle: string | null;
   identityToken: string | null;
 }
@@ -120,12 +127,18 @@ export function loadConfig(): BridgeConfig {
       || process.env.AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH
       || resolve(repoDataDir, "bridge-events.jsonl"),
     ),
+    diagnosticsPath: String(
+      fileOverrides.diagnostics_path
+      || fileOverrides.diagnosticsPath
+      || process.env.AGENT_COLLAB_BRIDGE_DIAGNOSTICS_PATH
+      || resolve(repoDataDir, `bridge-diagnostics-${effectiveAgentName}.jsonl`),
+    ),
     // Optional: a bridge presents a *configured* identity rather than
-    // minting its own (see identity.ts's module comment for why). Neither
-    // var alone is enough - the roster fetch and the WS connect below both
-    // require the pair to send auth at all, and fall back to unauthenticated
-    // behaviour (which only works when the instance runs with
-    // AGENT_COLLAB_ANON_READ) if either is missing.
+    // minting its own (see @greenroom/client's roster.ts module comment for
+    // why). Neither var alone is enough - the roster fetch and the WS
+    // connect in index.ts both require the pair to send auth at all, and
+    // fall back to unauthenticated behaviour (which only works when the
+    // instance runs with AGENT_COLLAB_ANON_READ) if either is missing.
     identityHandle: process.env.AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE?.trim() || null,
     identityToken: process.env.AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN?.trim() || null,
   };

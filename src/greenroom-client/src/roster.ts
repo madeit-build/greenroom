@@ -1,21 +1,22 @@
-// The daemon presents a *configured* identity, if one is set
-// (AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE / _TOKEN in config.ts), on the roster
-// fetch below and on the WebSocket /ws feed it reads (see index.ts). It does
-// not mint or resolve an identity for itself the way mcp-server's identity.ts
-// does for a real API caller - there is no self-service "become someone" path
-// here, only "present who you were told to be". An earlier revision of this
-// file did resolve+mint a self identity purely to log it, which bought
-// nothing but a log line while making startup fail whenever the HTTP API was
-// unreachable, and could mint a persistent identity record on the backend as
-// a side effect of a log line. Removed after review; do not re-add
-// resolveIdentity()/currentIdentity() here - a configured identity is threaded
-// through from config.ts instead.
+// A caller (bridge-daemon today, the TUI later) presents a *configured*
+// identity, if one is set, on the roster fetch below and on the WebSocket
+// /ws feed it reads via connectSocket. This module does not mint or resolve
+// an identity for itself the way mcp-server's identity.ts does for a real
+// API caller - there is no self-service "become someone" path here, only
+// "present who you were told to be". An earlier revision of this file (when
+// it lived in the bridge daemon) did resolve+mint a self identity purely to
+// log it, which bought nothing but a log line while making startup fail
+// whenever the HTTP API was unreachable, and could mint a persistent
+// identity record on the backend as a side effect of a log line. Removed
+// after review; do not re-add resolveIdentity()/currentIdentity() here - a
+// configured identity is threaded through from the caller's own config
+// instead.
 //
 // On an instance with reads closed (the default) and no identity configured,
-// the roster fetch 401s and warmRosterCache() swallows it - the daemon still
-// connects to the websocket, but presence titles never resolve past the
-// placeholder. That is accepted: the bridge is an optional advanced
-// component, not a caller every deployment must authenticate (see
+// the roster fetch 401s and warmRosterCache() swallows it - a caller that
+// depends on nothing else can still connect to the websocket, with presence
+// titles never resolving past the placeholder. That is accepted: not every
+// caller is expected to authenticate just to resolve display names (see
 // docs/operations.md).
 //
 // What remains genuinely earns its keep: presence.updated events carry
@@ -65,12 +66,11 @@ export async function refreshRoster(
 }
 
 // Best-effort: warms the cache so presence titles can resolve to a display
-// name from the very first event. Must never block or fail startup - the
-// websocket feed is the only thing this daemon actually depends on to
-// function, and a down/unreachable (or, on a closed-reads instance with no
-// identity configured, unauthorized) HTTP API must not prevent it from
-// connecting and running (degraded to the "unresolved agent" placeholder
-// until the roster becomes reachable).
+// name from the very first event. Must never block or fail startup - a
+// caller whose real dependency is only the websocket feed must not have its
+// connect blocked by a down/unreachable (or, on a closed-reads instance with
+// no identity configured, unauthorized) HTTP API (degraded to the
+// "unresolved agent" placeholder until the roster becomes reachable).
 export async function warmRosterCache(
   apiBaseUrl: string,
   identityHandle?: string | null,

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, expect, test } from "vitest";
 
 import {
   UNRESOLVED_DISPLAY_NAME,
@@ -7,7 +6,7 @@ import {
   resetRosterForTests,
   resolveDisplayName,
   warmRosterCache,
-} from "./identity.js";
+} from "./roster.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -35,7 +34,7 @@ function stubFetchCapturingRequest(
 }
 
 test("resolveDisplayName falls back to a placeholder, never the raw handle", () => {
-  assert.equal(resolveDisplayName("agt_deadbeefdeadbeef"), UNRESOLVED_DISPLAY_NAME);
+  expect(resolveDisplayName("agt_deadbeefdeadbeef")).toBe(UNRESOLVED_DISPLAY_NAME);
 });
 
 test("refreshRoster populates resolveDisplayName for other agents' handles", async () => {
@@ -46,7 +45,7 @@ test("refreshRoster populates resolveDisplayName for other agents' handles", asy
 
   await refreshRoster("http://127.0.0.1:8060");
 
-  assert.equal(resolveDisplayName("agt_3333333333333333"), "wren");
+  expect(resolveDisplayName("agt_3333333333333333")).toBe("wren");
 });
 
 // Regression guard: the daemon makes no authenticated calls by default and
@@ -60,11 +59,11 @@ test("warmRosterCache does not throw when the HTTP API is unreachable, so startu
     throw new Error("ECONNREFUSED");
   }) as unknown as typeof fetch;
 
-  await assert.doesNotReject(() => warmRosterCache("http://127.0.0.1:8060"));
+  await expect(warmRosterCache("http://127.0.0.1:8060")).resolves.toBeUndefined();
 
   // Roster stays empty and resolution degrades to the placeholder instead of
   // the daemon crashing or ever surfacing a raw handle.
-  assert.equal(resolveDisplayName("agt_4444444444444444"), UNRESOLVED_DISPLAY_NAME);
+  expect(resolveDisplayName("agt_4444444444444444")).toBe(UNRESOLVED_DISPLAY_NAME);
 });
 
 // A configured bridge identity (AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE/_TOKEN)
@@ -80,9 +79,9 @@ test("refreshRoster sends X-Identity-Handle/X-Identity-Token when a bridge ident
 
   await refreshRoster("http://127.0.0.1:8060", "agt_bridge0000000000", "grt_bridgesecret");
 
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "http://127.0.0.1:8060/identities");
-  assert.deepEqual(calls[0].headers, {
+  expect(calls.length).toBe(1);
+  expect(calls[0].url).toBe("http://127.0.0.1:8060/identities");
+  expect(calls[0].headers).toEqual({
     "X-Identity-Handle": "agt_bridge0000000000",
     "X-Identity-Token": "grt_bridgesecret",
   });
@@ -100,6 +99,6 @@ test("refreshRoster sends no identity headers when unconfigured", async () => {
 
   await refreshRoster("http://127.0.0.1:8060");
 
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].headers, {});
+  expect(calls.length).toBe(1);
+  expect(calls[0].headers).toEqual({});
 });

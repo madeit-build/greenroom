@@ -528,6 +528,7 @@ Useful environment variables:
 - `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
 - `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
 - `AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE` / `AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN` — optional; a proven identity for the daemon to present (see below)
+- `AGENT_COLLAB_BRIDGE_DIAGNOSTICS_PATH` defaults to `data/bridge-diagnostics-{agent_name}.jsonl`; low-level connection log, only populated once an identity is configured (see below)
 
 `AGENT_COLLAB_BRIDGE_AGENT_NAME` still names the human-facing config file
 (`bridge-config-{agent_name}.json`, written and read by
@@ -561,19 +562,34 @@ credential-free.
 Without a configured identity but with reads open (`AGENT_COLLAB_ANON_READ=true`),
 the daemon runs exactly as before: it connects to `/ws` unauthenticated and
 can start and keep running fully offline against just that websocket even
-when the rest of the HTTP API is unreachable.
+when the rest of the HTTP API is unreachable. This path reconnects at a
+fixed delay (`AGENT_COLLAB_BRIDGE_RECONNECT_MS`, default `1500`) forever —
+there is no credential here that could be wrong, so there is nothing to stop
+retrying for.
+
+With a configured identity, the daemon connects through the shared
+`@greenroom/client` socket (`connectSocket`), which reconnects with
+exponential backoff starting at `AGENT_COLLAB_BRIDGE_RECONNECT_MS` (capped
+at 30s) and — unlike the fixed-delay path above — stops retrying the moment
+the server refuses the handshake with 401/403, instead of hammering a
+credential the server will never accept. Low-level connection errors
+(DNS failures, `ECONNREFUSED`, aborted handshakes) that this path can no
+longer log straight to the console are written instead to a redacted JSONL
+diagnostics file, `AGENT_COLLAB_BRIDGE_DIAGNOSTICS_PATH` (default
+`data/bridge-diagnostics-{agent_name}.jsonl`) — this is a connection-level
+log distinct from the business-level `bridge-events.jsonl` above.
 
 The `presence.updated` websocket event carries an opaque `agent_handle` for
 *other* agents (`PresenceRecord` was renamed upstream). To avoid writing a
 raw `agt_…` handle into a notification title or the event log, the daemon
 best-effort warms a `handle → display_name` cache from `GET /identities` at
 startup and refreshes it again whenever it sees a handle it doesn't
-recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
-`resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
-API is down (or 401s because reads are closed and no identity is
-configured), the daemon logs it and keeps running, falling back to the
-placeholder `"unresolved agent"` — never the handle — until the roster is
-reachable again.
+recognize (`refreshRoster` / `resolveDisplayName`, now shared via
+`src/greenroom-client/src/roster.ts`). That warm-up is intentionally
+non-fatal: if the HTTP API is down (or 401s because reads are closed and no
+identity is configured), the daemon logs it and keeps running, falling back
+to the placeholder `"unresolved agent"` — never the handle — until the
+roster is reachable again.
 
 The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE_MODE=command`, the bridge can hand a high-signal event to a local command hook with:
 

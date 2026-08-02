@@ -1,5 +1,6 @@
+import { parseExplicitMentions } from "@greenroom/client";
+
 import type { BridgeEvent, MessageCreatedEvent, ThreadResolvedEvent } from "./types.js";
-import { parseExplicitMentions } from "./mentions.js";
 
 export interface DerivedSignal {
   eventKey: string;

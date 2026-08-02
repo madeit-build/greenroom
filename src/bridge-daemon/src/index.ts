@@ -1,10 +1,16 @@
-import { WS_AUTH_SUBPROTOCOL } from "@greenroom/client";
+import {
+  connectSocket,
+  createDiagnostics,
+  UNRESOLVED_DISPLAY_NAME,
+  refreshRoster,
+  resolveDisplayName,
+  warmRosterCache,
+} from "@greenroom/client";
 import WebSocket from "ws";
 
 import { loadConfig } from "./config.js";
 import { appendEventLog } from "./event-log.js";
 import { deriveSignal } from "./heuristics.js";
-import { UNRESOLVED_DISPLAY_NAME, refreshRoster, resolveDisplayName, warmRosterCache } from "./identity.js";
 import { notify } from "./notifier.js";
 import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
@@ -105,15 +111,13 @@ async function writeBridgeState(
   });
 }
 
-async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
+// The shared client (connectSocket) already parses the frame and drops one
+// that fails to parse before this is ever called; the anonymous fallback
+// path below (connectAnonymous) parses its own raw frames the same way the
+// pre-migration code did and calls this with the result, so both paths
+// converge on an already-parsed BridgeEvent here.
+async function handleEvent(payload: BridgeEvent): Promise<void> {
   const config = loadConfig();
-  let payload: BridgeEvent;
-  try {
-    payload = JSON.parse(rawPayload.toString()) as BridgeEvent;
-  } catch (error) {
-    console.error("[bridge] failed to parse event payload", error);
-    return;
-  }
 
   if (payload.type === "presence.updated" && resolveDisplayName(payload.presence.agent_handle) === UNRESOLVED_DISPLAY_NAME) {
     // Best-effort: a new identity may have minted after startup. Refresh once
@@ -207,26 +211,63 @@ async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
   });
 }
 
-function connect(): void {
-  const config = loadConfig();
-  console.log(`[bridge] connecting to ${config.websocketUrl} as ${config.agentName}`);
-  console.log(
-    `[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
-    `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`
+// Authenticates the socket the same way the frontend does: the token rides
+// the Sec-WebSocket-Protocol subprotocol list (never a query param, so it
+// stays out of access/proxy logs) and the handle is an ordinary query
+// param. Delegating to connectSocket means this path inherits its
+// exponential backoff and its stop-on-401/403 fix: a wrong or revoked
+// credential no longer reconnects forever against a server that will never
+// accept it (the live defect connectSocket's own tests were written
+// against -- see src/greenroom-client/src/socket.ts). diagnostics is wired
+// here because it is the *only* place a raw transport error (a DNS failure,
+// an aborted handshake, ECONNREFUSED) becomes visible at all once
+// connectSocket owns the retry loop: onStatus only ever receives a generic
+// "disconnected", never the error that caused it (see socket.ts's own
+// "logs a transport error instead of discarding it silently" test) -- so
+// without this, the specific reason a reconnect loop never succeeds would
+// vanish, which the pre-migration code never did (it console.error'd the
+// raw error on every attempt). bridge-daemon's own bridge-events.jsonl
+// (event-log.ts) is a different, business-level log -- signal/reason/poke
+// outcome per handled event -- and is unaffected either way.
+function connectAuthenticated(config: ReturnType<typeof loadConfig>, identityHandle: string, identityToken: string): void {
+  const diagnostics = createDiagnostics(config.diagnosticsPath);
+  void writeBridgeState(config, { status: "connecting" });
+
+  connectSocket(
+    {
+      websocketUrl: config.websocketUrl,
+      handle: identityHandle,
+      token: identityToken,
+      initialDelayMs: config.reconnectDelayMs,
+      diagnostics,
+    },
+    {
+      onEvent: (event) => { void handleEvent(event); },
+      onStatus: (status, detail) => {
+        console.log(`[bridge] websocket ${status}${detail ? `: ${detail}` : ""}`);
+        void writeBridgeState(loadConfig(), {
+          status: status === "unauthorized" ? "error" : status,
+          error: status === "unauthorized" ? (detail ?? "unauthorized") : null,
+        });
+      },
+    }
   );
-  // A configured identity authenticates the socket the same way the
-  // frontend does: the token rides the Sec-WebSocket-Protocol subprotocol
-  // list (never a query param, so it stays out of access/proxy logs) and
-  // the handle is an ordinary query param. With no identity configured this
-  // connects unauthenticated, which only the server accepts under
-  // AGENT_COLLAB_ANON_READ (see identity.ts's module comment).
-  const socket =
-    config.identityHandle && config.identityToken
-      ? new WebSocket(`${config.websocketUrl}?handle=${encodeURIComponent(config.identityHandle)}`, [
-          WS_AUTH_SUBPROTOCOL,
-          config.identityToken,
-        ])
-      : new WebSocket(config.websocketUrl);
+}
+
+// No identity configured. Preserved behaviourally identical to the
+// pre-migration code: no Sec-WebSocket-Protocol header, no ?handle= query
+// param, and a fixed reconnect delay retried forever. Only a server running
+// with AGENT_COLLAB_ANON_READ=true accepts this (see docs/operations.md and
+// roster.ts's module comment in @greenroom/client) -- it is a deliberately
+// supported, documented mode, not a degraded fallback, so it does not get
+// connectSocket's backoff/stop-on-401 treatment: those exist for a *wrong*
+// credential, and there is no credential here to be wrong. Refusing to
+// start when no identity is configured (as a naive port of connectSocket's
+// required handle/token would force) would break this documented mode, so
+// this path deliberately keeps talking straight to `ws` instead of going
+// through connectSocket.
+function connectAnonymous(config: ReturnType<typeof loadConfig>): void {
+  const socket = new WebSocket(config.websocketUrl);
   void writeBridgeState(config, { status: "connecting" });
 
   socket.on("open", () => {
@@ -236,12 +277,29 @@ function connect(): void {
   });
 
   socket.on("message", async (rawPayload) => {
-    await handleEvent(rawPayload);
+    let payload: BridgeEvent;
+    try {
+      payload = JSON.parse(rawPayload.toString()) as BridgeEvent;
+    } catch (error) {
+      console.error("[bridge] failed to parse event payload", error);
+      return;
+    }
+    await handleEvent(payload);
   });
 
   socket.on("close", () => {
     console.log(`[bridge] websocket closed; reconnecting in ${config.reconnectDelayMs}ms`);
     void writeBridgeState(loadConfig(), { status: "disconnected" });
+    // Reschedules through connect(), not straight back into
+    // connectAnonymous() -- matches the pre-migration code exactly, which
+    // had one recursive entry point for every reconnect attempt regardless
+    // of branch. That means config is re-read and the identity check
+    // re-evaluated on every attempt: an operator who configures
+    // AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE/_TOKEN on a running anonymous
+    // daemon has it picked up on the very next reconnect, no restart
+    // required. Once the authenticated branch below takes over, that
+    // dynamic re-check no longer applies -- connectSocket owns its own
+    // retry loop against the options it was first called with.
     setTimeout(connect, config.reconnectDelayMs);
   });
 
@@ -252,6 +310,22 @@ function connect(): void {
       error: error instanceof Error ? error.message : String(error),
     });
   });
+}
+
+function connect(): void {
+  const config = loadConfig();
+  console.log(`[bridge] connecting to ${config.websocketUrl} as ${config.agentName}`);
+  console.log(
+    `[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
+    `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`
+  );
+
+  if (config.identityHandle && config.identityToken) {
+    connectAuthenticated(config, config.identityHandle, config.identityToken);
+    return;
+  }
+
+  connectAnonymous(config);
 }
 
 async function main(): Promise<void> {
