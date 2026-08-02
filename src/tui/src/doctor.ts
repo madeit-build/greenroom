@@ -22,13 +22,10 @@ export interface DoctorDeps {
   diagnostics: Diagnostics;
 }
 
-// Every check runs, regardless of earlier failures, and the summary line
-// reports 1 if any of them failed. A "stop at the first failure" doctor would
-// make a human fix, rerun, hit the next failure, fix, rerun again -- for a
-// command whose entire purpose is showing what is broken in one pass. The
-// two checks that need a credential (4 and 5) are the only ones that skip
-// rather than run, since without one they would just re-report check 1's
-// finding under a different name.
+// Checks run in the order failures are most likely, and all of them run
+// regardless of earlier failures so one pass reports everything broken. The
+// two checks that need a credential skip rather than fail without one, so a
+// missing credential is not reported repeatedly.
 export async function runDoctor(deps: DoctorDeps): Promise<number> {
   let healthy = true;
 
@@ -83,9 +80,10 @@ export async function runDoctor(deps: DoctorDeps): Promise<number> {
     if (result.outcome === "connected") {
       deps.write("pass: websocket handshake completed");
     } else if (result.outcome === "refused") {
-      // The interesting case Task 4 exists to distinguish: a 403 here while
-      // /threads just accepted the same credential over REST means the two
-      // auth paths disagree, not that the credential is bad.
+      // A websocket refusal at handshake is distinguishable from an
+      // unreachable server, which is the point of this check. A 403 here
+      // while /threads just accepted the same credential means the two auth
+      // paths disagree, not that the credential is bad.
       if (result.statusCode === 403 && threadsAccepted) {
         deps.write(
           "fail: websocket handshake refused with 403, but /threads just accepted the same credential over REST "
@@ -113,11 +111,6 @@ export async function runDoctor(deps: DoctorDeps): Promise<number> {
   return healthy ? 0 : 1;
 }
 
-// One-shot handshake check: connects, waits for the first terminal status
-// (connected, an auth refusal, or a plain disconnect), then closes -- never
-// leaving connectSocket's own reconnect-with-backoff loop running past this
-// function's return. A timeout guards against a handshake that never
-// resolves either way, so `greenroom doctor` cannot hang the terminal.
 export function checkSocketHandshake(
   options: { websocketUrl: string; handle: string; token: string },
   diagnostics: Diagnostics,
@@ -175,15 +168,6 @@ export function realDoctorDeps(
     ...config,
     write: (line) => console.log(line),
     readCredential: readHumanCredential,
-    // Checks 2-4 all now go through @greenroom/client's api.ts (getHealth,
-    // getSessionConfig, listThreads) instead of a raw `fetch` doctor.ts used
-    // to call directly -- doctor was the one place in the TUI that spoke
-    // HTTP itself rather than through the client package, and the raw calls
-    // meant these three checks wrote nothing to the diagnostics log on
-    // failure (see api.ts's own `api.error` logging, which only a `request()`
-    // call produces). All three now log the same way check 5's websocket
-    // handshake already did, so the "last 10 events" tail at the bottom of a
-    // doctor run can actually explain a REST failure, not just a socket one.
     checkHealth: (apiBaseUrl) => getHealth(apiBaseUrl, diagnostics),
     checkSessionConfig: (apiBaseUrl) => getSessionConfig(apiBaseUrl, diagnostics),
     checkThreads: async (options) => {

@@ -100,12 +100,6 @@ test("renders something sensible, never the literal word null, when both summary
   expect(frame.trim().length).toBeGreaterThan(0);
 });
 
-// Deferred from Task 9's own review: Feed already renders action_requested
-// (MessageRow's `action` line) but had no test asserting it, on the
-// grounds that Task 11 (this task) is what actually starts sending
-// messages with an action attached. Two things worth pinning down: the
-// text renders when present, and it stays absent -- no stray "action
-// requested:" label -- when it isn't.
 test("renders action_requested as its own line when present, and omits the line entirely when absent", () => {
   const withAction = render(
     <Feed
@@ -130,11 +124,9 @@ test("renders action_requested as its own line when present, and omits the line 
   expect(withoutActionFrame).not.toContain("action requested");
 });
 
-// Not from the brief -- following Header.test.tsx's own precedent (see its
-// comment on FixedWidthStdout): ink-testing-library's `render` hardcodes a
-// 100-column fake stdout with no override, so a width- or height-constrained
-// assertion has to go through Ink's own `render()` against a stdout that
-// reports the size we actually want.
+// ink-testing-library's `render` hardcodes a 100-column fake stdout with no
+// override, so a width- or height-constrained assertion goes through Ink's
+// own `render()` instead.
 function stripAnsi(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\x1B\[[0-9;]*[A-Za-z]/g, "");
@@ -173,18 +165,14 @@ test("wraps rather than truncates long message content at 60 columns", () => {
     60
   );
   const lines = frame.split("\n");
-  // A hostile fixture -- a 128-character line -- must actually be forced to
-  // wrap for this test to mean anything; otherwise it would trivially pass
-  // against a frame that got truncated with an ellipsis instead.
+  // The 128-character line must actually be forced to wrap, or this test
+  // would trivially pass against a frame that got truncated with an ellipsis.
   expect(lines.length).toBeGreaterThan(1);
   for (const line of lines) {
     expect(line.length).toBeLessThanOrEqual(60);
   }
-  // Truncation would show an ellipsis and cut the tail; only wrapping
-  // preserves every word, including the last one, somewhere in the frame.
-  // Checked word-by-word (not as one phrase) because a legitimate wrap
-  // boundary can fall between two of these words, same as it does here
-  // between "pick" and "it up".
+  // Checked word-by-word, not as one phrase: a legitimate wrap boundary can
+  // fall between any two of these words, including "pick" and "it up".
   expect(frame).not.toContain("…");
   expect(frame).toContain("pipeline");
   expect(frame).toContain("afternoon");
@@ -193,11 +181,9 @@ test("wraps rather than truncates long message content at 60 columns", () => {
 });
 
 test("renders at most `height` rows and drops the oldest messages when the feed would overflow it", () => {
-  // Each body is 80 characters -- wraps to exactly 2 lines at 60 columns --
-  // so each message costs 3 rows (1 marker/author line + 2 wrapped body
-  // lines). A naive `messages.slice(-N)` that treats `height` as a message
-  // *count* rather than a row budget would keep far more than fits and blow
-  // the frame past `height` lines; this is the assertion that catches that.
+  // Each body is 80 characters, wrapping to exactly 2 lines at 60 columns, so
+  // each message costs 3 rows. A naive `messages.slice(-N)` that treats
+  // `height` as a message count rather than a row budget would blow past it.
   const body = (label: string) => `${label} ${"x".repeat(80 - label.length - 1)}`;
   const frame = renderAtWidth(
     <Feed

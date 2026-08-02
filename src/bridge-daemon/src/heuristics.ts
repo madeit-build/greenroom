@@ -31,13 +31,10 @@ function compactText(value: string | null | undefined, maxLength = 160): string 
   return (value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-// Exported so heuristics.test.ts can assert on the exact text
-// parseExplicitMentions scans, directly -- summary/details are nullable on
-// MessageRecord (unlike this file's own pre-migration local type, where both
-// were required), and interpolating a null straight into a template literal
-// stringifies it to the literal text "null", landing inside the string a
-// mention scan reads. Mention matching drives shouldPoke/shouldNotify, so a
-// stray "null" here is not cosmetic.
+// summary/details/action_requested are nullable, and interpolating a null
+// straight into a template literal stringifies it to the literal text
+// "null", landing inside the string a mention scan reads. Coalesce to ""
+// first, since mention matching here drives shouldPoke/shouldNotify.
 export function buildMentionScanText(message: MessageCreatedEvent["message"]): string {
   return `${message.summary ?? ""}\n${message.details ?? ""}\n${message.action_requested ?? ""}`;
 }
@@ -160,10 +157,7 @@ export function deriveSignal(
   }
 
   if (event.type === "presence.updated") {
-    // event.presence.agent_handle is an opaque agt_... handle now (see
-    // types.ts), so it is resolved to a display name before it ever reaches
-    // a title/body a human reads. The event key stays handle-based - it is
-    // a dedup key, not something rendered.
+    // eventKey stays handle-based since it's a dedup key, not something rendered.
     const displayName = resolveDisplayName(event.presence.agent_handle);
     return {
       eventKey: `presence:${event.presence.agent_handle}:${event.presence.last_seen_at}`,

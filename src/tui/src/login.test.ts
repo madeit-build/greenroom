@@ -79,18 +79,14 @@ test("reports a taken name without a stack trace", async () => {
   expect(out.join("\n")).toContain("Display name already taken.");
 });
 
-// The brief's reference runLogin wrapped the mint call and the credential
-// write in one try/catch, so any failure that was not an ApiError -- including
-// a write failure -- was reported as "Could not reach <apiBaseUrl>". That is
-// wrong (the server answered fine; the mint already succeeded) and
-// unactionable (there is nothing about the network to fix). The four tests
-// below force writeHumanCredential to fail after a successful mint and check
-// that the message names the real problem instead.
+// The four tests below force writeHumanCredential to fail after a
+// successful mint, since a write failure is a different problem than a
+// network failure and must not be reported as "could not reach the server".
 
 test("reports a write failure distinctly from a network failure, and does not blame the server", async () => {
   // A directory sitting at the target path makes writeHumanCredential's
-  // internal readAll() hit a non-ENOENT fs error (EISDIR), which it wraps in
-  // CredentialStoreError -- see src/greenroom-client/src/credentials.ts.
+  // internal readAll() hit a non-ENOENT fs error, which it wraps in
+  // CredentialStoreError.
   mkdirSync(path, { recursive: true });
   const code = await runLogin(deps(), { force: false });
   expect(code).toBe(1);
@@ -109,9 +105,8 @@ test("names the minted handle when the credential write fails, but never the sec
 
 test("reports a corrupt identity file honestly instead of as a network problem", async () => {
   // Malformed but non-empty JSON makes writeHumanCredential's readAll() throw
-  // a bare JSON.parse SyntaxError, not a CredentialStoreError -- the login
-  // catch handler has to recognize both as "the write failed", not just the
-  // one it knows the name of.
+  // a bare JSON.parse SyntaxError, not a CredentialStoreError; the login
+  // catch handler must recognize both as "the write failed".
   writeFileSync(path, "{ not json, but not empty either");
   const code = await runLogin(deps(), { force: false });
   expect(code).toBe(1);

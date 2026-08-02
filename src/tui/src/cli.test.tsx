@@ -1,14 +1,8 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
-// Not from the brief -- added in fix round 1. `login` and `doctor` each have
-// their own test file exercising `runLogin`/`runDoctor` directly; nothing
-// exercised the `run` path at all, which is exactly where a real defect was
-// found live (see room.ts's report entry): a bare `render()` call returns as
-// soon as the first frame paints, not when the user is done, so
-// `process.exit(await main())` would tear the freshly rendered UI down on
-// the very next tick. `ink`'s `render` is mocked so nothing actually opens a
-// terminal session during the test; `@greenroom/client`'s `readHumanCredential`
-// is mocked so this never touches a real identities file on disk.
+// `ink`'s `render` is mocked so nothing actually opens a terminal session
+// during the test; `@greenroom/client`'s `readHumanCredential` is mocked so
+// this never touches a real identities file on disk.
 const renderMock = vi.fn();
 const readHumanCredentialMock = vi.fn();
 
@@ -55,11 +49,9 @@ test("run: awaits the Ink app's exit instead of resolving as soon as render() re
     return code;
   });
 
-  // render() has been called and its instance's waitUntilExit() is pending --
-  // if main() awaited it correctly, main()'s own promise cannot have settled
-  // yet. This is the assertion that catches a regression to a bare
-  // `render(...)` call with no `.waitUntilExit()`: without it, `pending`
-  // would already be resolved to 0 by this point.
+  // If main() awaited waitUntilExit() correctly, its own promise cannot have
+  // settled yet; a regression to a bare `render(...)` with no
+  // `.waitUntilExit()` would already have resolved `pending` to 0 here.
   await vi.waitFor(() => expect(waitUntilExit).toHaveBeenCalledTimes(1));
   await Promise.resolve();
   await Promise.resolve();

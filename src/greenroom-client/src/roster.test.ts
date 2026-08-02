@@ -20,10 +20,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Matches api.test.ts's own mockFetch: refreshRoster now goes through
-// api.ts's request(), which calls `.json().catch(...)` on the response --
-// that requires a real Promise-returning `.json()`, not the plain
-// synchronous stub this file used before the migration onto api.ts.
+// refreshRoster goes through api.ts's request(), which calls
+// `.json().catch(...)` on the response, so this needs a real
+// Promise-returning `.json()`, not a plain synchronous stub.
 function mockFetch(status: number, body: unknown) {
   const spy = vi.fn(async (_url?: string, _init?: RequestInit) => new Response(JSON.stringify(body), {
     status,
@@ -60,27 +59,16 @@ test("refreshRoster populates resolveDisplayName for other agents' handles", asy
   expect(resolveDisplayName("agt_3333333333333333")).toBe("wren");
 });
 
-// Regression guard: the daemon makes no authenticated calls by default and
-// depends on nothing but the websocket feed to run. warmRosterCache() must
-// swallow a down/unreachable (or, on a closed-reads instance with no
-// identity configured, unauthorized) HTTP API rather than let it propagate,
-// or startup would become fatal on exactly the dependency this daemon is
-// supposed to be able to run without.
 test("warmRosterCache does not throw when the HTTP API is unreachable, so startup can continue", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
 
   await expect(warmRosterCache("http://127.0.0.1:8060")).resolves.toBeUndefined();
 
-  // Roster stays empty and resolution degrades to the placeholder instead of
-  // the daemon crashing or ever surfacing a raw handle.
   expect(resolveDisplayName("agt_4444444444444444")).toBe(UNRESOLVED_DISPLAY_NAME);
 });
 
-// A configured bridge identity (AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE/_TOKEN)
-// must prove itself on the roster fetch the same as any other caller, now
-// that GET /identities closes behind proof by default. Without this, a
-// bridge pointed at a closed-reads instance would 401 even when it was
-// handed valid credentials, because the headers would never leave this file.
+// A configured bridge identity must prove itself the same as any other
+// caller, since GET /identities closes behind proof by default.
 test("refreshRoster sends X-Identity-Handle/X-Identity-Token when a bridge identity is configured", async () => {
   const spy = mockFetch(200, []);
 
@@ -94,10 +82,8 @@ test("refreshRoster sends X-Identity-Handle/X-Identity-Token when a bridge ident
   expect(headers.get("X-Identity-Token")).toBe("grt_bridgesecret");
 });
 
-// The unconfigured case (existing behaviour, exercised elsewhere in this
-// file) must keep sending no auth headers at all -- only works against an
-// ANON_READ instance, and that's the point: presenting no identity must not
-// silently become presenting empty-string headers.
+// Presenting no identity must not silently become presenting empty-string
+// headers, which is why this only works against an ANON_READ instance.
 test("refreshRoster sends no identity headers when unconfigured", async () => {
   const spy = mockFetch(200, []);
 
@@ -110,19 +96,14 @@ test("refreshRoster sends no identity headers when unconfigured", async () => {
   expect(headers.has("X-Identity-Token")).toBe(false);
 });
 
-// refreshRoster is no longer the one REST call in the package that bypasses
-// api.ts -- a non-2xx response now produces the same ApiError every other
-// call in this package produces, instead of a hand-rolled Error.
 test("a non-2xx response raises the same ApiError every other call in this package raises", async () => {
   mockFetch(500, { detail: "boom" });
 
   await expect(refreshRoster("http://127.0.0.1:8060")).rejects.toMatchObject({ name: "ApiError", status: 500 });
 });
 
-// This module is shared by bridge-daemon and the TUI. Ink owns stdout for
-// the TUI half of that audience, so a console write from in here would
-// scramble the rendered frame -- warmRosterCache's failure has to reach
-// diagnostics instead, never the console, regardless of which caller hit it.
+// Ink owns stdout for the TUI half of this module's audience, so a console
+// write here would scramble the rendered frame.
 test("warmRosterCache logs its failure to diagnostics instead of the console", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
   const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -134,9 +115,6 @@ test("warmRosterCache logs its failure to diagnostics instead of the console", a
   expect(consoleSpy).not.toHaveBeenCalled();
 });
 
-// Diagnostics is optional everywhere else in this package, and this call
-// path must degrade the same way when nothing is wired up to observe it --
-// silently, never by falling back to console.error.
 test("warmRosterCache never writes to the console even with no diagnostics supplied", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
   const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});

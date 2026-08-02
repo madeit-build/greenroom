@@ -15,12 +15,6 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     messages: [],
     error: null,
     identities: [],
-    // RoomState gained these three after this fixture was first written
-    // (Tasks 12-14's own modal/pending/readCounts); defaulted here the same
-    // way room.ts's own initialState() does, so a caller that overrides none
-    // of them still gets a structurally valid RoomState instead of relying
-    // on `overrides` to always supply required fields it was never written
-    // to guarantee.
     pending: false,
     modal: "none",
     readCounts: {},
@@ -98,18 +92,10 @@ test("shows not authorized when the socket says so", () => {
   expect(lastFrame()).toContain("not authorized");
 });
 
-// Not from the brief -- added in fix round 1. ink-testing-library's own
-// `render` hardcodes a 100-column fake stdout with no way to override it
-// (node_modules/ink-testing-library/build/index.js: `get columns() { return
-// 100; }`, and its exported `render(tree)` takes no second argument at all --
-// confirmed by reading its source, the same way Step 1 confirmed Ink 7's
-// render API before building on it). So a 60-column render cannot go through
-// that wrapper; this drives Ink's own `render()` directly against a minimal
-// fake stdout that reports the width we want instead.
+// ink-testing-library's `render` hardcodes a 100-column fake stdout with no
+// way to override it, so a 60-column render drives Ink's own `render()`
+// directly against a minimal fake stdout instead.
 function stripAnsi(text: string): string {
-  // Covers every CSI sequence Ink emits here (color, bold, cursor movement,
-  // erase) -- enough to measure visible width without adding a dependency
-  // this workspace doesn't actually declare.
   // eslint-disable-next-line no-control-regex
   return text.replace(/\x1B\[[0-9;]*[A-Za-z]/g, "");
 }
@@ -133,10 +119,6 @@ function renderAtWidth(node: ReactElement, columns: number): string {
     stdout: stdout as unknown as NodeJS.WriteStream,
     exitOnCtrlC: false,
     patchConsole: false,
-    // Explicit, not relied on via isTTY auto-detection: non-interactive mode
-    // writes exactly one final frame at unmount instead of a stream of
-    // cursor-movement redraws, which is what makes `frames.at(-1)` reliably
-    // the full rendered output here.
     interactive: false,
   });
   instance.unmount();
@@ -182,24 +164,17 @@ test("stays within 60 columns even with a long topic and a crowded roster", () =
   );
 
   const lines = frame.split("\n");
-  // A hostile fixture -- a near-100-character topic plus ten identities with
-  // long display names -- must actually be forced to wrap onto more than one
-  // line for this test to mean anything; otherwise it would trivially pass
-  // against a frame that simply got truncated or never rendered.
+  // The near-100-character topic plus ten long-named identities must force
+  // wrapping onto more than one line, or this test would trivially pass
+  // against a frame that got truncated instead.
   expect(lines.length).toBeGreaterThan(1);
   for (const line of lines) {
     expect(line.length).toBeLessThanOrEqual(60);
   }
-  // The line-length check alone does not actually exercise `flexWrap="wrap"`
-  // on the roster row: verified live by removing it -- Ink's own per-Text
-  // word-wrap default already keeps every line under 60 columns on its own,
-  // it just does so by fragmenting each identity's dot and name into an
-  // unreadable, column-interleaved mess (confirmed by rendering both
-  // versions and diffing the frames), which the line-length assertion alone
-  // cannot tell apart from the legible, one-identity-per-wrapped-row output
-  // `flexWrap` actually produces. Asserting every display name survives
-  // intact is what catches that regression: it fails the moment a name gets
-  // torn across the interleaved layout.
+  // Line length alone doesn't prove `flexWrap` is doing the wrapping: Ink's
+  // default word-wrap also keeps lines under 60 columns, but by fragmenting
+  // each identity into an unreadable, interleaved mess. Asserting every
+  // display name survives intact catches that regression.
   for (const identity of identities) {
     expect(frame).toContain(identity.display_name);
   }

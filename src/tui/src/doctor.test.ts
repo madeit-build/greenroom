@@ -61,8 +61,6 @@ test("runs every check even after an earlier one fails, instead of stopping at t
   });
   await runDoctor(d);
   const printed = out.join("\n");
-  // Check 3 (session config) still ran and reported, proving check 2's
-  // failure did not short-circuit the rest of the checks.
   expect(printed).toContain("anon_read is false");
 });
 
@@ -157,12 +155,9 @@ test("never prints the credential, across every check and every failure mode", a
   expect(out.join("\n")).not.toMatch(/grt_[A-Za-z0-9_-]+/);
 });
 
-// --- realDoctorDeps: checks 2-4 (health, session config, threads) used to
-// call `fetch` directly, the one place in the TUI that spoke raw HTTP
-// instead of going through @greenroom/client's api.ts -- which also meant a
-// failure there never produced an `api.error` diagnostics event the way
-// every other REST call in this codebase does. These tests pin down that
-// realDoctorDeps' checks now route through api.ts and inherit its logging.
+// realDoctorDeps' checks route through @greenroom/client's api.ts rather
+// than calling `fetch` directly, so a failure produces an `api.error`
+// diagnostics event like every other REST call in this codebase.
 
 const originalFetch = globalThis.fetch;
 
@@ -211,11 +206,6 @@ test("realDoctorDeps' checkHealth/checkSessionConfig succeed silently and log no
   await realDeps.checkHealth(API);
   expect(diagnostics.tail(5)).toHaveLength(0);
 });
-
-// --- checkSocketHandshake: the real one-shot handshake, tested against a
-// fake `ws` socket exactly the way @greenroom/client's own socket.test.ts
-// tests connectSocket, since this function's entire job is driving
-// connectSocket for exactly one attempt and then getting out of the way.
 
 class FakeSocket extends EventEmitter {
   public closed = false;

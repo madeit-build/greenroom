@@ -30,9 +30,8 @@ test("keys by server, so two instances do not collide", () => {
 });
 
 test("never disturbs agent slots or the agent credential map", () => {
-  // A separate file from `path` (which lives under dir/nested/): this one
-  // sits directly in dir, standing in for a pre-existing identities.json
-  // that already has an agent's slot and credential in it.
+  // Stands in for a pre-existing identities.json that already has an
+  // agent's slot and credential in it.
   const shared = join(dir, "identities.json");
   writeFileSync(
     shared,
@@ -55,9 +54,6 @@ test("writes the file 0600 and the directory 0700", () => {
 
 test("tightens permissions on a file that already exists too loose", () => {
   writeHumanCredential(path, API, { handle: "h-1", secret: "grt_abc" });
-  // writeFileSync's `mode` option only applies when a file is newly
-  // created, so an existing file must be forced loose with chmodSync
-  // directly to actually exercise the tighten below.
   chmodSync(path, 0o644);
   expect(statSync(path).mode & 0o777).toBe(0o644);
 
@@ -78,12 +74,6 @@ test("throws on malformed JSON and leaves the file's bytes unchanged, rather tha
 
   expect(() => writeHumanCredential(shared, API, { handle: "h-1", secret: "grt_human" })).toThrow();
 
-  // A blind write would have replaced this with `{ "<API>": { human: ... } }`,
-  // discarding whatever agent slots or credentials the corrupt file held.
-  // Throwing instead of writing leaves the original bytes -- and whatever
-  // they were hiding -- untouched. Writes throw now; the caller (Task 7's
-  // `greenroom login`) decides what the human sees, rather than the write
-  // silently no-oping.
   expect(readFileSync(shared, "utf8")).toBe("{ not json, but not empty either");
 });
 
@@ -103,11 +93,6 @@ describe("a top-level JSON value that is not a plain object", () => {
         CredentialStoreError
       );
 
-      // The bug this guards: typeof [] === "object" and [] !== null, so a
-      // guard without Array.isArray lets an array through. writeHumanCredential
-      // would then assign a string key onto it, JSON.stringify would keep only
-      // its numeric indices, and the credential would vanish with nothing
-      // thrown and nothing logged -- silent data loss, worse than a crash.
       expect(readFileSync(shared, "utf8")).toBe(raw);
     });
 

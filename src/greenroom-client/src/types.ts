@@ -1,4 +1,4 @@
-// GET /identities roster row. The one place that maps an opaque handle back
+// GET /identities roster row, the one place that maps an opaque handle back
 // to the display name a human should see.
 export interface IdentityRecord {
   handle: string;
@@ -72,10 +72,9 @@ export interface ThreadMessagesAfterResponse {
   messages: MessageRecord[];
 }
 
-// broadcast_message_created (src/agent_collab/main.py:148) hand-builds a
-// thread dict with exactly these six fields rather than dumping the full
-// ThreadRecord -- topic, summary, created_by, tags, and the rest are absent
-// on the wire.
+// The server hand-builds this with exactly these six fields rather than
+// dumping the full ThreadRecord; topic, summary, created_by, tags, and the
+// rest are absent on the wire.
 export interface ThreadEventSummary {
   id: string;
   status: "open" | "resolved";
@@ -85,16 +84,14 @@ export interface ThreadEventSummary {
   has_action_requested: boolean;
 }
 
-// broadcast_thread_resolved (src/agent_collab/main.py:166) sends the same
-// six fields as ThreadEventSummary plus resolved_at/resolution_note; still
-// not the full ThreadRecord.
+// Same six fields as ThreadEventSummary plus resolved_at/resolution_note;
+// still not the full ThreadRecord.
 export interface ResolvedThreadEventSummary extends ThreadEventSummary {
   resolved_at: string | null;
   resolution_note: string | null;
 }
 
-// The seven broadcasts from src/agent_collab/main.py:140-195. Only
-// message.created and thread.resolved carry a payload; the rest are
+// Only message.created and thread.resolved carry a payload; the rest are
 // invalidation signals that say something changed, not what.
 export type GreenroomEvent =
   | { type: "message.created"; thread: ThreadEventSummary; message: MessageRecord }

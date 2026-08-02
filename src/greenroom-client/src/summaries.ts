@@ -1,16 +1,8 @@
 const MAX_LENGTH = 120;
 
-// Mirrors first_line() in src/agent_collab/summaries.py. Kept in sync by
-// hand; the tests assert the same behaviour on both sides.
-//
-// Two details that are easy to lose in translation:
-//  - Python re-rstrips the truncated slice before appending the ellipsis
-//    (`line[:MAX-1].rstrip() + "…"`), because the cut can land right after a
-//    word boundary and leave a trailing space. Slicing without re-trimming
-//    produces a different string (and a different length) for the same
-//    input.
-//  - Python's str.splitlines() treats \r\n and a lone \r as line breaks too,
-//    not just \n.
+// Mirrors first_line() in src/agent_collab/summaries.py, which is
+// authoritative; a disagreement means two systems derive different
+// headlines for the same message. Kept in sync by hand.
 export function firstLine(text: string): string {
   const line = text
     .split(/\r\n|\r|\n/)

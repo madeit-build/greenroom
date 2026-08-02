@@ -7,19 +7,13 @@ export interface HeaderProps {
   you: string;
 }
 
-// Exported so App.tsx can build the same handle -> display name resolution
-// for Feed's `resolveName` prop -- there is exactly one convention for this
-// in the TUI, not a second one invented per component.
 export function displayNameFor(state: RoomState, handle: string): string {
-  // Falls back to the raw handle, never to a placeholder that hides the
-  // identity entirely -- an unresolved roster entry is still someone real.
   return state.identities.find((identity) => identity.handle === handle)?.display_name ?? handle;
 }
 
-// `null` means "connected, nothing to say" -- rendered below as a permanent
-// green "connected" badge rather than nothing at all, so the header always
-// shows a definite, at-a-glance state instead of going quiet exactly when
-// there is nothing wrong to report.
+// Null renders as a permanent green "connected" badge, not nothing, so the
+// header always shows a definite state instead of going quiet when nothing
+// is wrong.
 function statusLabel(status: RoomState["status"]): string | null {
   if (status === "unauthorized") return "not authorized";
   if (status === "disconnected") return "disconnected";
@@ -31,9 +25,6 @@ function statusColor(status: RoomState["status"]): "red" | "yellow" {
   return status === "unauthorized" ? "red" : "yellow";
 }
 
-// A pure function of RoomState (and the viewer's own handle) -- no fetching,
-// no subscriptions. All state and side effects live in room.ts; this just
-// renders whatever it is handed.
 export function Header({ state, you }: HeaderProps) {
   const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
   const label = statusLabel(state.status);

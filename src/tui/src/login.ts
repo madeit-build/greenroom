@@ -29,13 +29,6 @@ export async function runLogin(deps: LoginDeps, options: { force: boolean }): Pr
     return 1;
   }
 
-  // Deliberately a second try/catch, not folded into the one above. mintIdentity
-  // failing means the network or the server is the problem; writeHumanCredential
-  // failing means the local disk or identities.json is the problem, and Task 3
-  // made it throw specifically so this call site could tell those apart instead
-  // of blaming the network for a corrupt file. Only `.message` is interpolated
-  // below -- never the error object itself -- since `minted` (in scope here) is
-  // the one place in this function that actually holds the live credential.
   try {
     writeHumanCredential(deps.identityFilePath, deps.apiBaseUrl, {
       handle: minted.handle,
@@ -50,9 +43,8 @@ export async function runLogin(deps: LoginDeps, options: { force: boolean }): Pr
     return 1;
   }
 
-  // The handle, and only the handle. The credential is already on disk at
-  // 0600; printing it would put it in scrollback and in any screen
-  // recording of this terminal.
+  // Only the handle is logged; the credential is already on disk at 0600 and
+  // printing it would leak it into scrollback or a screen recording.
   deps.write(`Logged in as ${name} (${minted.handle}).`);
   return 0;
 }

@@ -65,12 +65,9 @@ test("broadcast mention always pokes", () => {
   assert.equal(derived.shouldPoke, true);
 });
 
-// Regression guard: summary/details are nullable on MessageRecord, and
-// interpolating a null straight into a template literal stringifies it to
-// the literal text "null" -- landing inside the exact string
-// parseExplicitMentions scans for an @mention. Asserted directly on the
-// scanned text itself (not inferred through mention-matching, which a regex
-// requiring a leading "@" cannot actually distinguish either way).
+// Regression guard: a null summary/details interpolated into a template
+// literal stringifies to the literal text "null", landing inside the exact
+// string parseExplicitMentions scans for an @mention.
 test("a null summary/details never leaks the literal string \"null\" into the mention scan", () => {
   const text = buildMentionScanText({
     id: "message-1",

@@ -4,13 +4,9 @@ import type { DiagnosticEvent, Diagnostics } from "./diagnostics.js";
 
 const OPTIONS = { apiBaseUrl: "http://127.0.0.1:8060", handle: "h-1", token: "grt_abc" };
 
-// The two params are unused by the implementation (every test's own
-// assertions read them back out of `spy.mock.calls` instead), but their
-// presence in the signature is what matters here: an implementation
-// declared with no parameters infers `spy.mock.calls[N]` as the empty
-// tuple `[]`, which makes every `spy.mock.calls[0][1]`/destructuring cast
-// below a compile error (indexing past an empty tuple, or casting `[]` to
-// a populated one) the moment tests are typechecked instead of merely run.
+// The two params are unused by the implementation, but their presence in the
+// signature matters: without them, `spy.mock.calls[N]` infers as the empty
+// tuple `[]`, making every destructuring cast below a compile error.
 function mockFetch(status: number, body: unknown) {
   const spy = vi.fn(async (_url?: string, _init?: RequestInit) => new Response(JSON.stringify(body), {
     status,
@@ -22,8 +18,6 @@ function mockFetch(status: number, body: unknown) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-// A minimal Diagnostics double, matching the pattern socket.test.ts uses for
-// the same interface -- records what was logged instead of touching disk.
 function fakeDiagnostics(): { diagnostics: Diagnostics; events: DiagnosticEvent[] } {
   const events: DiagnosticEvent[] = [];
   return {
@@ -87,11 +81,9 @@ test("raises ApiError carrying status and detail on 422", async () => {
     .rejects.toMatchObject({ status: 422, detail: "A handoff cannot be sent to @all or @here. Name one agent." });
 });
 
-// The 409 for a decided thread carries a structured detail (see
-// src/agent_collab/main.py:717-721: `detail={"message": ..., "decision_message_id": ...}`),
-// not a string. A caller resolving "you tried to reply on a decided thread"
-// into "here's the decision message" needs decision_message_id to survive
-// as a real field, not get flattened into a string anywhere along the way.
+// A caller resolving "you tried to reply on a decided thread" into "here's
+// the decision message" needs decision_message_id to survive as a real
+// field, not get flattened into a string.
 test("raises ApiError on 409 for a decided thread, preserving the structured detail", async () => {
   mockFetch(409, { detail: { message: "Thread is decided.", decision_message_id: "m-3" } });
   await expect(postMessage(OPTIONS, "t-1", { details: "late", intent: "fyi" }))
@@ -118,11 +110,8 @@ test("does not log anything to diagnostics on a 2xx response", async () => {
   expect(events).toHaveLength(0);
 });
 
-// mintIdentity has no ApiOptions to carry a diagnostics sink (it is
-// deliberately unauthenticated), but the Interfaces contract still says
-// "every non-2xx logs api.error" -- so it takes its own optional diagnostics
-// parameter. The log must never carry the response body: on a *successful*
-// mint that body is the freshly issued bearer credential.
+// mintIdentity is deliberately unauthenticated and has no ApiOptions to
+// carry a diagnostics sink, so it takes its own optional parameter instead.
 test("mint logs api.error on a non-2xx response, without the credential-bearing body", async () => {
   mockFetch(409, { detail: "Display name already taken." });
   const { diagnostics, events } = fakeDiagnostics();

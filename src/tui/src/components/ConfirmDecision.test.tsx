@@ -25,30 +25,15 @@ function baseProps() {
   };
 }
 
-// Same rationale as Composer.test.tsx/ThreadOverlay.test.tsx's own `press`
-// helper: a real keypress arrives as its own event-loop turn. Escape is the
-// one key this doesn't cover -- see the comment on the Escape tests below.
 async function press(stdin: { write(data: string): void }, data: string): Promise<void> {
   stdin.write(data);
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// Fix round 1: replaces a bare `setTimeout(resolve, 50)`, which the plan's
-// own constraint rules out ("tests must not use duration-based waits; use
-// the zero-delay tick pattern"). A single zero-delay tick (the `press`
-// helper above) is not enough here specifically for Escape: Ink schedules a
-// REAL `setTimeout(..., 20)` (pendingInputFlushDelayMilliseconds,
-// node_modules/ink/build/components/App.js:45/173) to disambiguate a lone
-// ESC byte from the start of an arrow-key sequence, and that timer's
-// callback cannot fire until 20 actual milliseconds have elapsed -- no
-// number of same-instant microtask/macrotask ticks substitutes for real
-// time passing. This does not assert or depend on any particular duration
-// (there is no "must take at least Xms" anywhere in it); it just returns
-// control to the event loop repeatedly, the same zero-delay mechanism
-// `press` already uses, enough times that Ink's own 20ms timer -- whatever
-// it actually needs -- has long since had the chance to fire before the
-// negative assertion after it runs. The margin (40 ticks) is generous on
-// purpose, not tuned to a measured minimum.
+// A single zero-delay tick is not enough for Escape: Ink schedules a real
+// ~20ms timer to disambiguate a lone ESC byte from an arrow-key sequence, and
+// that can't fire on a same-instant tick. This repeats the zero-delay tick
+// enough times (40, a generous margin) for that timer to have fired first.
 async function settleEventLoop(ticks = 40): Promise<void> {
   for (let tick = 0; tick < ticks; tick += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -62,8 +47,6 @@ test(`renders "decide with <name>: \\"<first line>\\"? y/n" for the quoted messa
   expect(lastFrame() ?? "").toContain('decide with Wren: "ship the fix"? y/n');
 });
 
-// The brief's own assertion: firstLine (not a second truncation rule) is
-// what keeps a multi-line message to one line here.
 test("a multi-line message is quoted as a single line via firstLine", () => {
   const { lastFrame } = render(
     <ConfirmDecision
@@ -104,11 +87,8 @@ test("n calls onCancel, not onConfirm", async () => {
   expect(onConfirm).not.toHaveBeenCalled();
 });
 
-// Escape waits on Ink's own ~20ms escape-disambiguation timer
-// (parse-keypress.js's pendingInputFlushDelayMilliseconds) before it flushes
-// as a literal Escape rather than the start of an arrow-key sequence -- the
-// same reason Composer.test.tsx/ThreadOverlay.test.tsx use `vi.waitFor`
-// rather than the zero-delay `press` tick for this one key.
+// Escape waits on Ink's own ~20ms disambiguation timer before flushing, so
+// this uses `vi.waitFor` rather than the zero-delay `press` tick.
 test("Escape calls onCancel", async () => {
   const onCancel = vi.fn();
   const { stdin } = render(
@@ -118,11 +98,6 @@ test("Escape calls onCancel", async () => {
   await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
 });
 
-// Requirement 2 from the task: an empty thread has nothing to decide with,
-// and Ctrl-R must never reach the server for it. This component is the one
-// place that renders that case -- proving 'y' is inert here is what proves
-// decideWithLatest can never be called for it, since RoomView's only path
-// to onConfirm is this component's own 'y' handler.
 test("with no message, shows 'nothing to decide with' and 'y' never calls onConfirm", async () => {
   const onConfirm = vi.fn();
   const { lastFrame, stdin } = render(
@@ -142,9 +117,6 @@ test("with no message, Escape still calls onCancel", async () => {
   await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
 });
 
-// The "busy locks everything" rule Composer.tsx already applies to itself:
-// there is no abort on the decide POST in flight, so every key is swallowed
-// until it settles.
 test("while busy, y and n are swallowed", async () => {
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
@@ -158,10 +130,6 @@ test("while busy, y and n are swallowed", async () => {
   expect(onCancel).not.toHaveBeenCalled();
 });
 
-// Fix round 1: uses settleEventLoop (see its own comment above) instead of
-// a bare wall-clock sleep -- same intent as Composer.test.tsx's own "busy
-// also swallows Escape" (there is no other observable side effect while
-// busy to wait on instead), but without a hardcoded duration.
 test("while busy, Escape is also swallowed", async () => {
   const onCancel = vi.fn();
   const { stdin } = render(
@@ -172,10 +140,6 @@ test("while busy, Escape is also swallowed", async () => {
   expect(onCancel).not.toHaveBeenCalled();
 });
 
-// Requirement 5: a failing decide must surface. This component's own half
-// of that contract is just rendering whatever `error` it is handed, next to
-// the same y/n prompt it failed against -- room.ts/App.tsx own the other
-// half (leaving state.modal alone on failure so this stays mounted).
 test("renders a passed error, and the prompt is still there to retry or cancel", () => {
   const { lastFrame } = render(
     <ConfirmDecision message={message()} {...baseProps()} error="Thread is already decided." />
@@ -185,10 +149,8 @@ test("renders a passed error, and the prompt is still there to retry or cancel",
   expect(frame).toContain("decide with Wren:");
 });
 
-// Not from the brief -- following ThreadOverlay.test.tsx/Composer.test.tsx's
-// own precedent: ink-testing-library's `render` hardcodes a 100-column fake
-// stdout, so a width-constrained assertion has to go through Ink's own
-// `render()` against a stdout that actually reports the width in question.
+// ink-testing-library's `render` hardcodes a 100-column fake stdout, so a
+// width-constrained assertion goes through Ink's own `render()` instead.
 function stripAnsi(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\x1B\[[0-9;]*[A-Za-z]/g, "");

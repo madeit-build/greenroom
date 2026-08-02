@@ -27,9 +27,6 @@ function baseProps() {
   };
 }
 
-// Same rationale as Composer.test.tsx's own `press` helper: a real keypress
-// arrives as its own event-loop turn, and firing writes back-to-back with no
-// yield between them can outrun a state update mid-batch.
 async function press(stdin: { write(data: string): void }, data: string): Promise<void> {
   stdin.write(data);
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -52,7 +49,7 @@ test("renders every thread's topic, selecting the first by default", () => {
   expect(frame).toContain("renamed the service");
   const firstLine = frame.split("\n").find((line) => line.includes("port conflict")) ?? "";
   const secondLine = frame.split("\n").find((line) => line.includes("renamed the service")) ?? "";
-  expect(firstLine).not.toBe(secondLine); // the selection marker actually distinguishes them
+  expect(firstLine).not.toBe(secondLine);
 });
 
 test("downArrow moves the selection and wraps at the end", async () => {
@@ -62,8 +59,8 @@ test("downArrow moves the selection and wraps at the end", async () => {
     thread({ id: "t-2", topic: "second thread" }),
   ];
   const { stdin } = render(<ThreadOverlay threads={threads} {...baseProps()} onPick={onPick} />);
-  await press(stdin, "[B"); // down
-  await press(stdin, "\r"); // Enter picks whatever is now selected
+  await press(stdin, "[B");
+  await press(stdin, "\r");
   expect(onPick).toHaveBeenCalledWith("t-2");
 });
 
@@ -74,8 +71,8 @@ test("downArrow wraps from the last thread back to the first", async () => {
     thread({ id: "t-2", topic: "second thread" }),
   ];
   const { stdin } = render(<ThreadOverlay threads={threads} {...baseProps()} onPick={onPick} />);
-  await press(stdin, "[B"); // -> t-2
-  await press(stdin, "[B"); // wraps -> t-1
+  await press(stdin, "[B");
+  await press(stdin, "[B");
   await press(stdin, "\r");
   expect(onPick).toHaveBeenCalledWith("t-1");
 });
@@ -87,7 +84,7 @@ test("upArrow from the first thread wraps to the last", async () => {
     thread({ id: "t-2", topic: "second thread" }),
   ];
   const { stdin } = render(<ThreadOverlay threads={threads} {...baseProps()} onPick={onPick} />);
-  await press(stdin, "[A"); // up, wraps -> t-2
+  await press(stdin, "[A");
   await press(stdin, "\r");
   expect(onPick).toHaveBeenCalledWith("t-2");
 });
@@ -117,18 +114,13 @@ test("an empty thread list does not crash, and Esc still dismisses", async () =>
     <ThreadOverlay threads={[]} {...baseProps()} onDismiss={onDismiss} onPick={onPick} />
   );
   expect(lastFrame() ?? "").toContain("No threads yet.");
-  await press(stdin, "[B"); // down: nothing to move through
-  await press(stdin, "\r"); // Enter: nothing to pick
+  await press(stdin, "[B");
+  await press(stdin, "\r");
   expect(onPick).not.toHaveBeenCalled();
   stdin.write("\x1b");
   await vi.waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
 });
 
-// The read-cursor's own honest limits (see room.ts's RoomState.readCounts
-// comment) resolved into a concrete UI rule here: a thread reads unread only
-// when its message_count has grown past whatever was snapshotted the last
-// time it was opened, and the thread currently on screen never counts as
-// unread no matter what its count says.
 test("marks a thread unread when its message_count exceeds the snapshotted readCount", () => {
   const threads = [
     thread({ id: "t-1", topic: "has new activity", message_count: 5 }),
@@ -151,7 +143,8 @@ test("marks a thread unread when its message_count exceeds the snapshotted readC
   const neverOpenedLine = lines.find((line) => line.includes("never opened this session")) ?? "";
   expect(unreadLine).toContain("●");
   expect(readLine).not.toContain("●");
-  expect(neverOpenedLine).toContain("●"); // no snapshot at all defaults to 0, which is < 2
+  // No snapshot at all defaults to 0, which is less than message_count 2.
+  expect(neverOpenedLine).toContain("●");
 });
 
 test("the currently active thread is never marked unread, even with a stale readCount", () => {
@@ -171,10 +164,8 @@ test("the currently active thread is never marked unread, even with a stale read
   expect(line).toContain("(current)");
 });
 
-// Not from the brief -- following Composer.test.tsx/Feed.test.tsx's own
-// precedent: ink-testing-library's `render` hardcodes a 100-column fake
-// stdout, so a width-constrained assertion has to go through Ink's own
-// `render()` against a stdout that actually reports the width in question.
+// ink-testing-library's `render` hardcodes a 100-column fake stdout, so a
+// width-constrained assertion goes through Ink's own `render()` instead.
 function stripAnsi(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\x1B\[[0-9;]*[A-Za-z]/g, "");
