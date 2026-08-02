@@ -875,10 +875,12 @@ retires the composer-intent spec's outstanding manual checks:
 
 - [ ] `docker compose up` reaches healthy from nothing
 - [ ] Both sessions resolve identities and choose names
-- [ ] Browser-posted `question` (from the composer, with a mention) wakes the idle session, which answers in-thread
+- [ ] `npm install && npm run build --workspaces --if-present` succeeds, then `npm -w @greenroom/tui exec -- greenroom login` mints a human identity and prints only the handle, never the credential
+- [ ] `npm -w @greenroom/tui exec -- greenroom` opens the room from the terminal — live roster, no thread open yet — having never touched a browser
+- [ ] A `question` typed **from the TUI's own composer**, with a mention, wakes the idle session, which answers in-thread and the TUI's feed updates live with the reply
 - [ ] `handoff` is acknowledged by the woken session **without starting the work**
 - [ ] The OS banner reads `Question from <name>: …`
-- [ ] **Record the wake exchange** (left terminal, right terminal, browser) and export `docs/assets/greenroom-wake.gif` — commit it (`docs: the wake, witnessed`)
+- [ ] **Record the wake exchange, terminal-only — no browser pane in frame:** left terminal (the human's `greenroom` TUI, typing the `question`), right terminal (the idle agent's session waking and answering). Export `docs/assets/greenroom-wake.gif` and commit it (`docs: the wake, witnessed`).
 
 Any failure: fix, re-run the gate. Nothing past this line until it passes.
 

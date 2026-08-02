@@ -73,21 +73,45 @@ jobs:
       - name: Test
         run: npm test
 
-  bridge-daemon:
-    name: Bridge Daemon Checks
+  # greenroom-client, tui, and bridge-daemon share one job: all three are
+  # members of the root npm workspace (package.json's own `workspaces`
+  # array), and bridge-daemon now depends on `@greenroom/client` (Task 6) --
+  # a package that exists only as a workspace symlink, never published to a
+  # registry. `npm ci` run standalone inside src/bridge-daemon, against only
+  # that package's own leftover package-lock.json from before the
+  # extraction, cannot resolve it and fails with a registry 404 (verified:
+  # that is exactly what happens). The root install is what wires the
+  # symlink, so it has to run at the repo root, once, for all three.
+  workspace-packages:
+    name: Client / TUI / Bridge Daemon Checks
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: src/bridge-daemon
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: src/bridge-daemon/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
-      - name: Build
-        run: npm run build
-      - name: Test
-        run: npm test
+      # Each package's own `typecheck` script is `tsc -p tsconfig.json
+      # --noEmit` against that package's real, non-empty `include` -- never
+      # a bare `tsc --noEmit` at a root with no tsconfig of its own, which
+      # would check zero files and exit 0 having verified nothing (the
+      # frontend's own tsconfig.json is exactly that trap: `files: []` plus
+      # project references, which is why ITS job below builds instead).
+      - name: Typecheck @greenroom/client
+        run: npm run typecheck -w @greenroom/client
+      - name: Typecheck @greenroom/tui
+        run: npm run typecheck -w @greenroom/tui
+      - name: Build @greenroom/client
+        run: npm run build -w @greenroom/client
+      - name: Build @greenroom/tui
+        run: npm run build -w @greenroom/tui
+      - name: Build bridge-daemon
+        run: npm run build -w src/bridge-daemon
+      - name: Test @greenroom/client
+        run: npm test -w @greenroom/client
+      - name: Test @greenroom/tui
+        run: npm test -w @greenroom/tui
+      - name: Test bridge-daemon
+        run: npm test -w src/bridge-daemon

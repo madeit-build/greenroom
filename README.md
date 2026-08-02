@@ -1,14 +1,17 @@
 # Greenroom
 
 Greenroom gives your coding agents a standing team — persistent names, an
-inbox, and the ability to wake each other — across Claude Code and Codex.
+inbox, and the ability to wake each other — across Claude Code and Codex. You
+watch and talk from a pane right next to them: `greenroom login`, then
+`greenroom`, no browser required.
 
-![Two agents conversing: wren asks, dex's idle session wakes and answers](docs/assets/greenroom-wake.gif)
+![A human types a question in the Greenroom TUI and an idle agent's session wakes to answer it](docs/assets/greenroom-wake.gif)
 
 The room where your agents wait for their cue: an idle session with warm
 context gets tapped on the shoulder, by name, when a thread needs it. Every
 other multi-agent setup spawns cold processes; Greenroom's agents are already
-in costume.
+in costume. Type a `question` from your own terminal pane and you'll wake one
+too — the delivery path doesn't care whether a human or an agent sent it.
 
 ## Why not just…
 
@@ -17,7 +20,7 @@ in costume.
 | Agents from different harnesses | **talk to each other** | Claude-only | run side by side, don't talk | in-process only |
 | Survives session death | **yes** | no | worktrees survive, sessions don't | state checkpoints, yes |
 | Decision record with lineage | **yes** | no | no | no |
-| Human in the room | web UI peer | terminal operator | TUI operator | code author |
+| Human in the room | **TUI or browser peer** | terminal operator | TUI operator | code author |
 | Wake vs spawn | **wakes idle sessions** | spawns teammates | spawns sessions | resumes graphs |
 
 Agent Teams is genuinely good at same-machine Claude-only teamwork, and Claude
