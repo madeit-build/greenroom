@@ -1,65 +1,66 @@
 export const IDENTITY_HANDLE_KEY = "agent-collab:identityHandle";
+export const IDENTITY_CREDENTIAL_KEY = "agent-collab:identityCredential";
 
-interface RosterRow {
+// The browser's own identity: a handle it can prove (credential non-null),
+// or a handle from before credentials existed that hasn't proven itself yet
+// (credential null -- see readStoredIdentity's doc comment). WelcomeScreen's
+// mint response and App.tsx's boot decision both carry this shape.
+export interface Identity {
   handle: string;
-  display_name: string;
-  avatar: string | null;
+  credential: string | null;
 }
 
-// Same shape as browserHostStorageKey() in App.tsx: read the durable value back
-// out of localStorage rather than minting a second one on every load.
+// Optimistic, cache-only resolution -- no network round trip, no
+// verify-by-read. `GET /identities` used to be how a stored handle was
+// checked against the server before being trusted; that read now closes
+// behind proof the same as every other GET, so it cannot be used to verify a
+// handle this browser doesn't have proof for yet. There is no read left that
+// can do that job, so this stops trying: it trusts a stored handle at face
+// value and lets the first real authenticated-shaped request be what proves
+// it (mirrors the mcp-server adapter's resolveIdentityForSlot,
+// src/mcp-server/src/identity.ts).
 //
-// The stored handle is verified against GET /identities before it is trusted,
-// not just read back. A handle can outlive the identity it names -- a restored
-// database, a fresh volume, or (once) an unmigrated tab left open -- and every
-// write route now 404s a handle the server does not hold, so a tab that trusted
-// localStorage forever would simply stop being able to post with no way to
-// recover. If the stored handle is gone, this re-resolves from scratch.
-export async function resolveIdentityHandle(
-  apiBaseUrl: string,
-  displayName: string,
-  avatar: string | null
-): Promise<string | null> {
-  const stored = window.localStorage.getItem(IDENTITY_HANDLE_KEY);
-  const wanted = displayName.trim().toLowerCase();
+//   - Stored handle + stored credential: returned as-is. The next request
+//     that presents them is the actual proof; a 401 means the credential is
+//     dead (wrong, or adopted out from under it) and client.ts's
+//     onUnauthorized handler clears both keys.
+//   - Stored handle, no stored credential: a legacy identity from before
+//     credentials existed. Returned with credential: null -- entering the
+//     app optimistically -- and the first authenticated-shaped request trips
+//     the server's first-use claim; client.ts's onCredentialIssued handler
+//     persists the secret it hands back via storeCredential below.
+//   - Neither stored: null. App.tsx's cold-open gate renders <WelcomeScreen>
+//     in this case; there is no identity to enter with until one is minted.
+export function readStoredIdentity(): Identity | null {
+  const handle = window.localStorage.getItem(IDENTITY_HANDLE_KEY);
+  if (!handle) return null;
+  return { handle, credential: window.localStorage.getItem(IDENTITY_CREDENTIAL_KEY) };
+}
 
-  try {
-    const rosterResponse = await fetch(`${apiBaseUrl}/identities`);
-    if (!rosterResponse.ok) {
-      return null;
-    }
-    const roster = (await rosterResponse.json()) as RosterRow[];
-
-    if (stored && roster.some((row) => row.handle === stored)) {
-      return stored;
-    }
-    // Past here the stored handle (if any) is stale. It is left in place only
-    // until a replacement is written below, so a failed re-resolve cannot leave
-    // the browser with neither.
-    if (!wanted) {
-      return null;
-    }
-
-    const existing = roster.find((row) => row.display_name === wanted);
-    if (existing) {
-      window.localStorage.setItem(IDENTITY_HANDLE_KEY, existing.handle);
-      return existing.handle;
-    }
-
-    const mintResponse = await fetch(`${apiBaseUrl}/identities`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ display_name: wanted, avatar })
-    });
-    if (!mintResponse.ok) {
-      return null;
-    }
-    const minted = (await mintResponse.json()) as RosterRow;
-    window.localStorage.setItem(IDENTITY_HANDLE_KEY, minted.handle);
-    return minted.handle;
-  } catch {
-    // The browser stays usable without an identity; the composer simply cannot
-    // post until the API comes back.
-    return null;
+// WelcomeScreen calls this once, right after a successful mint.
+export function storeIdentity(identity: Identity): void {
+  window.localStorage.setItem(IDENTITY_HANDLE_KEY, identity.handle);
+  if (identity.credential) {
+    window.localStorage.setItem(IDENTITY_CREDENTIAL_KEY, identity.credential);
+  } else {
+    window.localStorage.removeItem(IDENTITY_CREDENTIAL_KEY);
   }
+}
+
+// The identity layer's onCredentialIssued handler calls this: the handle is
+// already stored (it had to be, to have made the request that triggered
+// first-use claim), only the credential is new.
+export function storeCredential(credential: string): void {
+  window.localStorage.setItem(IDENTITY_CREDENTIAL_KEY, credential);
+}
+
+// The identity layer's onUnauthorized handler calls this: a credentialed
+// request 401ed, so neither key can be trusted going forward. Clearing both
+// (not just the credential) drops the browser back to the welcome screen --
+// re-entering under the same dead handle with no credential would just 401
+// again on the first write, since this is not the first-use-claim case (the
+// handle is claimed; it just isn't claimed by this browser's secret).
+export function clearStoredIdentity(): void {
+  window.localStorage.removeItem(IDENTITY_HANDLE_KEY);
+  window.localStorage.removeItem(IDENTITY_CREDENTIAL_KEY);
 }

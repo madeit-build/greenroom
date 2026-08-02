@@ -22,7 +22,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       inputSchema: {}
     },
     async () => {
-      const contracts = await apiFetch<HostContractRecord[]>("/host-contracts");
+      const contracts = await apiFetch<HostContractRecord[]>("/host-contracts", { headers: authHeaders() });
       return {
         content: [{ type: "text", text: JSON.stringify(contracts) }],
         structuredContent: { contracts }
@@ -41,7 +41,9 @@ export function registerHostDeliveryTools(server: McpServer): void {
       }
     },
     async ({ hostType }) => {
-      const contract = await apiFetch<HostContractRecord>(`/host-contracts/${encodeURIComponent(hostType)}`);
+      const contract = await apiFetch<HostContractRecord>(`/host-contracts/${encodeURIComponent(hostType)}`, {
+        headers: authHeaders()
+      });
       return {
         content: [{ type: "text", text: JSON.stringify(contract) }],
         structuredContent: contract
@@ -63,7 +65,7 @@ export function registerHostDeliveryTools(server: McpServer): void {
       // `/hosts` takes no query string: scoping to one agent is the
       // `/identities/{handle}/hosts` route, not a filter parameter.
       const path = agentName ? `/identities/${encodeURIComponent(agentName)}/hosts` : "/hosts";
-      const hosts = await apiFetch<HostRegistrationRecord[]>(path);
+      const hosts = await apiFetch<HostRegistrationRecord[]>(path, { headers: authHeaders() });
       return {
         content: [{ type: "text", text: JSON.stringify(hosts) }],
         structuredContent: { hosts }

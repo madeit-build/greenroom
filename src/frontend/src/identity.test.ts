@@ -1,95 +1,98 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { IDENTITY_HANDLE_KEY, resolveIdentityHandle } from "./identity";
+import { beforeEach, describe, expect, test } from "vitest";
+import {
+  IDENTITY_CREDENTIAL_KEY,
+  IDENTITY_HANDLE_KEY,
+  clearStoredIdentity,
+  readStoredIdentity,
+  storeCredential,
+  storeIdentity,
+} from "./identity";
 
-const API = "http://127.0.0.1:8060";
+// resolveIdentityHandle (GET /identities to verify a stored handle) is gone:
+// that read now closes behind proof the same as every other GET, so it
+// cannot verify a handle this browser doesn't have proof for yet. What
+// replaces it is optimistic, cache-only resolution -- no network round trip
+// at all, mirroring the mcp-server adapter's resolveIdentityForSlot.
 
-function rosterOf(rows: Array<{ handle: string; display_name: string; avatar: string | null }>) {
-  return { ok: true, json: async () => rows };
-}
+describe("readStoredIdentity", () => {
+  beforeEach(() => window.localStorage.clear());
 
-describe("resolveIdentityHandle", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-    vi.restoreAllMocks();
+  test("returns null when neither key is stored", () => {
+    expect(readStoredIdentity()).toBeNull();
   });
 
-  it("keeps a stored handle the server still knows", async () => {
+  test("returns the handle with a null credential when only the handle is stored (the upgrade case)", () => {
     window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_1111111111111111");
-    const fetchMock = vi.fn().mockResolvedValue(
-      rosterOf([{ handle: "agt_1111111111111111", display_name: "wren", avatar: "🪡" }])
-    );
-    vi.stubGlobal("fetch", fetchMock);
 
-    expect(await resolveIdentityHandle(API, "wren", "🪡")).toBe("agt_1111111111111111");
-    // Verified, not re-minted: one roster read and nothing else.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(readStoredIdentity()).toEqual({ handle: "agt_1111111111111111", credential: null });
   });
 
-  it("re-resolves a stored handle the server has never heard of", async () => {
-    // The state every tab left open across the identity migration is in. Every
-    // write route 404s this handle, so trusting it forever would leave the tab
-    // unable to post with no way back.
-    window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_deadbeefdeadbeef");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
-      rosterOf([{ handle: "agt_2222222222222222", display_name: "wren", avatar: "🪡" }])
-    ));
-
-    const handle = await resolveIdentityHandle(API, "wren", "🪡");
-
-    expect(handle).toBe("agt_2222222222222222");
-    expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBe("agt_2222222222222222");
-  });
-
-  it("mints a replacement when the stale handle's name is free too", async () => {
-    window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_deadbeefdeadbeef");
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(rosterOf([]))
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ handle: "agt_3333333333333333", display_name: "wren", avatar: "🪡" })
-      }));
-
-    expect(await resolveIdentityHandle(API, "wren", "🪡")).toBe("agt_3333333333333333");
-    expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBe("agt_3333333333333333");
-  });
-
-  it("reuses an identity that already holds the name", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
-      rosterOf([{ handle: "agt_2222222222222222", display_name: "wren", avatar: "🪡" }])
-    ));
-
-    const handle = await resolveIdentityHandle(API, "wren", "🪡");
-
-    expect(handle).toBe("agt_2222222222222222");
-    expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBe("agt_2222222222222222");
-  });
-
-  it("mints one when the name is free", async () => {
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(rosterOf([]))
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ handle: "agt_3333333333333333", display_name: "wren", avatar: "🪡" })
-      }));
-
-    const handle = await resolveIdentityHandle(API, "wren", "🪡");
-
-    expect(handle).toBe("agt_3333333333333333");
-    expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBe("agt_3333333333333333");
-  });
-
-  it("returns null rather than throwing when the server is unreachable", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
-
-    expect(await resolveIdentityHandle(API, "wren", "🪡")).toBeNull();
-  });
-
-  it("leaves a stored handle in place when the roster cannot be read", async () => {
-    // An unreachable server is not evidence that the handle is gone.
+  test("returns both when both are stored", () => {
     window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_1111111111111111");
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+    window.localStorage.setItem(IDENTITY_CREDENTIAL_KEY, "grt_abc");
 
-    expect(await resolveIdentityHandle(API, "wren", "🪡")).toBeNull();
+    expect(readStoredIdentity()).toEqual({ handle: "agt_1111111111111111", credential: "grt_abc" });
+  });
+
+  test("never makes a network request", () => {
+    let called = false;
+    const originalFetch = window.fetch;
+    window.fetch = (() => {
+      called = true;
+      throw new Error("readStoredIdentity must not fetch");
+    }) as typeof window.fetch;
+    window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_1111111111111111");
+
+    try {
+      const result = readStoredIdentity();
+      expect(result).toEqual({ handle: "agt_1111111111111111", credential: null });
+      expect(called).toBe(false);
+    } finally {
+      window.fetch = originalFetch;
+    }
+  });
+});
+
+describe("storeIdentity", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  test("writes both keys", () => {
+    storeIdentity({ handle: "agt_1111111111111111", credential: "grt_abc" });
+
     expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBe("agt_1111111111111111");
+    expect(window.localStorage.getItem(IDENTITY_CREDENTIAL_KEY)).toBe("grt_abc");
+  });
+
+  test("clears any stale credential when storing an identity minted without one", () => {
+    window.localStorage.setItem(IDENTITY_CREDENTIAL_KEY, "grt_stale");
+
+    storeIdentity({ handle: "agt_2222222222222222", credential: null });
+
+    expect(window.localStorage.getItem(IDENTITY_CREDENTIAL_KEY)).toBeNull();
+  });
+});
+
+describe("storeCredential", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  test("persists just the credential, leaving a previously-stored handle alone", () => {
+    window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_1111111111111111");
+
+    storeCredential("grt_issued");
+
+    expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBe("agt_1111111111111111");
+    expect(window.localStorage.getItem(IDENTITY_CREDENTIAL_KEY)).toBe("grt_issued");
+  });
+});
+
+describe("clearStoredIdentity", () => {
+  test("removes both keys", () => {
+    window.localStorage.setItem(IDENTITY_HANDLE_KEY, "agt_1111111111111111");
+    window.localStorage.setItem(IDENTITY_CREDENTIAL_KEY, "grt_abc");
+
+    clearStoredIdentity();
+
+    expect(window.localStorage.getItem(IDENTITY_HANDLE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(IDENTITY_CREDENTIAL_KEY)).toBeNull();
   });
 });

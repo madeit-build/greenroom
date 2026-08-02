@@ -37,7 +37,9 @@ export function registerResources(server: McpServer): void {
       mimeType: "application/json"
     },
     async (uri, { threadId }) => {
-      const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(firstTemplateParam(threadId))}`);
+      const detail = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(firstTemplateParam(threadId))}`, {
+        headers: authHeaders()
+      });
       return {
         contents: [
           {
@@ -59,7 +61,7 @@ export function registerResources(server: McpServer): void {
       mimeType: "application/json"
     },
     async (uri) => {
-      const hosts = await apiFetch<HostRegistrationRecord[]>("/hosts");
+      const hosts = await apiFetch<HostRegistrationRecord[]>("/hosts", { headers: authHeaders() });
       return {
         contents: [
           {
@@ -107,7 +109,7 @@ export function registerResources(server: McpServer): void {
       mimeType: "application/json"
     },
     async (uri) => {
-      const presence = await apiFetch<PresenceRecord[]>("/presence");
+      const presence = await apiFetch<PresenceRecord[]>("/presence", { headers: authHeaders() });
       return {
         contents: [
           {

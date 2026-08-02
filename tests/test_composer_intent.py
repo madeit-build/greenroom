@@ -9,6 +9,7 @@ from agent_collab.main import app
 from agent_collab.models import HostHeartbeatRequest, MessageCreateRequest, ThreadCreateRequest
 from agent_collab.store import CollaborationStore
 from agent_collab.summaries import SUMMARY_MAX_LENGTH, derive_delivery_summary, first_line
+from tests.conftest import mint_with_secret
 
 
 def build_store(tmp_path: Path) -> CollaborationStore:
@@ -334,7 +335,7 @@ def test_the_delivery_carries_the_derived_summary_and_the_message_does_not(tmp_p
 
 def test_a_handoff_to_a_broadcast_is_rejected(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    identity = store.mint_identity(display_name="wren", avatar="X")
+    identity, headers = mint_with_secret(store, display_name="wren")
     thread = store.create_thread(
         ThreadCreateRequest(topic="Ship it", summary="S"), created_by="wren"
     )
@@ -343,7 +344,7 @@ def test_a_handoff_to_a_broadcast_is_rejected(tmp_path: Path) -> None:
         response = client.post(
             f"/threads/{thread.id}/messages",
             json={"details": "@all please take this", "intent": "handoff"},
-            headers={"X-Identity-Handle": identity.handle},
+            headers=headers,
         )
 
     assert response.status_code == 422
@@ -352,7 +353,7 @@ def test_a_handoff_to_a_broadcast_is_rejected(tmp_path: Path) -> None:
 
 def test_a_question_to_a_broadcast_is_allowed(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    identity = store.mint_identity(display_name="wren", avatar="X")
+    identity, headers = mint_with_secret(store, display_name="wren")
     thread = store.create_thread(
         ThreadCreateRequest(topic="Ship it", summary="S"), created_by="wren"
     )
@@ -361,7 +362,7 @@ def test_a_question_to_a_broadcast_is_allowed(tmp_path: Path) -> None:
         response = client.post(
             f"/threads/{thread.id}/messages",
             json={"details": "@all anyone know?", "intent": "question"},
-            headers={"X-Identity-Handle": identity.handle},
+            headers=headers,
         )
 
     assert response.status_code == 200
@@ -369,7 +370,7 @@ def test_a_question_to_a_broadcast_is_allowed(tmp_path: Path) -> None:
 
 def test_a_handoff_to_one_agent_is_allowed(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    identity = store.mint_identity(display_name="wren", avatar="X")
+    identity, headers = mint_with_secret(store, display_name="wren")
     store.mint_identity(display_name="dex", avatar="Y")
     thread = store.create_thread(
         ThreadCreateRequest(topic="Ship it", summary="S"), created_by="wren"
@@ -379,7 +380,7 @@ def test_a_handoff_to_one_agent_is_allowed(tmp_path: Path) -> None:
         response = client.post(
             f"/threads/{thread.id}/messages",
             json={"details": "@dex please take this", "intent": "handoff"},
-            headers={"X-Identity-Handle": identity.handle},
+            headers=headers,
         )
 
     assert response.status_code == 200
@@ -387,17 +388,18 @@ def test_a_handoff_to_one_agent_is_allowed(tmp_path: Path) -> None:
 
 def test_a_rejected_handoff_writes_no_message(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    identity = store.mint_identity(display_name="wren", avatar="X")
+    identity, headers = mint_with_secret(store, display_name="wren")
     thread = store.create_thread(
         ThreadCreateRequest(topic="Ship it", summary="S"), created_by="wren"
     )
     with patch.object(main_module, "store", store):
         client = TestClient(app)
-        client.post(
+        response = client.post(
             f"/threads/{thread.id}/messages",
             json={"details": "@all take this", "intent": "handoff"},
-            headers={"X-Identity-Handle": identity.handle},
+            headers=headers,
         )
+    assert response.status_code == 422
 
     listed = store.list_messages_after(thread.id)
     assert listed is not None
@@ -406,7 +408,7 @@ def test_a_rejected_handoff_writes_no_message(tmp_path: Path) -> None:
 
 def test_a_mention_delivery_carries_the_senders_display_name(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    wren = store.mint_identity(display_name="wren", avatar="X")
+    wren, wren_headers = mint_with_secret(store, display_name="wren")
     dex = store.mint_identity(display_name="dex", avatar="Y")
     thread = store.create_thread(
         ThreadCreateRequest(topic="Ship it", summary="S"), created_by="wren"
@@ -424,7 +426,7 @@ def test_a_mention_delivery_carries_the_senders_display_name(tmp_path: Path) -> 
         response = client.post(
             f"/threads/{thread.id}/messages",
             json={"details": "@dex can you look?", "intent": "question"},
-            headers={"X-Identity-Handle": wren.handle},
+            headers=wren_headers,
         )
     assert response.status_code == 200
 
@@ -435,7 +437,7 @@ def test_a_mention_delivery_carries_the_senders_display_name(tmp_path: Path) -> 
 
 def test_a_direct_notify_carries_the_callers_display_name(tmp_path: Path) -> None:
     store = build_store(tmp_path)
-    wren = store.mint_identity(display_name="wren", avatar="X")
+    wren, wren_headers = mint_with_secret(store, display_name="wren")
     dex = store.mint_identity(display_name="dex", avatar="Y")
     store.heartbeat_host_registration(
         agent_handle=dex.handle,
@@ -453,7 +455,7 @@ def test_a_direct_notify_carries_the_callers_display_name(tmp_path: Path) -> Non
                 "summary": "Take the release",
                 "required_capabilities": ["claim", "acknowledge"],
             },
-            headers={"X-Identity-Handle": wren.handle},
+            headers=wren_headers,
         )
     assert response.status_code == 200
 

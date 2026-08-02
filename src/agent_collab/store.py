@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Iterator, Protocol
 from uuid import uuid4
 
+from agent_collab import credentials
 from agent_collab.constants import (
     DELIVERY_STATUS_PENDING,
     HOST_STATUS_OFFLINE,
@@ -74,6 +75,23 @@ class DisplayNameTakenError(Exception):
 
 class IdentityIsLiveError(Exception):
     """An identity with a live host cannot be adopted."""
+
+
+class _MissingIdentitySentinel:
+    """Distinguishes 'no such identity' from 'identity exists, unclaimed'.
+
+    `get_identity_credential_hash_if_identity_exists` returns this sentinel,
+    `None`, or a digest -- three states, not two. Collapsing "no such
+    identity" into "unclaimed" would let a caller assert a handle that was
+    never minted and have first-use claim bind it into existence, which is
+    exactly the enumeration/forgery hole proof-of-identity exists to close.
+    """
+
+    def __repr__(self) -> str:  # pragma: no cover - debug aid only
+        return "MISSING_IDENTITY"
+
+
+_MISSING_IDENTITY = _MissingIdentitySentinel()
 
 
 class MigrationReport:
@@ -199,6 +217,19 @@ class CollaborationStoreProtocol(Protocol):
         avatar: str | None = None,
         provisional: bool = False,
     ) -> IdentityRecord: ...
+    def mint_identity_with_credential(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> tuple[IdentityRecord, str]: ...
+    def set_identity_credential_hash(self, handle: str, digest: str | None) -> None: ...
+    def get_identity_credential_hash(self, handle: str) -> str | None: ...
+    def get_identity_credential_hash_if_identity_exists(
+        self, handle: str
+    ) -> str | None | _MissingIdentitySentinel: ...
+    def claim_identity_credential(self, handle: str, digest: str) -> bool: ...
     def get_identity(
         self, handle: str, *, ttl_seconds: int | None = None
     ) -> IdentityRecord | None: ...
@@ -384,7 +415,8 @@ class CollaborationStore:
                     provisional INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     renamed_at TEXT,
-                    last_seen_slot TEXT
+                    last_seen_slot TEXT,
+                    credential_hash TEXT
                 );
 
                 -- This depends on nothing the migration does (only the table
@@ -595,6 +627,12 @@ class CollaborationStore:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
         if "sender_display_name" not in delivery_columns:
             connection.execute("ALTER TABLE agent_deliveries ADD COLUMN sender_display_name TEXT")
+        identity_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(identities)").fetchall()
+        }
+        if "credential_hash" not in identity_columns:
+            connection.execute("ALTER TABLE identities ADD COLUMN credential_hash TEXT")
         self._relax_message_summary_not_null(connection)
         self._migrate_to_identity_handles(connection)
 
@@ -2191,8 +2229,37 @@ class CollaborationStore:
         avatar: str | None = None,
         provisional: bool = False,
     ) -> IdentityRecord:
+        """Mint an identity, discarding the one-time secret.
+
+        The signature stays stable for the many test call sites that mint
+        without needing to prove anything. An identity minted this way still
+        gets a real (non-null) credential_hash -- credentials.issue() runs
+        either way, the secret is just thrown away instead of returned. That
+        means it is NOT claimed on first use like a legacy identity: the null-
+        hash branch in prove_identity never matches a row with a real hash, so
+        there is no secret left for anyone to present. Only rows with a null
+        hash -- legacy pre-credential rows, or test rows that null it out
+        explicitly -- take the first-use claim path.
+        """
+        record, _ = self.mint_identity_with_credential(
+            display_name=display_name, avatar=avatar, provisional=provisional
+        )
+        return record
+
+    def mint_identity_with_credential(
+        self,
+        *,
+        display_name: str | None = None,
+        avatar: str | None = None,
+        provisional: bool = False,
+    ) -> tuple[IdentityRecord, str]:
+        """Mint plus the one-time secret. The plain mint_identity() keeps its
+        signature for the many test call sites; it delegates here and drops
+        the secret. That row still gets a real credential_hash, so unlike a
+        legacy null-hash row it is not claimable on first use."""
         handle = new_handle()
         now = datetime.now(UTC).isoformat()
+        secret, digest = credentials.issue()
         with self._connect() as connection:
             # A provisional identity still needs a name, because it is live and
             # addressable from the moment it is minted. The proposal is drawn
@@ -2217,10 +2284,10 @@ class CollaborationStore:
                 connection.execute(
                     """
                     INSERT INTO identities
-                        (handle, display_name, avatar, provisional, created_at)
-                    VALUES (?, ?, ?, ?, ?)
+                        (handle, display_name, avatar, provisional, created_at, credential_hash)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now),
+                    (handle, name, normalize_avatar(avatar), 1 if provisional else 0, now, digest),
                 )
             except sqlite3.IntegrityError as error:
                 holder = connection.execute(
@@ -2232,7 +2299,45 @@ class CollaborationStore:
             row = connection.execute(
                 "SELECT * FROM identities WHERE handle = ?", (handle,)
             ).fetchone()
-        return self._row_to_identity(row)
+        return self._row_to_identity(row), secret
+
+    def set_identity_credential_hash(self, handle: str, digest: str | None) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE identities SET credential_hash = ? WHERE handle = ?", (digest, handle)
+            )
+
+    def get_identity_credential_hash(self, handle: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT credential_hash FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        return row["credential_hash"] if row is not None else None
+
+    def get_identity_credential_hash_if_identity_exists(
+        self, handle: str
+    ) -> str | None | _MissingIdentitySentinel:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT credential_hash FROM identities WHERE handle = ?", (handle,)
+            ).fetchone()
+        if row is None:
+            return _MISSING_IDENTITY
+        return row["credential_hash"]
+
+    def claim_identity_credential(self, handle: str, digest: str) -> bool:
+        """Atomic first-use claim. `WHERE credential_hash IS NULL` is the
+        entire race fix: a SELECT-then-UPDATE lets two concurrent callers
+        both observe "unclaimed" and both walk away believing they won, one
+        holding a secret the row no longer matches. This UPDATE can only ever
+        match a still-unclaimed row, so at most one caller's digest lands --
+        `rowcount` tells each caller whether it was the one."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE identities SET credential_hash = ? WHERE handle = ? AND credential_hash IS NULL",
+                (digest, handle),
+            )
+        return cursor.rowcount == 1
 
     @staticmethod
     def _live_handles(connection: sqlite3.Connection, ttl_seconds: int) -> set[str]:

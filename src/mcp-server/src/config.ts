@@ -5,16 +5,17 @@ export const API_BASE_URL = process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127
 // There is deliberately no AGENT_NAME or AGENT_AVATAR here. A name is not
 // configuration: the server proposes one, the agent chooses its own with
 // choose_identity, and the slot remembers the answer. Read currentIdentity()
-// instead.
-export const AGENT_TOKEN = process.env.AGENT_COLLAB_AUTH_TOKEN ?? "";
+// instead. Likewise no AGENT_TOKEN: identity now proves itself with a
+// per-identity credential (identity.ts's currentCredential()), not a shared
+// instance-wide secret. Read that instead.
 export const CURRENT_REPO = process.env.AGENT_COLLAB_MCP_CURRENT_REPO ?? null;
 export const CURRENT_BRANCH = process.env.AGENT_COLLAB_MCP_CURRENT_BRANCH ?? null;
 export const HEARTBEAT_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_HEARTBEAT_SECONDS ?? "30", 10);
 export const HOST_HEARTBEAT_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED", true);
 // hostId() and hostDisplayName() live in identity.ts, not here: both read the
 // resolved identity, and importing currentIdentity() into this file would
-// close an import cycle with identity.ts (which already imports AGENT_TOKEN
-// and API_BASE_URL from here). Do not move them back.
+// close an import cycle with identity.ts (which already imports API_BASE_URL
+// from here). Do not move them back.
 export const HOST_TYPE = process.env.AGENT_COLLAB_MCP_HOST_TYPE ?? "mcp-stdio";
 export const HOST_PRIORITY = Number.parseInt(process.env.AGENT_COLLAB_MCP_HOST_PRIORITY ?? "100", 10);
 // Defaults to false because claiming a delivery destroys it for every other

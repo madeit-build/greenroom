@@ -5,6 +5,8 @@ import { API_BASE_URL } from "./config.js";
 import { buildIdentityBrief, type IdentityBrief } from "./identity-brief.js";
 import { defaultIdentityFilePath } from "./identity-file.js";
 import {
+  acceptIssuedCredential,
+  currentCredential,
   currentIdentity,
   currentSlot,
   rememberSlotBinding,
@@ -25,7 +27,8 @@ export async function whoami(): Promise<IdentityBrief> {
     apiBaseUrl: API_BASE_URL,
     filePath: defaultIdentityFilePath(),
     slot: currentSlot(),
-    currentHandle: currentIdentity().handle
+    currentHandle: currentIdentity().handle,
+    credential: currentCredential()
   });
 }
 
@@ -44,6 +47,17 @@ export async function chooseIdentity(input: {
       body: JSON.stringify({ display_name: input.name, avatar: input.avatar ?? null })
     }
   );
+
+  // This is a raw fetch, not apiFetch, so it does not get apiFetch's
+  // unconditional issue-header capture for free. Claim's own response body
+  // never carries a credential (unlike adopt's), so this header is the only
+  // way one reaches this call -- the case that matters is a legacy identity
+  // whose first authenticated-shaped request happens to be a rename rather
+  // than the startup heartbeat, first-use-claiming server-side on this call.
+  const claimIssued = claim.headers?.get?.("X-Identity-Credential-Issued");
+  if (claimIssued) {
+    acceptIssuedCredential(claimIssued);
+  }
 
   if (claim.ok) {
     const identity = toIdentity(await claim.json());
@@ -108,8 +122,20 @@ export async function chooseIdentity(input: {
   if (!adopt.ok) {
     return { outcome: "refused", message: await detailOf(adopt) };
   }
-  const identity = toIdentity(await adopt.json());
-  bind(identity);
+  // Adoption rotates the credential -- the response carries a freshly issued
+  // one for the now-adopted handle. bind() takes it directly so the rotated
+  // secret is held (in memory and persisted) before this function returns.
+  // (No separate X-Identity-Credential-Issued header check needed here, unlike
+  // claim above: adopt's body always carries a credential, so the body path
+  // already covers this raw fetch.)
+  const body = (await adopt.json()) as {
+    handle: string;
+    display_name: string;
+    avatar: string | null;
+    credential: string;
+  };
+  const identity = toIdentity(body);
+  bind(identity, body.credential);
   return { outcome: "adopted", message: `You are now ${identity.displayName}.`, identity };
 }
 
@@ -148,7 +174,7 @@ type HolderLookup =
 async function findHolder(name: string): Promise<HolderLookup> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/identities`);
+    response = await fetch(`${API_BASE_URL}/identities`, { headers: authHeaders() });
   } catch (error) {
     // fetch throws rather than returning !ok on a connection failure, which
     // would otherwise propagate out of chooseIdentity as an unhandled error.
@@ -174,8 +200,18 @@ async function findHolder(name: string): Promise<HolderLookup> {
 
 // Every successful outcome ends here: the process starts using the identity and
 // the slot remembers it, so the next launch is a hit rather than a fresh mint.
-function bind(identity: Identity): void {
+//
+// `credential`, when given, is a freshly rotated secret for `identity` (only
+// adopt supplies one -- claim renames in place and does not rotate). It must
+// go in after setResolvedIdentity but before rememberSlotBinding: it is
+// persisted keyed by currentIdentity().handle, so it has to land only once
+// the resolved identity is already the new one, and it should be held before
+// this function returns so the very next request already carries it.
+function bind(identity: Identity, credential?: string): void {
   setResolvedIdentity(identity);
+  if (credential) {
+    acceptIssuedCredential(credential);
+  }
   rememberSlotBinding(identity);
 }
 

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import App from "./App";
 
@@ -11,6 +12,18 @@ let threadsData: unknown[] = [];
 let threadDetail: unknown = undefined;
 let presenceData: unknown[] = [];
 let identityRosterData: unknown[] = [];
+let sessionConfigData: unknown = undefined;
+
+// The App shell describe block below tests the authenticated app, not the
+// cold-open door itself (that's "App cold-open" further down) -- every one
+// of its tests seeds a stored identity the same way WorkspaceProvider's
+// lazy init reads it back (identity.ts's readStoredIdentity).
+const STORED_HANDLE = "agt_1111111111111111";
+const STORED_CREDENTIAL = "grt_stored";
+function seedStoredIdentity(): void {
+  window.localStorage.setItem("agent-collab:identityHandle", STORED_HANDLE);
+  window.localStorage.setItem("agent-collab:identityCredential", STORED_CREDENTIAL);
+}
 
 // Heartbeat spies: `mutate` matches real react-query behaviour by staying a
 // stable reference across renders, while the wrapper object below it is
@@ -24,7 +37,7 @@ const heartbeatHostSpy = vi.fn();
 // already does, so this shell-level test stays deterministic and silent
 // (no real fetch/WebSocket attempts against a backend that isn't running).
 vi.mock("@/lib/api/queries", () => ({
-  useSessionConfig: () => ({ data: undefined }),
+  useSessionConfig: () => ({ data: sessionConfigData }),
   useThreads: () => ({ data: threadsData }),
   useThread: () => ({ data: threadDetail }),
   usePresence: () => ({ data: presenceData }),
@@ -73,11 +86,13 @@ function makeMessage(id: string) {
 }
 
 describe("App shell", () => {
+  beforeEach(() => seedStoredIdentity());
   afterEach(() => {
     threadsData = [];
     threadDetail = undefined;
     presenceData = [];
     identityRosterData = [];
+    sessionConfigData = undefined;
     markReadSpy.mockClear();
     heartbeatPresenceSpy.mockClear();
     heartbeatHostSpy.mockClear();
@@ -168,5 +183,84 @@ describe("App shell", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("shows the anon-read banner when the session reports it", () => {
+    sessionConfigData = { default_agent_name: "agent", app_name: "Greenroom", anon_read: true };
+    renderWithProviders(<App />);
+    expect(screen.getByText(/viewable by anyone who can reach it/i)).toBeInTheDocument();
+  });
+
+  test("shows no banner when the session does not report anon-read", () => {
+    sessionConfigData = { default_agent_name: "agent", app_name: "Greenroom", anon_read: false };
+    renderWithProviders(<App />);
+    expect(screen.queryByText(/viewable by anyone who can reach it/i)).not.toBeInTheDocument();
+  });
+});
+
+// --- Cold-open: the mint-first door. GET /identities used to verify a
+// stored handle before trusting it; that read now closes behind proof the
+// browser doesn't have pre-mint, so verification is gone and these three
+// cases (see identity.ts's readStoredIdentity) are what decide whether the
+// shell or <WelcomeScreen> renders.
+describe("App cold-open", () => {
+  afterEach(() => {
+    threadsData = [];
+    threadDetail = undefined;
+    presenceData = [];
+    identityRosterData = [];
+    sessionConfigData = undefined;
+    markReadSpy.mockClear();
+    heartbeatPresenceSpy.mockClear();
+    heartbeatHostSpy.mockClear();
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  test("renders the welcome screen when neither a handle nor a credential is stored", () => {
+    renderWithProviders(<App />);
+    expect(screen.getByRole("button", { name: /enter/i })).toBeInTheDocument();
+    expect(screen.queryByText("Greenroom", { selector: "span" })).not.toBeInTheDocument();
+  });
+
+  test("a stored handle with no credential (the upgrade case) enters the app optimistically", () => {
+    window.localStorage.setItem("agent-collab:identityHandle", STORED_HANDLE);
+    renderWithProviders(<App />);
+    expect(screen.getByText("live updates connected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /enter/i })).not.toBeInTheDocument();
+  });
+
+  test("a stored handle and credential both present enters the app", () => {
+    seedStoredIdentity();
+    renderWithProviders(<App />);
+    expect(screen.getByText("live updates connected")).toBeInTheDocument();
+  });
+
+  test("minting from the welcome screen hands control to the app shell and persists both keys", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            handle: "agt_2222222222222222",
+            display_name: "timmy",
+            avatar: null,
+            provisional: false,
+            created_at: "2026-08-01T00:00:00Z",
+            credential: "grt_fresh",
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    renderWithProviders(<App />);
+    await user.type(screen.getByLabelText(/name/i), "timmy");
+    await user.click(screen.getByRole("button", { name: /enter/i }));
+
+    await waitFor(() => expect(screen.getByText("live updates connected")).toBeInTheDocument());
+    expect(window.localStorage.getItem("agent-collab:identityHandle")).toBe("agt_2222222222222222");
+    expect(window.localStorage.getItem("agent-collab:identityCredential")).toBe("grt_fresh");
   });
 });

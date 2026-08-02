@@ -79,14 +79,6 @@ describe("ContextDrawer identity form", () => {
     expect(avatarInput).toHaveValue("WR");
   });
 
-  test("editing the auth token field updates the session state", async () => {
-    const user = userEvent.setup();
-    renderDrawer("session");
-    const tokenInput = screen.getByLabelText(/auth token/i);
-    await user.clear(tokenInput);
-    await user.type(tokenInput, "secret");
-    expect(tokenInput).toHaveValue("secret");
-  });
 });
 
 // --- The rename has to reach the server. Nothing in the browser called

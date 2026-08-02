@@ -16,6 +16,7 @@ import { filteredThreads } from "@/features/inbox/selectors";
 import { ThreadInboxPane } from "@/features/inbox/ThreadInboxPane";
 import { buildTimelineMilestones } from "@/features/workspace/timeline";
 import { ThreadWorkspace } from "@/features/workspace/ThreadWorkspace";
+import { WelcomeScreen } from "@/features/welcome/WelcomeScreen";
 import { useHeartbeatHost, useHeartbeatPresence, useMarkRead } from "@/lib/api/mutations";
 import { useIdentityRoster, usePresence, useSessionConfig, useThread, useThreads } from "@/lib/api/queries";
 import { cn } from "@/lib/cn";
@@ -23,7 +24,7 @@ import { defaultAvatarForAgent } from "@/lib/format";
 import { useLiveUpdates } from "@/lib/useLiveUpdates";
 import { useSelectThread, useWorkspace } from "@/state/workspace/context";
 import { useUrlThreadState } from "@/state/useUrlThreadState";
-import { resolveIdentityHandle } from "@/identity";
+import type { Identity } from "@/identity";
 import type { ThemePreference } from "@/types";
 
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -81,6 +82,7 @@ export default function App() {
   const { connectionStatus } = useLiveUpdates({
     currentThreadId: state.currentThreadId,
     agentName: state.agentName,
+    identity: { handle: state.identityHandle, credential: state.identityCredential },
     onDeliveryChanged: () => {
       consumeBrowserDeliveries().catch(() => {});
     },
@@ -200,36 +202,27 @@ export default function App() {
   // `loadSessionConfig` (only seeds agentName/agentAvatar when the user has
   // never customized them — a raw localStorage read, same key the
   // WorkspaceProvider persists to, distinguishes "never set" from "set to
-  // the fallback value"). Also resolves this browser's identity handle here
-  // (App.tsx:47-52's ensureBrowserHostId does the same "read the durable
-  // value back out of localStorage instead of minting a second one" thing
-  // for the host id) — resolveIdentityHandle verifies the stored handle
-  // against GET /identities rather than trusting it forever, so re-running
-  // this on every sessionConfig change costs one roster read and re-resolves
-  // a handle the server no longer holds.
+  // the fallback value"). Identity itself is no longer resolved here:
+  // WorkspaceProvider seeds identityHandle/identityCredential synchronously
+  // from localStorage at mount (identity.ts's readStoredIdentity — optimistic,
+  // no network round trip, since the read that used to verify a stored
+  // handle now closes behind proof this browser doesn't have yet pre-mint),
+  // and the cold-open gate below renders <WelcomeScreen> when there is no
+  // stored handle at all.
   useEffect(() => {
     const sessionConfig = sessionConfigQuery.data;
     if (!sessionConfig) return;
     document.title = sessionConfig.app_name;
 
-    let effectiveAgentName = state.agentName;
-    let effectiveAvatar = state.agentAvatar;
     const hasStoredAgentName = Boolean(window.localStorage.getItem("agent-collab:agentName"));
     if (!hasStoredAgentName) {
-      effectiveAgentName = sessionConfig.default_agent_name || "agent";
+      const effectiveAgentName = sessionConfig.default_agent_name || "agent";
       dispatch({ type: "SET_AGENT_NAME", value: effectiveAgentName });
       const hasStoredAvatar = Boolean(window.localStorage.getItem("agent-collab:agentAvatar"));
       if (!hasStoredAvatar) {
-        effectiveAvatar = defaultAvatarForAgent(effectiveAgentName);
-        dispatch({ type: "SET_AGENT_AVATAR", value: effectiveAvatar });
+        dispatch({ type: "SET_AGENT_AVATAR", value: defaultAvatarForAgent(effectiveAgentName) });
       }
     }
-
-    // resolveIdentityHandle never throws (it swallows network failure and
-    // resolves null), so there is no rejection path to handle here.
-    resolveIdentityHandle("", effectiveAgentName, effectiveAvatar || null).then((handle) => {
-      if (handle) dispatch({ type: "SET_IDENTITY_HANDLE", value: handle });
-    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionConfigQuery.data, dispatch]);
 
@@ -342,67 +335,105 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threads, state.currentThreadId, state.currentView, state.identityHandle]);
 
+  // WelcomeScreen's onMinted: it already wrote both localStorage keys itself
+  // (its test mounts it standalone, with no WorkspaceProvider to do that for
+  // it), so this only needs to bring the in-memory state up to date. Once
+  // identityHandle is set the cold-open gate below stops rendering
+  // <WelcomeScreen> and the app shell mounts.
+  const handleMinted = useCallback(
+    (identity: Identity) => {
+      dispatch({ type: "SET_IDENTITY_HANDLE", value: identity.handle });
+      dispatch({ type: "SET_IDENTITY_CREDENTIAL", value: identity.credential });
+    },
+    [dispatch],
+  );
+
+  // --- Cold-open gate. No stored handle at all means there is nothing to
+  // enter the app as -- render the mint-first door instead of the shell. A
+  // stored handle with no credential (the upgrade case) and a stored
+  // handle+credential both pass through here: the difference between them is
+  // invisible at this layer, it's all in what client.ts's onCredentialIssued
+  // /onUnauthorized do with the first real request. This has to come after
+  // every hook above (rules of hooks: the shell's queries/effects run every
+  // render regardless of the gate, harmlessly unauthenticated pre-mint —
+  // only the JSX branches).
+  if (!state.identityHandle) {
+    return <WelcomeScreen onMinted={handleMinted} />;
+  }
+
   return (
-    <div
-      className={cn(
-        "grid h-screen grid-rows-[56px_1fr] bg-background text-foreground",
-        state.drawerOpen ? "grid-cols-[72px_1fr_360px]" : "grid-cols-[72px_1fr_56px]",
+    <div className="flex h-screen flex-col bg-background text-foreground">
+      {sessionConfigQuery.data?.anon_read && (
+        <div
+          role="status"
+          className="shrink-0 border-b border-border bg-muted px-4 py-1.5 text-center text-xs text-muted-foreground"
+        >
+          This room is viewable by anyone who can reach it — writing still requires a held identity.
+        </div>
       )}
-    >
-      <header className="col-span-3 flex items-center justify-between border-b border-border px-4">
-        <div className="flex items-baseline gap-3">
-          <span className="font-mono text-base font-bold">Greenroom</span>
-          <span className="text-xs text-muted-foreground">{connectionStatus}</span>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex -space-x-1.5">
-            {topPresence.map((member) => {
-              // member.agent_handle is opaque (agt_...) and must never reach
-              // the UI as text; resolve it through the identity roster for
-              // what's actually shown to a human. The roster row can
-              // legitimately not exist yet (a brand-new identity's first
-              // heartbeat, before the roster invalidation this fires
-              // — lib/useLiveUpdates.ts, useHeartbeatPresence — has been
-              // fetched), so the fallback is an explicitly-provisional
-              // placeholder, never a fragment of the handle itself.
-              const displayName = displayNameByHandle.get(member.agent_handle) ?? null;
-              return (
-                <Avatar
-                  key={member.agent_handle}
-                  label={member.avatar || (displayName ? defaultAvatarForAgent(displayName) : PENDING_IDENTITY_AVATAR)}
-                  title={`${displayName ?? PENDING_IDENTITY_LABEL} • ${member.status}`}
-                  className="ring-2 ring-background"
-                />
-              );
-            })}
+      <div
+        className={cn(
+          "grid flex-1 grid-rows-[56px_1fr] overflow-hidden",
+          state.drawerOpen ? "grid-cols-[72px_1fr_360px]" : "grid-cols-[72px_1fr_56px]",
+        )}
+      >
+        <header className="col-span-3 flex items-center justify-between border-b border-border px-4">
+          <div className="flex items-baseline gap-3">
+            <span className="font-mono text-base font-bold">Greenroom</span>
+            <span className="text-xs text-muted-foreground">{connectionStatus}</span>
           </div>
-          <Button variant="outline" size="sm" onClick={() => dispatch({ type: "TOGGLE_THEME" })}>
-            {THEME_LABEL[state.themePreference]}
-          </Button>
-          <Button size="sm" onClick={() => dispatch({ type: "OPEN_NEW_THREAD_MODAL" })}>
-            <IconPlus size={16} stroke={1.8} />
-            New Thread
-          </Button>
-        </div>
-      </header>
 
-      <nav className="row-start-2 border-r border-border">
-        <GlobalRail />
-      </nav>
+          <div className="flex items-center gap-3">
+            <div className="flex -space-x-1.5">
+              {topPresence.map((member) => {
+                // member.agent_handle is opaque (agt_...) and must never reach
+                // the UI as text; resolve it through the identity roster for
+                // what's actually shown to a human. The roster row can
+                // legitimately not exist yet (a brand-new identity's first
+                // heartbeat, before the roster invalidation this fires
+                // — lib/useLiveUpdates.ts, useHeartbeatPresence — has been
+                // fetched), so the fallback is an explicitly-provisional
+                // placeholder, never a fragment of the handle itself.
+                const displayName = displayNameByHandle.get(member.agent_handle) ?? null;
+                return (
+                  <Avatar
+                    key={member.agent_handle}
+                    label={
+                      member.avatar || (displayName ? defaultAvatarForAgent(displayName) : PENDING_IDENTITY_AVATAR)
+                    }
+                    title={`${displayName ?? PENDING_IDENTITY_LABEL} • ${member.status}`}
+                    className="ring-2 ring-background"
+                  />
+                );
+              })}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => dispatch({ type: "TOGGLE_THEME" })}>
+              {THEME_LABEL[state.themePreference]}
+            </Button>
+            <Button size="sm" onClick={() => dispatch({ type: "OPEN_NEW_THREAD_MODAL" })}>
+              <IconPlus size={16} stroke={1.8} />
+              New Thread
+            </Button>
+          </div>
+        </header>
 
-      <main className="row-start-2 grid grid-cols-[340px_1fr] overflow-hidden">
-        <div className="overflow-hidden border-r border-border">
-          <ThreadInboxPane />
-        </div>
-        <div className="overflow-y-auto p-6">
-          <ThreadWorkspace additionalKnownAgentHandles={knownAgentHandles} />
-        </div>
-      </main>
+        <nav className="row-start-2 border-r border-border">
+          <GlobalRail />
+        </nav>
 
-      <aside className="row-start-2 overflow-hidden border-l border-border">
-        <ContextDrawer milestones={milestones} />
-      </aside>
+        <main className="row-start-2 grid grid-cols-[340px_1fr] overflow-hidden">
+          <div className="overflow-hidden border-r border-border">
+            <ThreadInboxPane />
+          </div>
+          <div className="overflow-y-auto p-6">
+            <ThreadWorkspace additionalKnownAgentHandles={knownAgentHandles} />
+          </div>
+        </main>
+
+        <aside className="row-start-2 overflow-hidden border-l border-border">
+          <ContextDrawer milestones={milestones} />
+        </aside>
+      </div>
 
       <NotificationTray />
       <NewThreadModal />

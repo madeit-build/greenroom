@@ -882,12 +882,27 @@ retires the composer-intent spec's outstanding manual checks:
 
 Any failure: fix, re-run the gate. Nothing past this line until it passes.
 
-- [ ] **Gate 2 — identity and authentication.** Added 2026-07-31 after plan
+- [x] **Gate 2 — identity and authentication.** Added 2026-07-31 after plan
   approval: Matt will not take the repo public on the asserted-identity model
   alone. A robust identity/authentication design gets its own spec and plan
   (brainstorm pending; will land in `docs/specs/`) and ships before the next
   step. That work owns revising `SECURITY.md`, which until then documents the
   current posture honestly. Everything above this line proceeds regardless.
+
+  Cleared 2026-08-01 by `docs/specs/2026-08-01-identity-credentials-design.md`
+  and its implementation plan (`decleezy/a-key-you-keep`, Tasks 1-7): per-identity
+  `grt_` bearer credentials, hashed at rest, enforced via `require_identity`
+  everywhere `require_identity_handle` used to be; reads closed by default
+  behind `AGENT_COLLAB_ANON_READ`; legacy identities bind via claim-on-first-use;
+  adoption rotates the credential; MCP adapter, browser, and bridge daemon all
+  carry the token. Verified live against a scratch API (mint/hash-never-leaks,
+  write auth, closed/open reads, claim-on-first-use, adoption rotation, WS
+  subprotocol gate) and rehearsed against a read-only copy of the real
+  `data/agent-collab.sqlite3` (existing identities upgrade in place: NULL
+  `credential_hash` pre-request, binds and issues the header exactly once on
+  first heartbeat, locks thereafter). See
+  `.superpowers/sdd/2026-08-01-identity-credentials/task-7-report.md` for full
+  evidence.
 
 - [ ] **Step 5: [MATT] Flip public and release**
 

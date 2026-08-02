@@ -203,18 +203,6 @@ export function ContextDrawer({ milestones = [] }: ContextDrawerProps) {
                     </p>
                   )}
                 </div>
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="text-xs text-muted-foreground">Auth token</span>
-                  <Input
-                    type="password"
-                    placeholder="optional"
-                    value={state.agentToken}
-                    onChange={(event) => dispatch({ type: "SET_AGENT_TOKEN", value: event.currentTarget.value })}
-                  />
-                </label>
-                <p className="text-xs text-muted-foreground">
-                  Used for API write headers and browser presence heartbeats.
-                </p>
               </TabsContent>
 
               <TabsContent value="lenses" className="flex flex-col gap-4">

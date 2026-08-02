@@ -7,6 +7,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from "react";
 import type { Dispatch, ReactNode } from "react";
 import type { ThemePreference, ViewMode } from "@/types";
+import { onCredentialIssued, onUnauthorized } from "@/lib/api/client";
+import {
+  IDENTITY_CREDENTIAL_KEY,
+  IDENTITY_HANDLE_KEY,
+  clearStoredIdentity,
+  readStoredIdentity,
+  storeCredential,
+} from "@/identity";
 import { usePersistentState } from "../usePersistentState";
 import { initialState, reducer } from "./reducer";
 import type { WorkspaceAction, WorkspaceState } from "./reducer";
@@ -20,7 +28,6 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [persistedAgentName, setPersistedAgentName] = usePersistentState("agentName", initialState.agentName);
-  const [persistedAgentToken, setPersistedAgentToken] = usePersistentState("agentToken", initialState.agentToken);
   const [persistedAgentAvatar, setPersistedAgentAvatar] = usePersistentState(
     "agentAvatar",
     initialState.agentAvatar,
@@ -40,21 +47,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     initialState.themePreference,
   );
 
-  const [state, dispatch] = useReducer(reducer, undefined, () => ({
-    ...initialState,
-    agentName: persistedAgentName,
-    agentToken: persistedAgentToken,
-    agentAvatar: persistedAgentAvatar,
-    searchQuery: persistedSearchQuery,
-    repoFilter: persistedRepoFilter,
-    branchFilter: persistedBranchFilter,
-    currentView: persistedView,
-    themePreference: persistedTheme,
-    filtersExpanded: Boolean(persistedSearchQuery || persistedRepoFilter || persistedBranchFilter),
-  }));
+  const [state, dispatch] = useReducer(reducer, undefined, () => {
+    // Optimistic, cache-only -- readStoredIdentity() never touches the
+    // network (see its doc comment). This is what lets App.tsx's cold-open
+    // gate decide synchronously, on first render, whether to show the app
+    // shell or <WelcomeScreen>.
+    const storedIdentity = readStoredIdentity();
+    return {
+      ...initialState,
+      agentName: persistedAgentName,
+      agentAvatar: persistedAgentAvatar,
+      searchQuery: persistedSearchQuery,
+      repoFilter: persistedRepoFilter,
+      branchFilter: persistedBranchFilter,
+      currentView: persistedView,
+      themePreference: persistedTheme,
+      filtersExpanded: Boolean(persistedSearchQuery || persistedRepoFilter || persistedBranchFilter),
+      identityHandle: storedIdentity?.handle ?? null,
+      identityCredential: storedIdentity?.credential ?? null,
+    };
+  });
 
   useEffect(() => setPersistedAgentName(state.agentName), [state.agentName, setPersistedAgentName]);
-  useEffect(() => setPersistedAgentToken(state.agentToken), [state.agentToken, setPersistedAgentToken]);
   useEffect(() => setPersistedAgentAvatar(state.agentAvatar), [state.agentAvatar, setPersistedAgentAvatar]);
   useEffect(() => setPersistedSearchQuery(state.searchQuery), [state.searchQuery, setPersistedSearchQuery]);
   useEffect(() => setPersistedRepoFilter(state.repoFilter), [state.repoFilter, setPersistedRepoFilter]);
@@ -64,6 +78,44 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setPersistedTheme(state.themePreference);
     document.documentElement.dataset.theme = state.themePreference;
   }, [state.themePreference, setPersistedTheme]);
+
+  // identityHandle/identityCredential are not usePersistentState fields --
+  // they can legitimately be null (usePersistentState is string-only), and
+  // clearing on 401 has to remove the localStorage key entirely rather than
+  // persist an empty string a future readStoredIdentity() would trust.
+  useEffect(() => {
+    if (state.identityHandle) {
+      window.localStorage.setItem(IDENTITY_HANDLE_KEY, state.identityHandle);
+    } else {
+      window.localStorage.removeItem(IDENTITY_HANDLE_KEY);
+    }
+  }, [state.identityHandle]);
+  useEffect(() => {
+    if (state.identityCredential) {
+      window.localStorage.setItem(IDENTITY_CREDENTIAL_KEY, state.identityCredential);
+    } else {
+      window.localStorage.removeItem(IDENTITY_CREDENTIAL_KEY);
+    }
+  }, [state.identityCredential]);
+
+  // client.ts stays dependency-light: it only knows to call whatever is
+  // registered here, not about localStorage or React state itself. This is
+  // the one place both are wired together, matching the mcp-server
+  // adapter's identity.ts (acceptIssuedCredential/invalidateCredential).
+  useEffect(() => {
+    onCredentialIssued((credential) => {
+      storeCredential(credential);
+      dispatch({ type: "SET_IDENTITY_CREDENTIAL", value: credential });
+    });
+    onUnauthorized(() => {
+      clearStoredIdentity();
+      dispatch({ type: "CLEAR_IDENTITY" });
+    });
+    return () => {
+      onCredentialIssued(null);
+      onUnauthorized(null);
+    };
+  }, [dispatch]);
 
   const value = useMemo(() => ({ state, dispatch }), [state]);
 
@@ -78,9 +130,9 @@ export function useWorkspace(): WorkspaceContextValue {
   return context;
 }
 
-export function useIdentity(): { handle: string | null; token: string } {
+export function useIdentity(): { handle: string | null; credential: string | null } {
   const { state } = useWorkspace();
-  return { handle: state.identityHandle, token: state.agentToken };
+  return { handle: state.identityHandle, credential: state.identityCredential };
 }
 
 // The single, canonical way to change the selected thread. Dispatches

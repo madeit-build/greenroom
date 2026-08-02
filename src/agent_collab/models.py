@@ -83,6 +83,12 @@ def default_avatar_for_agent(agent_name: str) -> str:
     return normalized[:2].upper() if normalized else "•"
 
 
+class SessionConfig(BaseModel):
+    default_agent_name: str
+    app_name: str
+    anon_read: bool
+
+
 class ThreadCreateRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=200)
     summary: str = Field(min_length=1, max_length=500)
@@ -234,6 +240,12 @@ class IdentityRecord(BaseModel):
     # False so a reader that did not ask never mistakes "not computed" for
     # "confirmed dormant" in the one place it matters: adoption.
     has_live_host: bool = False
+
+
+class MintIdentityResponse(IdentityRecord):
+    # The one place a secret ever appears. The field name says what the UI
+    # must say: this is shown once and never again.
+    credential: str
 
 
 class MintIdentityRequest(BaseModel):

@@ -4,7 +4,7 @@ function storageKey(key: string): string {
   return `agent-collab:${key}`;
 }
 
-// Constrained to string-valued state: every persisted field (agentName, agentToken,
+// Constrained to string-valued state: every persisted field (agentName,
 // agentAvatar, searchQuery, repoFilter, branchFilter, currentView, themePreference,
 // browserHostId) stores its raw value, matching the Vue app's storeValue/loadStoredValue
 // so a browser carrying over Vue-era localStorage keeps working after cutover.

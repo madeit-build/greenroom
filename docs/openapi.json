@@ -230,6 +230,17 @@
             "title": "Required Capabilities",
             "type": "array"
           },
+          "sender_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Display Name"
+          },
           "status": {
             "default": "pending",
             "enum": [
@@ -903,6 +914,11 @@
             "title": "Handle",
             "type": "string"
           },
+          "has_live_host": {
+            "default": false,
+            "title": "Has Live Host",
+            "type": "boolean"
+          },
           "last_seen_slot": {
             "anyOf": [
               {
@@ -959,17 +975,6 @@
             },
             "title": "Artifacts",
             "type": "array"
-          },
-          "author": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Author"
           },
           "details": {
             "minLength": 1,
@@ -1064,8 +1069,15 @@
             "type": "string"
           },
           "summary": {
-            "title": "Summary",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "thread_id": {
             "title": "Thread Id",
@@ -1076,7 +1088,6 @@
           "id",
           "thread_id",
           "author",
-          "summary",
           "details"
         ],
         "title": "MessageRecord",
@@ -1113,6 +1124,77 @@
           }
         },
         "title": "MintIdentityRequest",
+        "type": "object"
+      },
+      "MintIdentityResponse": {
+        "properties": {
+          "avatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "credential": {
+            "title": "Credential",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
+          "has_live_host": {
+            "default": false,
+            "title": "Has Live Host",
+            "type": "boolean"
+          },
+          "last_seen_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen Slot"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "renamed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed At"
+          }
+        },
+        "required": [
+          "handle",
+          "display_name",
+          "created_at",
+          "credential"
+        ],
+        "title": "MintIdentityResponse",
         "type": "object"
       },
       "NotifyAgentPlan": {
@@ -1299,6 +1381,18 @@
             },
             "title": "Required Capabilities",
             "type": "array"
+          },
+          "sender_display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Display Name"
           },
           "summary": {
             "maxLength": 500,
@@ -1599,6 +1693,29 @@
           }
         },
         "title": "ResolveThreadRequest",
+        "type": "object"
+      },
+      "SessionConfig": {
+        "properties": {
+          "anon_read": {
+            "title": "Anon Read",
+            "type": "boolean"
+          },
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "default_agent_name": {
+            "title": "Default Agent Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_agent_name",
+          "app_name",
+          "anon_read"
+        ],
+        "title": "SessionConfig",
         "type": "object"
       },
       "ThreadCreateRequest": {
@@ -2105,6 +2222,38 @@
               "title": "Agent Name",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
           }
         ],
         "responses": {
@@ -2152,7 +2301,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2163,7 +2312,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2233,6 +2382,38 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
           }
         ],
         "responses": {
@@ -2267,6 +2448,40 @@
     "/bridge/status": {
       "get": {
         "operationId": "bridge_status_bridge_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2281,6 +2496,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Bridge Status"
@@ -2311,6 +2536,40 @@
     "/host-contracts": {
       "get": {
         "operationId": "get_host_contracts_host_contracts_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2325,6 +2584,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Host Contracts"
@@ -2341,6 +2610,38 @@
             "schema": {
               "title": "Host Type",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2372,6 +2673,40 @@
     "/hosts": {
       "get": {
         "operationId": "list_hosts_hosts_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2386,6 +2721,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Hosts"
@@ -2394,6 +2739,40 @@
     "/identities": {
       "get": {
         "operationId": "list_identities_identities_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2408,6 +2787,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Identities"
@@ -2429,7 +2818,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IdentityRecord"
+                  "$ref": "#/components/schemas/MintIdentityResponse"
                 }
               }
             },
@@ -2480,7 +2869,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2491,7 +2880,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2575,6 +2964,38 @@
               ],
               "title": "Host Id"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
           }
         ],
         "responses": {
@@ -2647,7 +3068,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2658,7 +3079,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2743,7 +3164,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2754,7 +3175,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2839,7 +3260,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2850,7 +3271,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2890,6 +3311,38 @@
             "schema": {
               "title": "Handle",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -2953,7 +3406,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2964,7 +3417,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3046,7 +3499,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3057,7 +3510,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3117,7 +3570,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3128,7 +3581,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3201,7 +3654,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3212,7 +3665,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3272,7 +3725,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3283,7 +3736,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3353,7 +3806,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3364,7 +3817,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3403,9 +3856,115 @@
         "summary": "Plan Agent Notification"
       }
     },
+    "/identities/{target_handle}/adopt": {
+      "post": {
+        "description": "A separate endpoint from `claim`, because adoption transfers an inbox and\nmust never happen as a side effect of asking for a name. Adoption also\nrotates the credential: the dead workspace's secret dies the moment\nadoption succeeds, and the adopter walks away with a fresh one. There is\nno separate rotation endpoint -- adoption IS rotation.",
+        "operationId": "adopt_identity_identities__target_handle__adopt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target_handle",
+            "required": true,
+            "schema": {
+              "title": "Target Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MintIdentityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Adopt Identity"
+      }
+    },
     "/presence": {
       "get": {
         "operationId": "list_presence_presence_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3420,6 +3979,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Presence"
@@ -3447,7 +4016,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3458,7 +4027,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3505,18 +4074,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "boolean"
-                      }
-                    ]
-                  },
-                  "title": "Response Session Config Session Config Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionConfig"
                 }
               }
             },
@@ -3606,6 +4164,38 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
           }
         ],
         "responses": {
@@ -3657,7 +4247,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3668,7 +4258,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3718,6 +4308,38 @@
             "schema": {
               "title": "Thread Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3777,7 +4399,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3788,7 +4410,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3858,7 +4480,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -3869,7 +4491,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -3938,6 +4560,38 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Handle"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Identity-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Identity-Token"
+            }
           }
         ],
         "responses": {
@@ -3994,7 +4648,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -4005,7 +4659,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -4091,7 +4745,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -4102,7 +4756,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],
@@ -4163,7 +4817,7 @@
           },
           {
             "in": "header",
-            "name": "X-Agent-Token",
+            "name": "X-Identity-Token",
             "required": false,
             "schema": {
               "anyOf": [
@@ -4174,7 +4828,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Agent-Token"
+              "title": "X-Identity-Token"
             }
           }
         ],

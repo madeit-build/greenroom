@@ -31,7 +31,9 @@ export async function buildDeliveryActionPacketForHost(
     };
   }
 
-  const thread = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(delivery.thread_id)}`);
+  const thread = await apiFetch<ThreadDetail>(`/threads/${encodeURIComponent(delivery.thread_id)}`, {
+    headers: authHeaders()
+  });
   const message = delivery.message_id
     ? thread.messages.find((candidate) => candidate.id === delivery.message_id) ?? null
     : null;

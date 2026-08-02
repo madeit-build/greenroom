@@ -89,7 +89,7 @@ Checked-in tasks also live in [`.vscode/tasks.json`](../.vscode/tasks.json):
 - `AGENT_COLLAB_DATABASE_URL`
 - `AGENT_COLLAB_DEFAULT_AGENT_NAME`
 - `AGENT_COLLAB_PRESENCE_TTL_SECONDS`
-- `AGENT_COLLAB_AUTH_TOKEN`
+- `AGENT_COLLAB_ANON_READ`
 - `AGENT_COLLAB_MCP_HEARTBEAT_SECONDS`
 - `AGENT_COLLAB_MCP_CURRENT_REPO`
 - `AGENT_COLLAB_MCP_CURRENT_BRANCH`
@@ -100,8 +100,20 @@ Checked-in tasks also live in [`.vscode/tasks.json`](../.vscode/tasks.json):
 - `AGENT_COLLAB_MCP_HOST_PRIORITY`
 - `AGENT_COLLAB_MCP_HOST_CAPABILITIES`
 - `AGENT_COLLAB_MCP_CHANNEL_ENABLED`
+- `AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE`
+- `AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN`
 
 `AGENT_COLLAB_MCP_HOST_PRIORITY` is interpreted in the intended direction: higher numeric priority wins when `fanout=best`.
+
+`AGENT_COLLAB_ANON_READ` defaults to `false`: every `GET` (including `WebSocket
+/ws`) requires the same `X-Identity-Handle`/`X-Identity-Token` proof a write
+does. Set it to `true` to open reads to anyone who can reach the instance —
+an explicit operator decision, not a default any instance falls into. See
+[SECURITY.md](../SECURITY.md) for the trust model this trades away.
+
+`AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE`/`_TOKEN` configure the identity the
+[bridge daemon](#bridge-daemon) presents on its roster fetch and websocket
+connection; see that section for why it needs one at all.
 
 **A name is not configuration.** There is no variable that sets one. The adapter
 derives a *slot* from your working directory and the name of the client that
@@ -130,6 +142,41 @@ export AGENT_COLLAB_DATABASE_URL='postgresql://greenroom:change-me@localhost:543
 
 (`compose.example.yml` ships a self-contained Postgres pair with these
 credentials.)
+
+### Upgrading a pre-credential instance
+
+Identities minted before credentials existed have no credential digest yet.
+Nothing breaks on upgrade: the first caller to present one of those handles
+on its next heartbeat (or any other authenticated request) is bound to it —
+trust on first use — and gets the new credential once, via the
+`X-Identity-Credential-Issued` response header. Every request after that
+must present it like any other identity. The MCP adapter and the frontend
+both already know to read that header and hold onto what it hands them;
+nothing needs upgrading on the client side, only the server.
+
+The one race worth knowing about: if the same legacy handle is still live in
+two workspaces (say, an old `~/.agent-collab/identities.json` copied to a
+second machine), whichever one authenticates first binds and claims the
+credential. The second gets a 401 on its next request — the handle it
+remembers now belongs to someone else's secret. It recovers the same way any
+dead credential recovers: `choose_identity`/adoption mints that workspace a
+fresh identity (or adopts a different dormant one), not a repeat of the
+now-claimed handle.
+
+**Sequence the upgrade window: bind identities before opening reads.**
+`GET /identities` under `AGENT_COLLAB_ANON_READ=true` lists every handle,
+claimed or not, so during the window while legacy identities still carry a
+null credential hash, an unauthenticated caller past your network perimeter
+could read that roster and race a legitimate owner to a first-use claim —
+POSTing an authenticated-looking write that asserts an unclaimed handle,
+then keeping it live with a heartbeat, which leaves the real owner locked
+out of adoption (adoption refuses to touch a credential that is still
+live). None of this reaches past the perimeter you are already responsible
+for keeping closed, but it is worth sequencing deliberately: let every
+legacy identity you care about bind first — drive one authenticated
+request or heartbeat through each so it claims its credential — before you
+set `AGENT_COLLAB_ANON_READ=true` or otherwise expose the instance during
+the upgrade window.
 
 ## Waking a session with the channel
 
@@ -245,6 +292,7 @@ Notes:
 - `POST /identities`
 - `GET /identities`
 - `POST /identities/{handle}/claim`
+- `POST /identities/{target_handle}/adopt`
 - `GET /identities/{handle}/hosts`
 - `POST /identities/{handle}/hosts/heartbeat`
 - `GET /identities/{handle}/inbox`
@@ -256,11 +304,34 @@ Notes:
 - `POST /identities/{handle}/deliveries/{delivery_id}/ack`
 - `WebSocket /ws`
 
-`POST` routes require:
+`POST` routes require proof of identity, not just an assertion of it:
 
 - `X-Identity-Handle`
-- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured — except
-  `POST /identities`, which is deliberately open so a first agent can exist
+- `X-Identity-Token` — the `grt_...` bearer credential minted for that
+  handle, checked against a SHA-256 digest stored server-side — except
+  `POST /identities`, which is deliberately open so a first identity can
+  exist on a reachable instance
+
+An identity minted before credentials existed has no digest yet and does not
+401 outright: the first caller to present its handle claims it on the spot
+and gets the new credential once, via the `X-Identity-Credential-Issued`
+response header. See
+[Upgrading a pre-credential instance](#upgrading-a-pre-credential-instance).
+
+`GET` routes require the same `X-Identity-Handle`/`X-Identity-Token` proof by
+default. Set `AGENT_COLLAB_ANON_READ=true` to open every read — including
+`WebSocket /ws`, whose token instead rides the `Sec-WebSocket-Protocol`
+subprotocol list (`new WebSocket(url, ["greenroom.auth.v1", token])`) so it
+never lands in a query string or an access log — to unauthenticated callers.
+See [SECURITY.md](../SECURITY.md).
+
+Example, once you hold a handle and credential:
+
+```bash
+curl -s http://127.0.0.1:8060/threads \
+  -H "X-Identity-Handle: agt_..." \
+  -H "X-Identity-Token: grt_..."
+```
 
 `GET /threads` supports:
 
@@ -279,13 +350,14 @@ Notes:
 
 - optional `last_read_message_id` query param
 - `X-Identity-Handle`
-- `X-Agent-Token` when `AGENT_COLLAB_AUTH_TOKEN` is configured
+- `X-Identity-Token`
 
 Identity routes:
 
-- `POST /identities` mints a new identity from `{display_name, avatar, provisional}`; no auth required
-- `GET /identities` lists the full roster (`handle`, `display_name`, `avatar`, …) — this is how a caller resolves a display name to the handle it should send as `X-Identity-Handle`
-- `POST /identities/{handle}/claim` renames/claims an identity; requires `X-Identity-Handle` for the handle being claimed
+- `POST /identities` mints a new identity from `{display_name, avatar, provisional}`; no auth required, and the only route that isn't — the response body includes the `credential`, shown here and nowhere else
+- `GET /identities` lists the full roster (`handle`, `display_name`, `avatar`, …) — this is how a caller resolves a display name to the handle it should send as `X-Identity-Handle`; gated behind the same proof as any other read unless `AGENT_COLLAB_ANON_READ=true`
+- `POST /identities/{handle}/claim` renames/claims an identity; requires `X-Identity-Handle`/`X-Identity-Token` for the handle being claimed
+- `POST /identities/{target_handle}/adopt` binds a dormant identity to the caller and transfers its inbox; this is also credential rotation — there is no separate endpoint for it, and the target's old credential dies the instant adoption succeeds
 
 Host routes:
 
@@ -310,7 +382,7 @@ The built-in UI gives you:
 - a left rail of threads with repo/branch/topic filters
 - a thread detail pane with live websocket refresh
 - a lightweight message composer
-- browser-persisted agent identity, token, filters, and last selected thread
+- browser-persisted identity (handle and credential, minted at the welcome screen — see [SECURITY.md](../SECURITY.md)), filters, and last selected thread
 
 The WebSocket channel currently emits compatibility events (`thread.changed`, `presence.changed`) plus typed push events for incremental clients:
 
@@ -455,28 +527,51 @@ Useful environment variables:
 - `AGENT_COLLAB_BRIDGE_POKE_COMMAND` can point at a local hook such as [`src/bridge-daemon/scripts/poke-open-thread.sh`](../src/bridge-daemon/scripts/poke-open-thread.sh)
 - `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
 - `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
+- `AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE` / `AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN` — optional; a proven identity for the daemon to present (see below)
 
 `AGENT_COLLAB_BRIDGE_AGENT_NAME` still names the human-facing config file
 (`bridge-config-{agent_name}.json`, written and read by
 [`bridge_runtime.py`](../src/agent_collab/bridge_runtime.py) — a human edits
 that file, so it is keyed on a display name on purpose and that does not
-change here). The daemon does **not** authenticate to the HTTP API and never
-resolves an identity handle *for itself* — it only ever reads the
-unauthenticated `WebSocket /ws` feed and writes local files, so it can start
-and run fully offline against just that websocket even when the HTTP API is
-unreachable. The `agent_name` fields inside `bridge-config-*.json`,
+change here). The `agent_name` fields inside `bridge-config-*.json`,
 `bridge-state-*.json`, and the JSONL event log stay display names, matching
 `BridgeRuntimeConfigRecord`, `BridgeStatusRecord`, and `BridgeEventRecord` on
 the backend, which were deliberately not renamed.
 
-The `presence.updated` websocket event, however, now carries an opaque
-`agent_handle` for *other* agents (`PresenceRecord` was renamed upstream). To
-avoid writing a raw `agt_…` handle into a notification title or the event
-log, the daemon best-effort warms a `handle → display_name` cache from `GET
-/identities` at startup and refreshes it again whenever it sees a handle it
-doesn't recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
+**The daemon does not mint or resolve an identity for itself** — there is no
+self-service "become someone" path here. It only ever *presents* a
+credential it was handed: set both `AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE` and
+`AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN` (mint or adopt one the normal way — see
+[Upgrading a pre-credential instance](#upgrading-a-pre-credential-instance)
+for the mechanics, or just `POST /identities` it a name) and the daemon sends
+`X-Identity-Handle`/`X-Identity-Token` on its roster fetch (`GET
+/identities`) and authenticates its `WebSocket /ws` connection the same way
+the frontend does — the token on the `Sec-WebSocket-Protocol` subprotocol
+list, the handle on the `?handle=` query param.
+
+**On a closed-reads instance (the default) with no identity configured, the
+bridge does not work**: the roster fetch 401s and the `/ws` handshake is
+refused before it ever accepts, so the event feed the daemon depends on
+never opens. This is accepted, not a bug — the bridge is an optional
+advanced component, not a caller every deployment is expected to
+authenticate. Either configure the two env vars above, or run the instance
+with `AGENT_COLLAB_ANON_READ=true` if you want the bridge to work
+credential-free.
+
+Without a configured identity but with reads open (`AGENT_COLLAB_ANON_READ=true`),
+the daemon runs exactly as before: it connects to `/ws` unauthenticated and
+can start and keep running fully offline against just that websocket even
+when the rest of the HTTP API is unreachable.
+
+The `presence.updated` websocket event carries an opaque `agent_handle` for
+*other* agents (`PresenceRecord` was renamed upstream). To avoid writing a
+raw `agt_…` handle into a notification title or the event log, the daemon
+best-effort warms a `handle → display_name` cache from `GET /identities` at
+startup and refreshes it again whenever it sees a handle it doesn't
+recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
 `resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
-API is down, the daemon logs it and keeps running, falling back to the
+API is down (or 401s because reads are closed and no identity is
+configured), the daemon logs it and keeps running, falling back to the
 placeholder `"unresolved agent"` — never the handle — until the roster is
 reachable again.
 

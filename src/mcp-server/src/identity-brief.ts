@@ -33,22 +33,38 @@ interface RosterRow {
   has_live_host?: boolean;
 }
 
-// No MCP session state reaches this function: it takes a slot and a handle as
-// plain values and reads only the file and the API. That is what lets a
-// SessionStart hook, which runs in a separate process before any server exists,
-// produce this same payload without a refactor.
+// No MCP session state reaches this function: it takes a slot, a handle, and
+// now a credential as plain values, and reads only the file and the API --
+// deliberately not identity.ts's currentCredential() / api.ts's authHeaders(),
+// even though both would work from this file's only call site today. Importing
+// either would pull identity.ts (and, transitively, config.ts) back into this
+// module's dependency graph, which is exactly what the hook-seam test pins
+// against: a SessionStart hook, running in a separate process before any MCP
+// server or resolved identity exists, must still be able to produce this same
+// payload from values it read off disk itself, without a refactor.
 export async function buildIdentityBrief(options: {
   apiBaseUrl: string;
   filePath: string;
   slot: string;
   currentHandle: string | null;
+  credential?: string | null;
 }): Promise<IdentityBrief> {
-  const { apiBaseUrl, filePath, slot, currentHandle } = options;
+  const { apiBaseUrl, filePath, slot, currentHandle, credential } = options;
   const file = readIdentityFile(filePath, apiBaseUrl);
 
   let rows: RosterRow[] = [];
   try {
-    const response = await fetch(`${apiBaseUrl}/identities`);
+    // Reads are closed by default now, so this roster read must carry the
+    // same proof a written request would -- built by hand rather than via
+    // authHeaders(), for the reason in this function's doc comment above.
+    const headers: Record<string, string> = {};
+    if (currentHandle) {
+      headers["X-Identity-Handle"] = currentHandle;
+    }
+    if (credential) {
+      headers["X-Identity-Token"] = credential;
+    }
+    const response = await fetch(`${apiBaseUrl}/identities`, { headers });
     if (response.ok) {
       rows = (await response.json()) as RosterRow[];
     }

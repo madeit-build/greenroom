@@ -7,10 +7,10 @@ from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 import pytest
 import agent_collab.main as main_module
-import agent_collab.security as security_module
 
 from agent_collab.identity import _normalize_author
 from agent_collab.main import app
+from agent_collab.security import WS_AUTH_SUBPROTOCOL
 from agent_collab.store import CollaborationStore, ThreadAlreadyDecidedError
 
 
@@ -27,58 +27,40 @@ def client(tmp_path: Path) -> TestClient:
     return build_client(tmp_path)
 
 
-def mint(client: TestClient, display_name: str, avatar: str | None = None) -> str:
+def mint(client: TestClient, display_name: str, avatar: str | None = None) -> dict:
     response = client.post(
         "/identities", json={"display_name": display_name, "avatar": avatar}
     )
     assert response.status_code == 200
-    return response.json()["handle"]
+    return response.json()
 
 
 # Every test in this file used to authenticate as a bare display name via
-# X-Agent-Name. Now a real identity has to exist first. Rather than hoist a
-# `mint(...)` call in front of every one of the ~90 call sites below (many of
-# which repeat the same name several times within one test), this cache mints
-# a name once per TestClient (i.e. once per test, since each test builds its
-# own client against its own store) and hands back the same handle on repeat
-# requests for the same display name.
-_IDENTITY_HANDLES: "WeakKeyDictionary[TestClient, dict[str, str]]" = WeakKeyDictionary()
+# X-Agent-Name, then as a bare handle via X-Identity-Handle. Now a real
+# identity has to exist and prove itself with the credential minted alongside
+# it. Rather than hoist a `mint(...)` call in front of every one of the ~90
+# call sites below (many of which repeat the same name several times within
+# one test), this cache mints a name once per TestClient (i.e. once per test,
+# since each test builds its own client against its own store) and hands back
+# the same minted record -- handle and credential both -- on repeat requests
+# for the same display name.
+_IDENTITY_RECORDS: "WeakKeyDictionary[TestClient, dict[str, dict]]" = WeakKeyDictionary()
 
 
-def identity_handle(client: TestClient, display_name: str, avatar: str | None = None) -> str:
-    cache = _IDENTITY_HANDLES.setdefault(client, {})
+def _identity_record(client: TestClient, display_name: str, avatar: str | None = None) -> dict:
+    cache = _IDENTITY_RECORDS.setdefault(client, {})
     if display_name not in cache:
         cache[display_name] = mint(client, display_name, avatar)
     return cache[display_name]
 
 
+def identity_handle(client: TestClient, display_name: str, avatar: str | None = None) -> str:
+    return _identity_record(client, display_name, avatar)["handle"]
+
+
 def identity_headers(client: TestClient, display_name: str, avatar: str | None = None) -> dict[str, str]:
-    return {"X-Identity-Handle": identity_handle(client, display_name, avatar)}
-
-
-def test_empty_auth_token_is_treated_as_disabled(tmp_path: Path) -> None:
-    client = build_client(tmp_path)
-    original_main_token = main_module.AUTH_TOKEN
-    original_security_token = security_module.AUTH_TOKEN
-    main_module.AUTH_TOKEN = None
-    security_module.AUTH_TOKEN = None
-    try:
-        session_response = client.get("/session/config")
-        assert session_response.status_code == 200
-        assert session_response.json()["auth_token_required"] is False
-
-        create_response = client.post(
-            "/threads",
-            json={
-                "topic": "Auth normalization",
-                "summary": "Blank auth env should not require a token header.",
-            },
-            headers=identity_headers(client, "matt"),
-        )
-        assert create_response.status_code == 200
-    finally:
-        main_module.AUTH_TOKEN = original_main_token
-        security_module.AUTH_TOKEN = original_security_token
+    record = _identity_record(client, display_name, avatar)
+    return {"X-Identity-Handle": record["handle"], "X-Identity-Token": record["credential"]}
 
 
 def test_thread_lifecycle(tmp_path: Path) -> None:
@@ -124,11 +106,15 @@ def test_thread_lifecycle(tmp_path: Path) -> None:
     )
     assert message_response.status_code == 200
 
-    filtered_response = client.get("/threads", params={"repo": "example/some-repo", "branch": "feature/bulk-upload-phase3"})
+    filtered_response = client.get(
+        "/threads",
+        params={"repo": "example/some-repo", "branch": "feature/bulk-upload-phase3"},
+        headers=headers,
+    )
     assert filtered_response.status_code == 200
     assert len(filtered_response.json()) == 1
 
-    detail_response = client.get(f"/threads/{thread_id}")
+    detail_response = client.get(f"/threads/{thread_id}", headers=headers)
     assert detail_response.status_code == 200
     detail_payload = detail_response.json()
     assert detail_payload["thread"]["topic"] == "Bulk upload API contract"
@@ -183,11 +169,12 @@ def test_thread_replay_and_read_cursor(tmp_path: Path) -> None:
     replay_response = client.get(
         f"/threads/{thread_id}/messages",
         params={"after": first_message.json()["id"]},
+        headers=headers,
     )
     assert replay_response.status_code == 200
     assert [message["id"] for message in replay_response.json()["messages"]] == [second_message.json()["id"]]
 
-    list_response = client.get("/threads")
+    list_response = client.get("/threads", headers=headers)
     assert list_response.status_code == 200
     assert list_response.json()[0]["has_action_requested"] is False
     assert list_response.json()[0]["last_message_author"] == "dex"
@@ -245,7 +232,7 @@ def test_thread_topic_filter_matches_message_content(tmp_path: Path) -> None:
         headers=headers,
     )
 
-    filtered_response = client.get("/threads", params={"topic": "spotify"})
+    filtered_response = client.get("/threads", params={"topic": "spotify"}, headers=headers)
     assert filtered_response.status_code == 200
     payload = filtered_response.json()
     assert [thread["id"] for thread in payload] == [matching_thread["id"]]
@@ -299,7 +286,7 @@ def test_follow_up_thread_linkage_round_trips(tmp_path: Path) -> None:
     assert follow_up_thread["parent_thread_id"] == parent_thread_id
     assert follow_up_thread["source_message_id"] == source_message_id
 
-    detail_response = client.get(f"/threads/{follow_up_thread['id']}")
+    detail_response = client.get(f"/threads/{follow_up_thread['id']}", headers=headers)
     assert detail_response.status_code == 200
     assert detail_response.json()["thread"]["parent_thread_id"] == parent_thread_id
     assert detail_response.json()["thread"]["source_message_id"] == source_message_id
@@ -458,7 +445,13 @@ def test_websocket_emits_typed_events(tmp_path: Path) -> None:
     )
     thread_id = create_response.json()["id"]
 
-    with client.websocket_connect("/ws") as websocket:
+    # WS /ws proves identity via the Sec-WebSocket-Protocol subprotocol list
+    # (not a query param, which would leak the token into access/proxy logs);
+    # `handle` is not a secret and stays a query param.
+    ws_url = f"/ws?handle={headers['X-Identity-Handle']}"
+    with client.websocket_connect(
+        ws_url, subprotocols=[WS_AUTH_SUBPROTOCOL, headers["X-Identity-Token"]]
+    ) as websocket:
         websocket.send_text("ready")
         message_response = client.post(
             f"/threads/{thread_id}/messages",
@@ -523,11 +516,11 @@ def test_write_endpoints_require_agent_name_header(tmp_path: Path) -> None:
         },
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == "X-Identity-Handle header is required."
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Identity credentials required."
 
 
-def test_session_config_reflects_default_identity_without_token_requirement(tmp_path: Path) -> None:
+def test_session_config_reflects_default_identity_and_anon_read(tmp_path: Path) -> None:
     client = build_client(tmp_path)
 
     response = client.get("/session/config")
@@ -535,7 +528,7 @@ def test_session_config_reflects_default_identity_without_token_requirement(tmp_
     assert response.status_code == 200
     assert response.json() == {
         "default_agent_name": "agent",
-        "auth_token_required": False,
+        "anon_read": False,
         "app_name": "Greenroom",
     }
 
@@ -554,6 +547,7 @@ def test_home_returns_build_stub_when_dist_absent(tmp_path, monkeypatch):
 
 def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
     client = build_client(tmp_path)
+    matt_headers = identity_headers(client, "matt")
 
     heartbeat_response = client.post(
         "/presence/heartbeat",
@@ -563,14 +557,14 @@ def test_presence_heartbeat_and_listing(tmp_path: Path) -> None:
             "current_branch": "main",
             "avatar": "M",
         },
-        headers=identity_headers(client, "matt"),
+        headers=matt_headers,
     )
 
     assert heartbeat_response.status_code == 200
     assert heartbeat_response.json()["agent_handle"] == identity_handle(client, "matt")
     assert heartbeat_response.json()["status"] == "online"
 
-    list_response = client.get("/presence")
+    list_response = client.get("/presence", headers=matt_headers)
 
     assert list_response.status_code == 200
     assert list_response.json() == [
@@ -634,11 +628,11 @@ def test_host_registration_and_notify_plan(tmp_path: Path) -> None:
     )
     assert wrong_identity.status_code == 403
 
-    list_response = client.get("/hosts")
+    list_response = client.get("/hosts", headers=dex_headers)
     assert list_response.status_code == 200
     assert [host["host_id"] for host in list_response.json()] == ["terminal-1", "browser-local"]
 
-    dex_hosts = client.get(f"/identities/{identity_handle(client, 'dex')}/hosts")
+    dex_hosts = client.get(f"/identities/{identity_handle(client, 'dex')}/hosts", headers=dex_headers)
     assert dex_hosts.status_code == 200
     assert len(dex_hosts.json()) == 2
 
@@ -714,11 +708,19 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
     assert [delivery["host_id"] for delivery in payload["deliveries"]] == ["terminal-1", "browser-local"]
     assert all(delivery["status"] == "pending" for delivery in payload["deliveries"])
 
-    pending_deliveries = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"status": "pending"})
+    pending_deliveries = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"status": "pending"},
+        headers=dex_headers,
+    )
     assert pending_deliveries.status_code == 200
     assert len(pending_deliveries.json()) == 2
 
-    terminal_pending = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"host_id": "terminal-1", "status": "pending"})
+    terminal_pending = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"host_id": "terminal-1", "status": "pending"},
+        headers=dex_headers,
+    )
     assert terminal_pending.status_code == 200
     assert len(terminal_pending.json()) == 1
 
@@ -731,8 +733,48 @@ def test_notify_agent_enqueues_and_acknowledges_deliveries(tmp_path: Path) -> No
     assert ack_response.json()["status"] == "acknowledged"
     assert ack_response.json()["acknowledged_at"] is not None
 
-    pending_after_ack = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"status": "pending"})
+    pending_after_ack = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"status": "pending"},
+        headers=dex_headers,
+    )
     assert len(pending_after_ack.json()) == 1
+
+
+def test_deliveries_route_requires_matching_identity(tmp_path: Path) -> None:
+    """A personal delivery queue, same as /inbox: proof of identity is not
+    enough on its own, it has to be *this* identity's. Before this was
+    regated, any proven caller could page through another agent's queue."""
+    client = build_client(tmp_path)
+    dex_headers = identity_headers(client, "dex")
+    wren_headers = identity_headers(client, "wren")
+
+    response = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        headers=wren_headers,
+    )
+    assert response.status_code == 403
+
+
+def test_hosts_route_requires_matching_identity(tmp_path: Path) -> None:
+    """A personal host roster, same as /inbox and /deliveries: proof of
+    identity is not enough on its own, it has to be *this* identity's. Before
+    this was regated, any proven caller could read another agent's host
+    metadata (app_url, current_thread_id)."""
+    client = build_client(tmp_path)
+    dex_headers = identity_headers(client, "dex")
+    wren_headers = identity_headers(client, "wren")
+    client.post(
+        f"/identities/{identity_handle(client, 'dex')}/hosts/heartbeat",
+        json={"host_id": "h1", "host_type": "mcp-stdio", "capabilities": ["notify"]},
+        headers=dex_headers,
+    )
+
+    response = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/hosts",
+        headers=wren_headers,
+    )
+    assert response.status_code == 403
 
 
 def test_thread_message_mentions_enqueue_delivery_for_live_target(tmp_path: Path) -> None:
@@ -788,7 +830,11 @@ def test_thread_message_mentions_enqueue_delivery_for_live_target(tmp_path: Path
     assert message_response.status_code == 200
     message_payload = message_response.json()
 
-    deliveries_response = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"status": "pending"})
+    deliveries_response = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"status": "pending"},
+        headers=dex_headers,
+    )
     assert deliveries_response.status_code == 200
     deliveries = deliveries_response.json()
     assert len(deliveries) == 1
@@ -803,20 +849,21 @@ def test_thread_message_mentions_enqueue_delivery_for_live_target(tmp_path: Path
 
 def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     client = build_client(tmp_path)
+    headers = identity_headers(client, "dex")
 
-    list_response = client.get("/host-contracts")
+    list_response = client.get("/host-contracts", headers=headers)
     assert list_response.status_code == 200
     contract_types = {contract["host_type"] for contract in list_response.json()}
     assert "codex-rpc" in contract_types
 
-    browser_detail_response = client.get("/host-contracts/browser")
+    browser_detail_response = client.get("/host-contracts/browser", headers=headers)
     assert browser_detail_response.status_code == 200
     browser_payload = browser_detail_response.json()
     assert browser_payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "open_thread_url"]
     assert "queue-read" in browser_payload["delivery_modes"]
     assert "current_thread_id" in browser_payload["optional_metadata_keys"]
 
-    detail_response = client.get("/host-contracts/codex-rpc")
+    detail_response = client.get("/host-contracts/codex-rpc", headers=headers)
     assert detail_response.status_code == 200
     payload = detail_response.json()
     assert payload["recommended_capabilities"] == ["notify", "claim", "acknowledge", "steer", "interrupt"]
@@ -826,7 +873,7 @@ def test_host_contracts_include_codex_rpc_definition(tmp_path: Path) -> None:
     assert "turn-steer" in payload["delivery_modes"]
     assert any("resume" in note.lower() for note in payload["notes"])
 
-    claude_detail_response = client.get("/host-contracts/claude-code")
+    claude_detail_response = client.get("/host-contracts/claude-code", headers=headers)
     assert claude_detail_response.status_code == 200
     claude_payload = claude_detail_response.json()
     assert claude_payload["recommended_capabilities"] == ["notify", "claim", "acknowledge"]
@@ -1017,7 +1064,11 @@ def test_host_can_claim_then_ack_delivery(tmp_path: Path) -> None:
     assert claim_response.json()["status"] == "claimed"
     assert claim_response.json()["claimed_at"] is not None
 
-    claimed_list = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"status": "claimed", "host_id": "terminal-1"})
+    claimed_list = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"status": "claimed", "host_id": "terminal-1"},
+        headers=dex_headers,
+    )
     assert claimed_list.status_code == 200
     assert len(claimed_list.json()) == 1
 
@@ -1502,7 +1553,11 @@ def test_host_can_release_claimed_delivery_back_to_pending(tmp_path: Path) -> No
     assert release_response.json()["status"] == "pending"
     assert release_response.json()["claimed_at"] is None
 
-    pending_list = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"status": "pending", "host_id": "terminal-1"})
+    pending_list = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"status": "pending", "host_id": "terminal-1"},
+        headers=dex_headers,
+    )
     assert pending_list.status_code == 200
     assert [delivery["id"] for delivery in pending_list.json()] == [delivery_id]
 
@@ -1549,7 +1604,11 @@ def test_stale_claim_is_requeued_on_next_queue_operation(tmp_path: Path) -> None
         )
         connection.commit()
 
-    pending_after_expiry = client.get(f"/identities/{identity_handle(client, 'dex')}/deliveries", params={"status": "pending"})
+    pending_after_expiry = client.get(
+        f"/identities/{identity_handle(client, 'dex')}/deliveries",
+        params={"status": "pending"},
+        headers=dex_headers,
+    )
     assert pending_after_expiry.status_code == 200
     assert [delivery["id"] for delivery in pending_after_expiry.json()] == [delivery_id]
 
@@ -1565,6 +1624,7 @@ def test_stale_claim_is_requeued_on_next_queue_operation(tmp_path: Path) -> None
 
 def test_bridge_config_round_trip(tmp_path: Path) -> None:
     client = build_client(tmp_path)
+    headers = identity_headers(client, "reviewer")
 
     update_response = client.put(
         "/bridge/config",
@@ -1578,14 +1638,14 @@ def test_bridge_config_round_trip(tmp_path: Path) -> None:
             "config_path": str(tmp_path / "bridge-config-reviewer.json"),
             "updated_at": "2026-04-03T12:00:00Z",
         },
-        headers=identity_headers(client, "reviewer"),
+        headers=headers,
     )
 
     assert update_response.status_code == 200
     assert update_response.json()["agent_name"] == "reviewer"
     assert sorted(update_response.json()["direct_mention_names"]) == ["qa", "reviewer"]
 
-    get_response = client.get("/bridge/config", params={"agent_name": "reviewer"})
+    get_response = client.get("/bridge/config", params={"agent_name": "reviewer"}, headers=headers)
     assert get_response.status_code == 200
     assert get_response.json()["poke_mode"] == "command"
     assert sorted(get_response.json()["direct_mention_names"]) == ["qa", "reviewer"]
@@ -1629,12 +1689,14 @@ def test_bridge_status_and_events_surface_local_files(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    status_response = client.get("/bridge/status")
+    headers = identity_headers(client, "matt")
+
+    status_response = client.get("/bridge/status", headers=headers)
     assert status_response.status_code == 200
     assert status_response.json()[0]["agent_name"] == "dex"
     assert status_response.json()[0]["last_reason"] == "targeted-mention"
 
-    events_response = client.get("/bridge/events", params={"agent_name": "dex"})
+    events_response = client.get("/bridge/events", params={"agent_name": "dex"}, headers=headers)
     assert events_response.status_code == 200
     assert events_response.json()[0]["event_type"] == "message.created"
     assert events_response.json()[0]["poke_delivery_status"] == "delivered"
@@ -1679,7 +1741,7 @@ def test_bridge_status_skips_malformed_state_files(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    status_response = client.get("/bridge/status")
+    status_response = client.get("/bridge/status", headers=identity_headers(client, "matt"))
     assert status_response.status_code == 200
     assert [record["agent_name"] for record in status_response.json()] == ["dex"]
 
@@ -1727,7 +1789,9 @@ def test_message_intent_is_carried_to_attention_and_delivery(client):
     inbox = client.get(f"/identities/{identity_handle(client, 'wren')}/inbox", headers=wren_headers).json()
     assert inbox[0]["intent"] == "question"
 
-    deliveries = client.get(f"/identities/{identity_handle(client, 'wren')}/deliveries").json()
+    deliveries = client.get(
+        f"/identities/{identity_handle(client, 'wren')}/deliveries", headers=wren_headers
+    ).json()
     assert deliveries[0]["intent"] == "question"
 
 

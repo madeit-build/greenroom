@@ -1,14 +1,16 @@
+import logging
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_collab.bridge_runtime import list_bridge_events, list_bridge_statuses, load_bridge_config, save_bridge_config
+from agent_collab import credentials
 from agent_collab.config import (
+    ANON_READ,
     APP_NAME,
-    AUTH_TOKEN,
     DATABASE_URL,
     DB_PATH,
     DEFAULT_AGENT_NAME,
@@ -41,12 +43,14 @@ from agent_collab.models import (
     MessageAuthor,
     MessageRecord,
     MintIdentityRequest,
+    MintIdentityResponse,
     NotifyAgentPlan,
     NotifyAgentResult,
     NotifyAgentRequest,
     PresenceHeartbeatRequest,
     PresenceRecord,
     ResolveThreadRequest,
+    SessionConfig,
     ThreadCreateRequest,
     ThreadDetail,
     ThreadLineage,
@@ -56,7 +60,7 @@ from agent_collab.models import (
 )
 from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
 from agent_collab.postgres_store import PostgresCollaborationStore
-from agent_collab.security import require_identity_handle
+from agent_collab.security import ISSUE_HEADER, WS_AUTH_SUBPROTOCOL, identity_is_proven_and_claimed, prove_identity
 from agent_collab.summaries import derive_delivery_summary
 from agent_collab.store import (
     CollaborationStore,
@@ -67,6 +71,8 @@ from agent_collab.store import (
     ThreadAlreadyDecidedError,
 )
 
+logger = logging.getLogger(__name__)
+
 app = FastAPI(title=APP_NAME, version="0.1.0")
 # parents[1] is src/: the frontend now lives beside agent_collab under src/,
 # and the Docker image mirrors that layout at /app/src/frontend/dist.
@@ -75,6 +81,50 @@ FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 BRIDGE_DATA_DIR = DB_PATH.parent
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend-assets")
+
+
+@app.middleware("http")
+async def attach_issued_credential(request: Request, call_next):
+    """Delivers a claim-on-first-use secret on whatever response the request
+    that minted it produces -- success, an HTTPException, or a raw crash.
+
+    `prove_identity` cannot set the header itself: it runs inside a FastAPI
+    dependency, and FastAPI discards a dependency's `Response` mutations once
+    the route it guards raises (a 404 on an unknown thread, a 422 on a bad
+    handoff, anything). A caller whose very first request happens to also be
+    malformed would otherwise bind an identity to a secret it was never
+    handed -- locked out permanently, no way to recover except adoption of
+    its own freshly-claimed handle.
+
+    An HTTPException is turned into a response by FastAPI's exception
+    handling *before* it reaches us, so reading `request.state` after
+    `call_next` returns is enough for that case. A plain exception is not:
+    `ServerErrorMiddleware` sits outside this middleware in the stack, so
+    `call_next` itself raises instead of returning a 500 -- there is no
+    response for us to attach the header to unless we build one. Catching
+    here and returning our own 500 (carrying the header, if one was issued)
+    is what keeps a first-use bind from stranding its secret when the route
+    it happened to be on then hits something unexpected, like a
+    `sqlite3.OperationalError` under write contention.
+    """
+    try:
+        response = await call_next(request)
+    except Exception:
+        issued = getattr(request.state, "issued_credential", None)
+        if issued is None:
+            raise
+        # A crash-during-first-use bind still has to reach the operator, not
+        # just the caller holding the credential in the response below.
+        logger.exception("Unhandled error after a first-use credential claim on %s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal Server Error"},
+            headers={ISSUE_HEADER: issued},
+        )
+    issued = getattr(request.state, "issued_credential", None)
+    if issued is not None:
+        response.headers[ISSUE_HEADER] = issued
+    return response
 
 
 def build_store() -> CollaborationStoreProtocol:
@@ -146,35 +196,43 @@ async def broadcast_delivery_change() -> None:
 
 
 def resolve_identity_handle(
-    handle: Annotated[str, Depends(require_identity_handle)],
+    request: Request,
+    x_identity_handle: Annotated[str | None, Header(alias="X-Identity-Handle")] = None,
+    x_identity_token: Annotated[str | None, Header(alias="X-Identity-Token")] = None,
 ) -> str:
-    """Reject a handle no identity holds, at the request boundary.
+    """Require proof of an identity, not just an assertion of its handle.
 
-    `require_identity_handle` only checks that the header is present and that
-    the token matches; it has no store access, which is why this lives here
-    rather than in security.py. Without it an unminted or made-up handle sailed
-    through to the write paths, where the display-name fallbacks turned it into
-    permanent snapshot data: `X-Identity-Handle: agt_deadbeefdeadbeef` wrote
-    `threads.created_by` / `messages.author` / `messages.author_avatar` as the
-    raw handle (rendered verbatim in ThreadCard, MessageCard, the composer
-    typeahead, and the bridge daemon's notifications, with no reverse path), and
-    `X-Identity-Handle: wren` -- a display name, not a handle -- authored
-    messages as `wren` without holding that name.
+    A handle alone used to be enough (`X-Identity-Handle: agt_deadbeefdeadbeef`
+    sailed straight through to the write paths, and `X-Identity-Handle: wren` --
+    a display name, not a handle -- authored messages as `wren` without holding
+    that name). Now the caller must also hold the secret that matches the
+    handle's stored credential digest, proven by `prove_identity`.
 
-    The realistic trigger was never curl: the browser reads its handle out of
-    localStorage, so every tab left open across the migration posts a handle the
-    database has never heard of. 404 tells it to re-resolve.
+    Unknown handle, missing token, and wrong token all fail exactly the same
+    way -- a 401 with one shared body -- so a credential-less caller cannot use
+    this endpoint to enumerate which handles exist. An identity minted before
+    credentials existed (no digest yet) binds to its first caller here and
+    receives the secret once, via the `attach_issued_credential` middleware;
+    every request after that must present it.
 
-    Deliberately NOT applied to `POST /identities` or `GET /identities`: minting
-    is how the first handle comes into existence, and the roster is how a client
-    finds out its stored one is gone.
+    Deliberately NOT applied to `POST /identities`: minting is how the first
+    handle comes into existence. `GET /identities` is not exempt -- like every
+    other read, it closes behind `require_read_access` unless `ANON_READ` is
+    set.
     """
-    if store.get_identity(handle) is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Unknown identity handle. Mint one with POST /identities.",
-        )
-    return handle
+    return prove_identity(store, request, x_identity_handle, x_identity_token)
+
+
+def require_read_access(
+    request: Request,
+    x_identity_handle: Annotated[str | None, Header(alias="X-Identity-Handle")] = None,
+    x_identity_token: Annotated[str | None, Header(alias="X-Identity-Token")] = None,
+) -> str | None:
+    """Gate every GET behind the same proof writes require, unless the
+    instance has explicitly opened reads to anonymous callers."""
+    if ANON_READ:
+        return None
+    return prove_identity(store, request, x_identity_handle, x_identity_token)
 
 
 def _require_matching_identity(path_handle: str, current_handle: str) -> str:
@@ -190,8 +248,9 @@ def _resolve_display_name(handle: str) -> str:
 
     There is no fallback to the raw handle. A snapshot is never revised, so a
     handle written here would be permanent and unreadable forever; every caller
-    depends on `resolve_identity_handle`, which has already 404'd an unknown
-    handle, so this raising is a bug report rather than a user-facing path.
+    depends on `resolve_identity_handle`, which has already rejected an
+    unproven handle with a 401, so this raising is a bug report rather than a
+    user-facing path.
     """
     identity = store.get_identity(handle)
     if identity is None:
@@ -232,6 +291,10 @@ _BUILD_STUB_HTML = """<!doctype html>
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
 def home():
+    # Not gated behind require_read_access, unlike the API's GETs: this is the
+    # SPA shell (or its build stub), not collaboration data. It has to be
+    # reachable with no credentials at all -- it's how a browser gets far
+    # enough to mint an identity and store one in the first place.
     index_file = FRONTEND_DIST_DIR / "index.html"
     if index_file.exists():
         return FileResponse(index_file)
@@ -243,22 +306,25 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/session/config")
-def session_config() -> dict[str, str | bool]:
-    return {
-        "default_agent_name": DEFAULT_AGENT_NAME,
-        "auth_token_required": AUTH_TOKEN is not None,
-        "app_name": APP_NAME,
-    }
+@app.get("/session/config", response_model=SessionConfig)
+def session_config() -> SessionConfig:
+    return SessionConfig(
+        default_agent_name=DEFAULT_AGENT_NAME,
+        app_name=APP_NAME,
+        anon_read=ANON_READ,
+    )
 
 
 @app.get("/bridge/status", response_model=list[BridgeStatusRecord])
-def bridge_status() -> list[BridgeStatusRecord]:
+def bridge_status(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[BridgeStatusRecord]:
     return list_bridge_statuses(BRIDGE_DATA_DIR)
 
 
 @app.get("/bridge/events", response_model=list[BridgeEventRecord])
 def bridge_events(
+    _: Annotated[str | None, Depends(require_read_access)],
     agent_name: str | None = Query(default=None),
     limit: int = Query(default=40, ge=1, le=200),
 ) -> list[BridgeEventRecord]:
@@ -266,7 +332,10 @@ def bridge_events(
 
 
 @app.get("/bridge/config", response_model=BridgeRuntimeConfigRecord)
-def bridge_config(agent_name: str = Query(default=DEFAULT_AGENT_NAME)) -> BridgeRuntimeConfigRecord:
+def bridge_config(
+    _: Annotated[str | None, Depends(require_read_access)],
+    agent_name: str = Query(default=DEFAULT_AGENT_NAME),
+) -> BridgeRuntimeConfigRecord:
     return load_bridge_config(BRIDGE_DATA_DIR, agent_name)
 
 
@@ -279,36 +348,46 @@ def update_bridge_config(
 
 
 @app.get("/presence", response_model=list[PresenceRecord])
-def list_presence() -> list[PresenceRecord]:
+def list_presence(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[PresenceRecord]:
     return store.list_presence(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
 @app.get("/hosts", response_model=list[HostRegistrationRecord])
-def list_hosts() -> list[HostRegistrationRecord]:
+def list_hosts(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[HostRegistrationRecord]:
     return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
 @app.get("/host-contracts", response_model=list[HostContractRecord])
-def get_host_contracts() -> list[HostContractRecord]:
+def get_host_contracts(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[HostContractRecord]:
     return list_host_contracts()
 
 
 @app.get("/host-contracts/{host_type}", response_model=HostContractRecord)
-def get_host_contract_detail(host_type: str) -> HostContractRecord:
+def get_host_contract_detail(
+    host_type: str,
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> HostContractRecord:
     contract = get_host_contract(host_type)
     if contract is None:
         raise HTTPException(status_code=404, detail="Host contract not found.")
     return contract
 
 
-@app.post("/identities", response_model=IdentityRecord)
-def mint_identity(request: MintIdentityRequest) -> IdentityRecord:
+@app.post("/identities", response_model=MintIdentityResponse)
+def mint_identity(request: MintIdentityRequest) -> MintIdentityResponse:
     try:
-        return store.mint_identity(
+        record, secret = store.mint_identity_with_credential(
             display_name=request.display_name,
             avatar=request.avatar,
             provisional=request.provisional,
         )
+        return MintIdentityResponse(**record.model_dump(), credential=secret)
     except InvalidDisplayNameError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except DisplayNameTakenError as error:
@@ -316,7 +395,9 @@ def mint_identity(request: MintIdentityRequest) -> IdentityRecord:
 
 
 @app.get("/identities", response_model=list[IdentityRecord])
-def list_identities() -> list[IdentityRecord]:
+def list_identities(
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> list[IdentityRecord]:
     return store.list_identities(ttl_seconds=PRESENCE_TTL_SECONDS)
 
 
@@ -328,9 +409,9 @@ def claim_identity(
 ) -> IdentityRecord:
     if handle != current_handle:
         raise HTTPException(status_code=403, detail="Identity mismatch.")
-    # `resolve_identity_handle` has already 404'd an unknown `current_handle`,
-    # and the check above makes `handle` the same string, so there is no second
-    # existence check to do here.
+    # `resolve_identity_handle` has already rejected an unproven `current_handle`
+    # with a 401, and the check above makes `handle` the same string, so there
+    # is no second existence check to do here.
     try:
         return store.claim_display_name(
             handle, display_name=request.display_name, avatar=request.avatar
@@ -341,15 +422,18 @@ def claim_identity(
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-@app.post("/identities/{target_handle}/adopt", response_model=IdentityRecord)
+@app.post("/identities/{target_handle}/adopt", response_model=MintIdentityResponse)
 def adopt_identity(
     target_handle: str,
     caller_handle: Annotated[str, Depends(resolve_identity_handle)],
-) -> IdentityRecord:
+) -> MintIdentityResponse:
     """A separate endpoint from `claim`, because adoption transfers an inbox and
-    must never happen as a side effect of asking for a name."""
+    must never happen as a side effect of asking for a name. Adoption also
+    rotates the credential: the dead workspace's secret dies the moment
+    adoption succeeds, and the adopter walks away with a fresh one. There is
+    no separate rotation endpoint -- adoption IS rotation."""
     try:
-        return store.adopt_identity(
+        adopted = store.adopt_identity(
             target_handle,
             caller_handle=caller_handle,
             ttl_seconds=PRESENCE_TTL_SECONDS,
@@ -358,11 +442,22 @@ def adopt_identity(
         raise HTTPException(status_code=404, detail=str(error)) from error
     except IdentityIsLiveError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    secret, digest = credentials.issue()
+    store.set_identity_credential_hash(adopted.handle, digest)
+    return MintIdentityResponse(**adopted.model_dump(), credential=secret)
 
 
 @app.get("/identities/{handle}/hosts", response_model=list[HostRegistrationRecord])
-def list_agent_hosts(handle: str) -> list[HostRegistrationRecord]:
-    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=handle)
+def list_agent_hosts(
+    handle: str,
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
+) -> list[HostRegistrationRecord]:
+    # A personal host roster, same as /inbox and /deliveries: proof of
+    # identity alone is not enough, it has to be *this* identity's. A bare
+    # require_read_access let any proven caller -- or, under ANON_READ,
+    # anyone -- read another agent's host metadata (app_url, current_thread_id).
+    resolved_handle = _require_matching_identity(handle, current_handle)
+    return store.list_hosts(ttl_seconds=PRESENCE_TTL_SECONDS, agent_handle=resolved_handle)
 
 
 @app.post("/presence/heartbeat", response_model=PresenceRecord)
@@ -449,11 +544,17 @@ async def notify_agent(
 @app.get("/identities/{handle}/deliveries", response_model=list[AgentDeliveryRecord])
 def list_agent_deliveries(
     handle: str,
+    current_handle: Annotated[str, Depends(resolve_identity_handle)],
     status: str | None = Query(default=None, pattern="^(pending|claimed|acknowledged)$"),
     host_id: str | None = Query(default=None),
 ) -> list[AgentDeliveryRecord]:
+    # A personal delivery queue, same as /inbox: proof of identity alone is
+    # not enough, it must be *this* identity's. Regated from a bare
+    # require_read_access, which would have let any proven caller -- or, under
+    # ANON_READ, anyone at all -- page through another agent's queue.
+    resolved_handle = _require_matching_identity(handle, current_handle)
     return store.list_agent_deliveries(
-        agent_handle=handle,
+        agent_handle=resolved_handle,
         status=status,
         host_id=host_id,
         claim_ttl_seconds=DELIVERY_CLAIM_TTL_SECONDS,
@@ -558,6 +659,7 @@ async def create_thread(
 
 @app.get("/threads", response_model=list[ThreadRecord])
 def list_threads(
+    _: Annotated[str | None, Depends(require_read_access)],
     status: str | None = Query(default=None, pattern="^(open|resolved)$"),
     repo: str | None = Query(default=None),
     branch: str | None = Query(default=None),
@@ -568,7 +670,10 @@ def list_threads(
 
 
 @app.get("/threads/{thread_id}", response_model=ThreadDetail)
-def get_thread(thread_id: str) -> ThreadDetail:
+def get_thread(
+    thread_id: str,
+    _: Annotated[str | None, Depends(require_read_access)],
+) -> ThreadDetail:
     detail = store.get_thread_detail(thread_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
@@ -578,7 +683,7 @@ def get_thread(thread_id: str) -> ThreadDetail:
 @app.get("/threads/{thread_id}/lineage", response_model=ThreadLineage)
 def get_thread_lineage(
     thread_id: str,
-    _: Annotated[str, Depends(resolve_identity_handle)],
+    _: Annotated[str | None, Depends(require_read_access)],
 ) -> ThreadLineage:
     lineage = store.thread_lineage(thread_id)
     if lineage is None:
@@ -589,6 +694,7 @@ def get_thread_lineage(
 @app.get("/threads/{thread_id}/messages", response_model=ThreadMessagesAfterResponse)
 def get_thread_messages(
     thread_id: str,
+    _: Annotated[str | None, Depends(require_read_access)],
     after: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=200),
 ) -> ThreadMessagesAfterResponse:
@@ -736,8 +842,48 @@ def mark_thread_read(
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket) -> None:
-    await websocket.accept()
+async def websocket_endpoint(
+    websocket: WebSocket,
+    handle: str | None = None,
+) -> None:
+    """Every broadcast is full message bodies -- summary, details, author --
+    so this socket is a read, and reads close behind proof the same as every
+    GET.
+
+    The proof travels via the `Sec-WebSocket-Protocol` subprotocol list, not
+    a query param: `new WebSocket(url, ["greenroom.auth.v1", token])` sets it
+    from the browser, and unlike a query string it does not end up in access
+    or proxy logs. `handle` stays an ordinary query param -- it is not a
+    secret, only the token needs to stay out of logs. Starlette hands the
+    offered list back joined as one comma-separated header value; this reads
+    it directly rather than trusting `websocket.scope["subprotocols"]`, since
+    the header is the actual wire contract both ends have to agree on.
+
+    No first-use claim here: an unclaimed identity is refused outright rather
+    than bound, because there is no response header on a WS handshake to hand
+    the minted secret back on -- claiming here would permanently strand it.
+    Claim over HTTP first, then connect.
+
+    Refuse-before-accept: a rejected handshake is `websocket.close(code=1008)`
+    called *before* `accept()`. A real browser sees this as an HTTP 403
+    handshake rejection, not a 1008 close frame -- only `TestClient` exposes
+    the 1008 code directly -- so the frontend must not branch on reading it.
+    """
+    offered = [value.strip() for value in websocket.headers.get("sec-websocket-protocol", "").split(",") if value.strip()]
+    token = next((value for value in offered if value != WS_AUTH_SUBPROTOCOL), None)
+
+    if not ANON_READ:
+        if not identity_is_proven_and_claimed(store, handle, token):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept(subprotocol=WS_AUTH_SUBPROTOCOL)
+    else:
+        # Anyone may read under ANON_READ; no token is required. Still echo
+        # the sentinel back if the caller offered it, since a client that
+        # offers a subprotocol and gets none accepted has its handshake
+        # rejected by the WebSocket spec.
+        await websocket.accept(subprotocol=WS_AUTH_SUBPROTOCOL if WS_AUTH_SUBPROTOCOL in offered else None)
+
     connections.add(websocket)
     try:
         while True:
