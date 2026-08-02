@@ -8,6 +8,7 @@ docs/wip-notes.md
 node_modules/
 src/frontend/dist/
 src/mcp-server/dist/
+src/bridge-daemon/dist/
 *.tsbuildinfo
 src/frontend/.vitest-localstorage.db*
 .DS_Store
