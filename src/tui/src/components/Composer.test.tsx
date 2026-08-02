@@ -252,6 +252,70 @@ test("rendering with two fields shows both, focused on the first", () => {
   expect(topicLine).not.toBe(bodyLine);
 });
 
+// Fix round 1: `maxLength` is a general field property (any field can
+// declare one), not a topic-specific branch -- these tests exercise it
+// through a field named "topic" only because that happens to be Task 14's
+// own motivating case (ThreadCreateRequest's 200-char server cap), not
+// because the mechanism itself knows the field's name or position.
+const LIMITED_FIELD: ComposerField[] = [
+  { key: "topic", label: "topic", placeholder: "what is this about", maxLength: 10 },
+];
+
+test("a field with maxLength clamps further typing once the cap is reached, rather than rejecting the keystroke", async () => {
+  const { lastFrame, stdin } = render(<Composer fields={LIMITED_FIELD} {...baseProps()} />);
+  await press(stdin, "0123456789"); // exactly 10 -- fills the cap
+  await waitForFrame(lastFrame, "0123456789");
+  await press(stdin, "X"); // the 11th character
+  // Give the (correctly) dropped keystroke a real chance to have landed
+  // before asserting its absence -- same "wait on an unrelated positive
+  // signal first" pattern the empty-field submit-block tests above use,
+  // since there is no other observable side effect a dropped character
+  // produces.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(lastFrame() ?? "").not.toContain("X");
+  expect(lastFrame() ?? "").toContain("0123456789");
+});
+
+test("a single write that crosses maxLength in one event keeps only what fits, not the whole write or none of it", async () => {
+  const { lastFrame, stdin } = render(<Composer fields={LIMITED_FIELD} {...baseProps()} />);
+  stdin.write("0123456789ABCDE"); // 15 characters in one event, cap is 10
+  await waitForFrame(lastFrame, "0123456789");
+  expect(lastFrame() ?? "").not.toContain("A");
+});
+
+test("backspace past a clamped value still works normally", async () => {
+  const { lastFrame, stdin } = render(<Composer fields={LIMITED_FIELD} {...baseProps()} />);
+  await press(stdin, "0123456789ABCDE"); // clamped to "0123456789"
+  await waitForFrame(lastFrame, "0123456789");
+  await press(stdin, "\x7f"); // backspace
+  await waitForFrame(lastFrame, "012345678");
+  expect(lastFrame() ?? "").not.toContain("0123456789");
+});
+
+test("a field with maxLength shows a running count; a field without one shows none", () => {
+  const { lastFrame } = render(<Composer fields={[...LIMITED_FIELD, ...ONE_FIELD]} {...baseProps()} />);
+  const frame = lastFrame() ?? "";
+  const topicLine = frame.split("\n").find((line) => line.includes("topic")) ?? "";
+  const messageLine = frame.split("\n").find((line) => line.includes("message")) ?? "";
+  expect(topicLine).toContain("(0/10)");
+  expect(messageLine).not.toMatch(/\(\d+\/\d+\)/);
+});
+
+// ^s's own gate (allFieldsFilled) is unaffected by maxLength -- a clamped,
+// non-empty value still submits normally. This is the actual guarantee Task
+// 14's fix round asked for: a 422 from a too-long topic is now impossible
+// because the value itself can never get that long, not because submission
+// is additionally blocked on top of clamping.
+test("^s still submits a field at its maxLength normally", async () => {
+  const onSubmit = vi.fn();
+  const { stdin } = render(<Composer fields={LIMITED_FIELD} {...baseProps()} onSubmit={onSubmit} intent="fyi" />);
+  await press(stdin, "0123456789ABCDE"); // clamped to "0123456789"
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => {
+    expect(onSubmit).toHaveBeenCalledWith({ topic: "0123456789" }, "fyi");
+  });
+});
+
 test("backspace removes the last character typed into the focused field", async () => {
   const { lastFrame, stdin } = render(<Composer fields={ONE_FIELD} {...baseProps()} />);
   stdin.write("hellx");

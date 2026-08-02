@@ -588,12 +588,20 @@ export function createRoom(deps: RoomDeps): Room {
         // Reuses replyErrorMessage rather than a third parser: create_thread's
         // own explicit failure (InvalidThreadReferenceError -> 400,
         // main.py:654-655) carries a plain string detail, handled identically
-        // to reply()'s 422 case; a Pydantic validation 422 (e.g. a topic over
-        // ThreadCreateRequest's 200-char max, which Composer does not enforce
-        // client-side) carries a list, which matches neither of
-        // replyErrorMessage's specific shapes and falls through to its own
-        // generic fallback -- exactly the behavior a dedicated parser for
-        // this endpoint would have to write from scratch anyway.
+        // to reply()'s 422 case. A Pydantic validation 422 (list-shaped
+        // detail, matching neither of replyErrorMessage's specific shapes) is
+        // the one case that would only get its generic fallback rather than a
+        // real message -- but fix round 1 closed the only input this
+        // composer can produce that would trigger one: `topic`'s `maxLength`
+        // (App.tsx's NEW_THREAD_FIELDS) is ThreadCreateRequest.topic's own
+        // 200-char cap, so a too-long topic is now untypeable rather than
+        // merely unreported, and `summary` (firstLine(details), capped at
+        // 120) never approaches its own 500-char cap either. What's left
+        // reachable from createThread through this form is a 400 (plain
+        // string, already handled) or a network/5xx failure (already falls
+        // through replyErrorMessage's generic branch correctly, same as
+        // reply()'s own network-throw case) -- no remaining gap a dedicated
+        // parser would close.
         deps.diagnostics?.log("room.startThread.create_failed", {
           status: error instanceof ApiError ? error.status : undefined,
         });

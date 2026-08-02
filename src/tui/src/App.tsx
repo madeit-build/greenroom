@@ -39,8 +39,17 @@ const REPLY_FIELDS: ComposerField[] = [{ key: "details", label: "reply", placeho
 // match room.startThread's own parameter names (`topic`, `details`) so
 // handleStartThreadSubmit below can pass `values` straight through without a
 // translation layer.
+// `topic`'s maxLength is ThreadCreateRequest.topic's own server-side cap
+// (`Field(min_length=1, max_length=200)`, agent_collab/models.py) -- typing
+// past it is now impossible rather than merely rejected on submit, so the
+// 422 that cap used to be able to produce is unreachable through this form.
+// `details` gets no cap here: MessageCreateRequest.details has none either,
+// and the summary derived from it (room.startThread's own `firstLine(details)`)
+// tops out at firstLine's own 120-character truncation -- comfortably under
+// ThreadCreateRequest.summary's separate 500-character cap, so that path
+// never needed a guard of its own.
 const NEW_THREAD_FIELDS: ComposerField[] = [
-  { key: "topic", label: "topic", placeholder: "what's this about…" },
+  { key: "topic", label: "topic", placeholder: "what's this about…", maxLength: 200 },
   { key: "details", label: "message", placeholder: "type the first message…" },
 ];
 

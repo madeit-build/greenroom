@@ -7,6 +7,14 @@ export interface ComposerField {
   key: string;
   label: string;
   placeholder: string;
+  // A general field property, not a per-field special case -- any field can
+  // declare one (or none). Fix round 1's own reason for existing: a value
+  // that would 422 against a server-side length cap must never be typeable
+  // in the first place, not merely reported after Ctrl-S. Enforced by
+  // clamping on every keystroke (see the typing handler below), which is
+  // what makes it a hard guarantee rather than a best-effort check --
+  // `values[field.key].length` can never exceed this even mid-batch.
+  maxLength?: number;
 }
 
 export interface ComposerProps {
@@ -82,6 +90,7 @@ function FieldRow({
       <Text color={focused ? "cyan" : undefined}>{focused ? "> " : "  "}</Text>
       <Text bold={focused}>
         {field.label}
+        {field.maxLength ? ` (${value.length}/${field.maxLength})` : ""}
         {": "}
       </Text>
       {value ? <Text>{value}</Text> : <Text dimColor>{field.placeholder}</Text>}
@@ -155,7 +164,17 @@ export function Composer({ fields, intent: initialIntent, busy, error, onSubmit,
     if (!input) return;
 
     const field = fields[focusedIndex];
-    setValues((current) => ({ ...current, [field.key]: current[field.key] + input }));
+    setValues((current) => {
+      const next = current[field.key] + input;
+      // Clamped, not rejected outright: a fast multi-character write (a
+      // paste, or several buffered keystrokes landing in one input event --
+      // Composer.test.tsx's own "a single write that crosses maxLength in
+      // one event" exercises exactly this) that crosses the boundary keeps
+      // whatever fits rather than being dropped in its entirety, the same
+      // "hard cap, not a hard stop" behaviour every native maxlength text
+      // input already has.
+      return { ...current, [field.key]: field.maxLength ? next.slice(0, field.maxLength) : next };
+    });
   });
 
   return (

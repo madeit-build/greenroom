@@ -874,6 +874,34 @@ test("submitting the new-thread form calls onStartThread with the typed topic, b
   });
 });
 
+// Fix round 1: proves the real wiring, not just the generic Composer
+// mechanism (Composer.test.tsx covers that) -- App.tsx's own NEW_THREAD_FIELDS
+// gives `topic` a maxLength of 200, ThreadCreateRequest.topic's own
+// server-side cap, so a topic long enough to have 422'd before this fix now
+// simply cannot be typed, and what's submitted is the truncated 200
+// characters, not the full 250 typed.
+test("the topic field in the live new-thread form caps at 200 characters, matching ThreadCreateRequest's own limit", async () => {
+  const onStartThread = vi.fn(async () => {});
+  const { lastFrame, stdin } = render(
+    <RoomView state={state({ modal: "newThread" })} you="h-me" onReply={noopReply} {...noopThreadCallbacks} onStartThread={onStartThread} />
+  );
+  const tooLongTopic = "x".repeat(250);
+  stdin.write(tooLongTopic);
+  // Not asserted via a contiguous "x".repeat(200) in the rendered frame --
+  // Ink wraps a value this long across several lines at the fake stdout's
+  // own column width, breaking up any single long run of the literal
+  // string. The counter is what actually proves the clamp visually; the
+  // onStartThread assertion below proves the underlying value.
+  await waitForFrame(lastFrame, "(200/200)");
+  await press(stdin, "\t"); // -> body field
+  await press(stdin, "the body");
+  await waitForFrame(lastFrame, "the body");
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => {
+    expect(onStartThread).toHaveBeenCalledWith("x".repeat(200), "the body", "fyi");
+  });
+});
+
 // The "never a lost draft" guarantee for the createThread-fails half of the
 // two-call problem: both typed fields survive, exactly like a failed reply's
 // single field does, because this is still the same mounted Composer
