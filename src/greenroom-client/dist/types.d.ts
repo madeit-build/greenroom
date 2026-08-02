@@ -63,13 +63,25 @@ export interface ThreadMessagesAfterResponse {
     after: string | null;
     messages: MessageRecord[];
 }
+export interface ThreadEventSummary {
+    id: string;
+    status: "open" | "resolved";
+    latest_message_at: string | null;
+    last_message_author: string | null;
+    message_count: number;
+    has_action_requested: boolean;
+}
+export interface ResolvedThreadEventSummary extends ThreadEventSummary {
+    resolved_at: string | null;
+    resolution_note: string | null;
+}
 export type GreenroomEvent = {
     type: "message.created";
-    thread: ThreadRecord;
+    thread: ThreadEventSummary;
     message: MessageRecord;
 } | {
     type: "thread.resolved";
-    thread: ThreadRecord;
+    thread: ResolvedThreadEventSummary;
 } | {
     type: "presence.updated";
     presence: PresenceRecord;
