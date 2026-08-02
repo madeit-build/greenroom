@@ -101,3 +101,52 @@ test("surfaces unauthorized as a terminal state", async () => {
   expect(room.getState().status).toBe("unauthorized");
   room.close();
 });
+
+// Not from the brief -- added in fix round 1 after a live run against a real
+// server showed the reconnect refetch silently never fired. Drives the exact
+// three-step sequence connectSocket's own retry loop produces (disconnected,
+// then connecting, then connected -- see socket.ts's scheduleReconnect/open),
+// not a shortcut two-step connecting->connected, because a two-step sequence
+// would have passed against the original broken comparison
+// (`state.status === "disconnected"` measured at the "connected" instant,
+// which is never true since "connecting" always sits in between).
+test("reconnecting after a drop refetches presence and threads, and catches up messages via the cursor", async () => {
+  const listPresence = vi.fn(async () => [{ agent_handle: "h-wren", client_type: "agent" }]);
+  const listThreads = vi.fn(async () => [{ id: "t-1", topic: "port conflict" }]);
+  const listMessagesAfter = vi.fn(
+    async (_options: unknown, _threadId: string, after: string | null) => (
+      after === null
+        ? { thread_id: "t-1", after: null, messages: [{ id: "m-1" }] }
+        : { thread_id: "t-1", after, messages: [{ id: "m-2" }] }
+    )
+  );
+  let status: (s: string, d?: string) => void = () => {};
+  const room = createRoom(deps({
+    listPresence,
+    listThreads,
+    listMessagesAfter,
+    connect: (_o: unknown, h: { onStatus: (s: string, d?: string) => void }) => {
+      status = h.onStatus;
+      return { close: () => {} };
+    },
+  }));
+
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
+  expect(listPresence).toHaveBeenCalledTimes(1);
+  expect(listThreads).toHaveBeenCalledTimes(1);
+  expect(listMessagesAfter).toHaveBeenCalledTimes(1);
+
+  status("connected");
+  status("disconnected");
+  status("connecting");
+  status("connected");
+
+  await vi.waitFor(() => expect(listPresence).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(listThreads).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(2));
+  expect(listMessagesAfter.mock.calls[1]?.[2]).toBe("m-1");
+  expect(room.getState().messages.map((message) => message.id)).toEqual(["m-1", "m-2"]);
+  room.close();
+});

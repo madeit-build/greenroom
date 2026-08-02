@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fileURLToPath } from "node:url";
 import { render } from "ink";
 import { createDiagnostics, readHumanCredential } from "@greenroom/client";
 
@@ -17,8 +18,12 @@ import { realRoomDeps } from "./room.js";
 // into one variable, instead of calling process.exit() from three different
 // branches, is what makes it easy to see this file cannot fall through and
 // exit 0 by accident when a command is misspelled.
-async function main(): Promise<number> {
-  const [command, ...flags] = process.argv.slice(2);
+//
+// Exported (and taking `argv` instead of reading `process.argv` directly) so
+// a test can drive it without triggering the top-level `process.exit` below
+// -- see the entry-point guard at the bottom of this file.
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const [command, ...flags] = argv;
   const config = loadTuiConfig();
 
   if (command === "login") {
@@ -55,5 +60,12 @@ async function main(): Promise<number> {
   return 0;
 }
 
-const exitCode = await main();
-process.exit(exitCode);
+// Runs `main()` and calls `process.exit()` only when this file is the actual
+// process entry point (`node dist/cli.js ...` / `tsx src/cli.tsx ...` /
+// the `greenroom` bin), not when a test imports it to call `main()` directly.
+// Without this guard, importing this module for testing would immediately
+// execute the whole CLI and terminate the test runner via `process.exit()`.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const exitCode = await main();
+  process.exit(exitCode);
+}
