@@ -140,7 +140,7 @@ jobs:
           status=0
           for f in src/*.test.ts; do
             echo "::group::$f"
-            if timeout 60 npx vitest run "$f" --reporter=basic; then
+            if timeout 60 npx vitest run "$f" --reporter=verbose --reporter=hanging-process; then
               echo "OK $f"
             else
               code=$?
