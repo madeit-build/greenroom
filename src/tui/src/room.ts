@@ -1,18 +1,23 @@
 import {
-  ApiError, connectSocket, decideThread as apiDecideThread, listMessagesAfter as apiListMessagesAfter,
-  listPresence as apiListPresence, listThreads as apiListThreads, markThreadRead as apiMarkThreadRead,
-  postMessage as apiPostMessage, refreshRoster,
+  ApiError, connectSocket, decideThread as apiDecideThread, getThread as apiGetThread,
+  listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence, listThreads as apiListThreads,
+  markThreadRead as apiMarkThreadRead, postMessage as apiPostMessage, refreshRoster,
   type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageIntent, type MessageRecord,
   type PresenceRecord, type SocketHandle, type SocketHandlers, type SocketOptions, type SocketStatus,
-  type ThreadMessagesAfterResponse, type ThreadRecord,
+  type ThreadDetail, type ThreadMessagesAfterResponse, type ThreadRecord,
 } from "@greenroom/client";
 
-// Matches the `limit` ceiling FastAPI enforces on GET /threads/{id}/messages
-// (`Query(default=200, ge=1, le=200)`, src/agent_collab/main.py:699) and the
-// `limit=200` the shared client already hardcodes onto that call
-// (src/greenroom-client/src/api.ts:81). Windowing the feed to the same
-// number the server will ever hand back in one page means the cap never
-// throws away anything a single fetch could have returned anyway.
+// The cap this client ever keeps in `state.messages`, for a feed that has to
+// stay usable at 60 columns and cheap to re-render on every event, not a
+// server-enforced ceiling: GET /threads/{id} (`get_thread_detail`,
+// agent_collab/store.py) returns EVERY message for a thread, unbounded, so a
+// long-lived thread's initial load genuinely does hand back more than this
+// and this constant is what trims it to the newest 200 client-side (see
+// loadInitialMessages below). The one place a 200 IS a server-enforced
+// ceiling is GET /threads/{id}/messages's own `limit` (`Query(default=200,
+// ge=1, le=200)`, main.py:699), used only for the reconnect cursor catch-up
+// (loadMessagesAfter) -- reusing the same number there is a coincidence of
+// convenience, not a coupling either path depends on.
 export const MAX_FEED_MESSAGES = 200;
 
 // GET /identities row, trimmed to what the header actually renders (handle
@@ -87,8 +92,23 @@ export interface RoomDeps {
   websocketUrl: string;
   listPresence(options: ApiOptions): Promise<PresenceRecord[]>;
   listThreads(options: ApiOptions): Promise<ThreadRecord[]>;
+  // Fix round 1: the INITIAL load for a thread (openThread's own fetch, and
+  // refreshAfterReconnect's when no cursor has been established yet) uses
+  // this, not listMessagesAfter below -- see loadInitialMessages' own
+  // comment for why. Matches the working convention already established
+  // elsewhere in this codebase: the browser frontend fetches thread
+  // messages via GET /threads/{id} and never calls the /messages cursor
+  // endpoint at all (src/frontend/src/lib/api/queries.ts:40).
+  getThread(options: ApiOptions, threadId: string): Promise<ThreadDetail>;
+  // Cursor catch-up ONLY -- every call site now always passes a non-null
+  // `after` (loadMessagesAfter below). GET /threads/{id}/messages's own
+  // `ORDER BY created_at ASC LIMIT 200` (store.py:1517, no cursor) is
+  // exactly backwards for an initial load (the OLDEST 200 of a
+  // >200-message thread, not the newest) -- correct ordering for what a
+  // cursor query is actually for: "everything since the last id I saw",
+  // walking forward in time from a known point, where ascending is right.
   listMessagesAfter(
-    options: ApiOptions, threadId: string, after?: string | null
+    options: ApiOptions, threadId: string, after: string
   ): Promise<ThreadMessagesAfterResponse>;
   connect(options: SocketOptions, handlers: SocketHandlers): SocketHandle;
   // Not optional, unlike listIdentities below: reply() is core to this task
@@ -292,46 +312,82 @@ export function createRoom(deps: RoomDeps): Room {
     }
   }
 
-  async function loadMessages(threadId: string, after: string | null): Promise<void> {
+  // Fix round 1: the INITIAL fetch for a thread -- kicked off by
+  // openThread() the instant it clears `state.messages` to `[]`, and by
+  // refreshAfterReconnect() when no message has ever been seen yet
+  // (`lastMessageId` still null). Uses GET /threads/{id}
+  // (`get_thread_detail`, agent_collab/store.py), which returns EVERY
+  // message for the thread, unbounded, in ascending `created_at` order --
+  // not GET /threads/{id}/messages with no cursor, whose own query is
+  // `ORDER BY created_at ASC LIMIT 200` (store.py:1517): for a thread with
+  // MORE than 200 messages, that endpoint's first page is the OLDEST 200,
+  // not the newest, and every downstream consumer of `state.messages` (the
+  // feed itself, the read cursor markRead sends, decideWithLatest's own
+  // message id) would silently be working from the wrong end of the
+  // conversation. Slicing the LAST `MAX_FEED_MESSAGES` of an ascending,
+  // unbounded list is what actually keeps the newest -- the same trick
+  // `windowed = merged.slice(-MAX_FEED_MESSAGES)` already does below, now
+  // applied to a response that can genuinely be longer than the window
+  // instead of one the server had already capped to it. The tradeoff this
+  // accepts: a very long-lived thread's initial open now transfers its full
+  // history over the wire before trimming client-side, rather than the
+  // server capping the payload itself -- accepted because it matches the
+  // working convention already established elsewhere in this codebase (see
+  // RoomDeps.getThread's own comment), not invented for this fix.
+  async function loadInitialMessages(threadId: string): Promise<void> {
     try {
-      const response = await deps.listMessagesAfter(apiOptions, threadId, after);
+      const detail = await deps.getThread(apiOptions, threadId);
       // The active thread may have changed (or the room may have closed)
       // while this was in flight; a stale response must never land on top
       // of whatever the user has since switched to.
       if (closed || state.activeThreadId !== threadId) return;
-      // `after === null` is the initial-open fetch, kicked off by
-      // openThread() the instant it clears `state.messages` to `[]` -- but
-      // Composer renders (and can post) the moment activeThreadId is set,
-      // before this fetch resolves. A reply's own POST response, or a
-      // message.created broadcast for a third party's message in this same
-      // thread, can land via appendMessageIfNew() while this request is
-      // still in flight. Read `state.messages` now (after the await, not
-      // the `[]` it was when this call started) and keep whatever is
-      // present that the fetch itself doesn't already know about, appended
-      // after the fetched page since anything appended locally during this
-      // window necessarily happened after the server's snapshot. A wholesale
-      // `response.messages` replace here would silently erase exactly the
-      // message reply() just optimistically added.
-      const merged = after === null
-        ? [...response.messages, ...state.messages.filter(
-          (existing) => !response.messages.some((fetched) => fetched.id === existing.id)
-        )]
-        : [...state.messages, ...response.messages.filter(
-          (message) => !state.messages.some((existing) => existing.id === message.id)
-        )];
+      // Same Task 11 guarantee as before, unchanged by which endpoint this
+      // fetch used to get here: Composer renders (and can post) the moment
+      // activeThreadId is set, before this fetch resolves, so a reply's own
+      // POST response or a live broadcast for this thread can land via
+      // appendMessageIfNew() while this request is still in flight. Read
+      // `state.messages` now (after the await, not the `[]` it was when
+      // this call started) and keep whatever is present that the fetch
+      // itself doesn't already know about, appended after the fetched page
+      // since anything appended locally during this window necessarily
+      // happened after the server's snapshot. A wholesale `detail.messages`
+      // replace here would silently erase exactly the message reply() just
+      // optimistically added.
+      const merged = [...detail.messages, ...state.messages.filter(
+        (existing) => !detail.messages.some((fetched) => fetched.id === existing.id)
+      )];
       const windowed = merged.slice(-MAX_FEED_MESSAGES);
       lastMessageId = windowed.at(-1)?.id ?? lastMessageId;
       setState({ messages: windowed, error: null });
-      // Scoped to `after === null` -- the initial fetch openThread() always
-      // kicks off, not every reconnect catch-up fetch (those pass the last
-      // seen id as `after`, landing in the branch above instead). Marking
-      // read is about "the human just opened this thread," which happens
-      // exactly once per openThread() call, not once per background refetch.
-      // The newest id known at this point (or null, for an empty thread) is
-      // exactly what the brief asks markThreadRead to be called with.
-      if (after === null) {
-        void markRead(threadId, windowed.at(-1)?.id ?? null);
-      }
+      // Marking read is about "the human just opened this thread," which
+      // happens exactly once per openThread() call. The newest id known at
+      // this point (or null, for an empty thread) is exactly what the
+      // brief asks markThreadRead to be called with -- and is now genuinely
+      // the thread's true newest message, not whatever a 200-message ASC
+      // page happened to end on.
+      void markRead(threadId, windowed.at(-1)?.id ?? null);
+    } catch (error) {
+      if (closed || state.activeThreadId !== threadId) return;
+      deps.diagnostics?.log("room.messages.load_failed", { threadId, message: errorMessage(error) });
+      setState({ error: `could not load messages for this thread` });
+    }
+  }
+
+  // Cursor catch-up ONLY, used by refreshAfterReconnect once `lastMessageId`
+  // is known -- ascending-from-a-known-point is exactly what GET
+  // /threads/{id}/messages's own cursor semantics are for, unlike the
+  // no-cursor case loadInitialMessages now owns instead (see its own
+  // comment, and RoomDeps.listMessagesAfter's).
+  async function loadMessagesAfter(threadId: string, after: string): Promise<void> {
+    try {
+      const response = await deps.listMessagesAfter(apiOptions, threadId, after);
+      if (closed || state.activeThreadId !== threadId) return;
+      const merged = [...state.messages, ...response.messages.filter(
+        (message) => !state.messages.some((existing) => existing.id === message.id)
+      )];
+      const windowed = merged.slice(-MAX_FEED_MESSAGES);
+      lastMessageId = windowed.at(-1)?.id ?? lastMessageId;
+      setState({ messages: windowed, error: null });
     } catch (error) {
       if (closed || state.activeThreadId !== threadId) return;
       deps.diagnostics?.log("room.messages.load_failed", { threadId, message: errorMessage(error) });
@@ -427,35 +483,23 @@ export function createRoom(deps: RoomDeps): Room {
   // decision_message_id, and /decision is the only route that takes one at
   // all, DecideThreadRequest, models.py:119-120).
   //
-  // Whether that id is genuinely the thread's true newest message depends
-  // entirely on how it got into `state.messages`, and is NOT always true:
-  //  - While connected, every message.created broadcast for the active
-  //    thread is appended live (appendMessageIfNew) and MAX_FEED_MESSAGES
-  //    windowing only ever drops from the OLD end (loadMessages'
-  //    `.slice(-MAX_FEED_MESSAGES)`) -- so for a thread opened and then
-  //    watched live, the last entry really is the newest message that
-  //    exists anywhere.
-  //  - But the INITIAL fetch a fresh openThread() kicks off
-  //    (`listMessagesAfter(..., after: null)`) hits GET
-  //    /threads/{id}/messages with no cursor, and the store's own query for
-  //    that case is `ORDER BY created_at ASC LIMIT 200`
-  //    (agent_collab/store.py:1517) -- the OLDEST 200 messages, not the
-  //    newest. For a thread with 200 or fewer messages total that is the
-  //    same set either way, so this is silent. For a thread with MORE than
-  //    200 messages that this client is opening for the first time this
-  //    session, `state.messages.at(-1)` after that fetch is the 200th
-  //    message chronologically, not the thread's true newest -- and nothing
-  //    in this file ever pages forward to recover the remainder unless a
-  //    disconnect/reconnect cycle happens to trigger
-  //    `refreshAfterReconnect`'s cursor-based catch-up. This is a
-  //    pre-existing shape of GET /threads/{id}/messages (unchanged by this
-  //    task, and not a file this task's brief scopes touching), not
-  //    something decideWithLatest can correct for client-side -- there is no
-  //    "give me the tail" query this endpoint exposes today. In practice
-  //    every thread this feature is likely used against is well under 200
-  //    messages, but the honest caveat is: for a long-lived thread nobody
-  //    has watched live from early on, Ctrl-R can propose a message that is
-  //    NOT actually the newest one that exists.
+  // Fix round 1: as of loadInitialMessages using GET /threads/{id} (see its
+  // own comment), that id is now genuinely the thread's true newest message
+  // in every reachable case, not just for a thread with 200 or fewer
+  // messages total. `get_thread_detail` returns every message for the
+  // thread, unbounded, ascending -- so `.slice(-MAX_FEED_MESSAGES)` on the
+  // initial load keeps the newest MAX_FEED_MESSAGES regardless of how long
+  // the thread's full history is, the same way live message.created
+  // broadcasts (appendMessageIfNew) and the reconnect cursor catch-up
+  // (loadMessagesAfter) already only ever drop from the OLD end. Before
+  // this fix, the initial load went through GET /threads/{id}/messages with
+  // no cursor instead, whose own query is `ORDER BY created_at ASC LIMIT
+  // 200` (store.py:1517) -- for a thread with more than 200 messages,
+  // opened fresh, that returned the OLDEST 200, and this function (along
+  // with the read cursor markRead sends and the feed itself) was silently
+  // working from the wrong end of the conversation. See room.test.ts's "a
+  // thread with more than 200 messages opens showing the newest" for the
+  // regression test that would have caught it.
   async function decideWithLatest(): Promise<void> {
     const threadId = state.activeThreadId;
     const messageId = state.messages.at(-1)?.id ?? null;
@@ -524,11 +568,18 @@ export function createRoom(deps: RoomDeps): Room {
   // refetches both wholesale. Messages are the one exception: GET
   // /threads/{id}/messages takes a cursor (`after`), so the active thread's
   // feed catches up precisely instead of re-fetching everything, using the
-  // id of the last message this store actually saw as the cursor.
+  // id of the last message this store actually saw as the cursor -- unless
+  // there isn't one yet (`lastMessageId` still null, e.g. a drop this quick
+  // right after openThread(), before its own initial fetch ever resolved),
+  // in which case there is nothing to catch up FROM and this falls back to
+  // the same initial-load path openThread() itself uses.
   async function refreshAfterReconnect(): Promise<void> {
     await Promise.allSettled([loadPresence(), loadThreads(), loadIdentities()]);
-    if (state.activeThreadId) {
-      await loadMessages(state.activeThreadId, lastMessageId);
+    if (!state.activeThreadId) return;
+    if (lastMessageId) {
+      await loadMessagesAfter(state.activeThreadId, lastMessageId);
+    } else {
+      await loadInitialMessages(state.activeThreadId);
     }
   }
 
@@ -674,7 +725,7 @@ export function createRoom(deps: RoomDeps): Room {
         readCounts: { ...state.readCounts, [threadId]: knownCount },
       });
       deps.diagnostics?.log("room.thread.opened", { threadId });
-      void loadMessages(threadId, null);
+      void loadInitialMessages(threadId);
     },
     openOverlay() {
       setState({ modal: "threadPicker" });
@@ -704,6 +755,7 @@ export function realRoomDeps(
     websocketUrl: config.websocketUrl,
     listPresence: apiListPresence,
     listThreads: apiListThreads,
+    getThread: apiGetThread,
     listMessagesAfter: apiListMessagesAfter,
     postMessage: apiPostMessage,
     markThreadRead: apiMarkThreadRead,

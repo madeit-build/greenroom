@@ -16,6 +16,7 @@ function deps(overrides = {}) {
     websocketUrl: "ws://x/ws",
     listPresence: async () => [{ agent_handle: "h-wren", client_type: "agent" }],
     listThreads: async () => [{ id: "t-1", topic: "port conflict" }],
+    getThread: async () => ({ thread: thread(), messages: [] }),
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
     postMessage: async () => message(),
     markThreadRead: async () => {},
@@ -66,10 +67,10 @@ test("loads presence and threads, notifying subscribers", async () => {
 });
 
 test("appends a message.created for the active thread without refetching", async () => {
-  const listMessagesAfter = vi.fn(async () => ({ thread_id: "t-1", after: null, messages: [] }));
+  const getThread = vi.fn(async () => ({ thread: thread(), messages: [] }));
   let emit: (event: unknown) => void = () => {};
   const room = createRoom(deps({
-    listMessagesAfter,
+    getThread,
     connect: (_o: unknown, handlers: { onEvent: (e: unknown) => void }) => {
       emit = handlers.onEvent;
       return { close: () => {} };
@@ -77,11 +78,11 @@ test("appends a message.created for the active thread without refetching", async
   }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
-  await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalled());
-  const before = listMessagesAfter.mock.calls.length;
+  await vi.waitFor(() => expect(getThread).toHaveBeenCalled());
+  const before = getThread.mock.calls.length;
   emit({ type: "message.created", thread: { id: "t-1" }, message: { id: "m-9", details: "hi" } });
   expect(room.getState().messages.at(-1)).toMatchObject({ id: "m-9" });
-  expect(listMessagesAfter.mock.calls.length).toBe(before);
+  expect(getThread.mock.calls.length).toBe(before);
   room.close();
 });
 
@@ -148,17 +149,20 @@ test("surfaces unauthorized as a terminal state", async () => {
 test("reconnecting after a drop refetches presence and threads, and catches up messages via the cursor", async () => {
   const listPresence = vi.fn(async () => [{ agent_handle: "h-wren", client_type: "agent" }]);
   const listThreads = vi.fn(async () => [{ id: "t-1", topic: "port conflict" }]);
+  // The initial open goes through getThread (fix round 1); only the
+  // reconnect catch-up, which always has a cursor by then, goes through
+  // listMessagesAfter.
+  const getThread = vi.fn(async () => ({ thread: thread(), messages: [message({ id: "m-1" })] }));
   const listMessagesAfter = vi.fn(
-    async (_options: unknown, _threadId: string, after: string | null) => (
-      after === null
-        ? { thread_id: "t-1", after: null, messages: [{ id: "m-1" }] }
-        : { thread_id: "t-1", after, messages: [{ id: "m-2" }] }
+    async (_options: unknown, _threadId: string, after: string) => (
+      { thread_id: "t-1", after, messages: [message({ id: "m-2" })] }
     )
   );
   let status: (s: string, d?: string) => void = () => {};
   const room = createRoom(deps({
     listPresence,
     listThreads,
+    getThread,
     listMessagesAfter,
     connect: (_o: unknown, h: { onStatus: (s: string, d?: string) => void }) => {
       status = h.onStatus;
@@ -171,7 +175,8 @@ test("reconnecting after a drop refetches presence and threads, and catches up m
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
   expect(listPresence).toHaveBeenCalledTimes(1);
   expect(listThreads).toHaveBeenCalledTimes(1);
-  expect(listMessagesAfter).toHaveBeenCalledTimes(1);
+  expect(getThread).toHaveBeenCalledTimes(1);
+  expect(listMessagesAfter).not.toHaveBeenCalled();
 
   status("connected");
   status("disconnected");
@@ -180,9 +185,96 @@ test("reconnecting after a drop refetches presence and threads, and catches up m
 
   await vi.waitFor(() => expect(listPresence).toHaveBeenCalledTimes(2));
   await vi.waitFor(() => expect(listThreads).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(2));
-  expect(listMessagesAfter.mock.calls[1]?.[2]).toBe("m-1");
+  await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(1));
+  // The initial open already established a cursor (m-1) -- reconnect uses
+  // it, and does NOT re-fetch the whole thread via getThread again.
+  expect(getThread).toHaveBeenCalledTimes(1);
+  expect(listMessagesAfter.mock.calls[0]?.[2]).toBe("m-1");
   expect(room.getState().messages.map((message) => message.id)).toEqual(["m-1", "m-2"]);
+  room.close();
+});
+
+// The other half of the reconnect fallback (refreshAfterReconnect's own
+// comment): a thread with no messages yet never sets `lastMessageId` (an
+// empty page's `windowed.at(-1)?.id` is undefined, so it stays whatever it
+// was -- null). There is no cursor to catch up FROM in that state, so
+// reconnect must fall back to the same getThread-based initial load
+// openThread() itself uses, not call listMessagesAfter with a null cursor
+// (which the type system no longer even allows).
+test("reconnecting when the active thread has no messages yet falls back to the initial getThread load", async () => {
+  const getThread = vi.fn(async () => ({ thread: thread(), messages: [] }));
+  const listMessagesAfter = vi.fn(async () => ({ thread_id: "t-1", after: "x", messages: [] }));
+  let status: (s: string, d?: string) => void = () => {};
+  const room = createRoom(deps({
+    getThread,
+    listMessagesAfter,
+    connect: (_o: unknown, h: { onStatus: (s: string, d?: string) => void }) => {
+      status = h.onStatus;
+      return { close: () => {} };
+    },
+  }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(getThread).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(room.getState().messages).toEqual([]));
+
+  status("connected");
+  status("disconnected");
+  status("connecting");
+  status("connected");
+
+  await vi.waitFor(() => expect(getThread).toHaveBeenCalledTimes(2)); // the reconnect's own fallback call
+  expect(listMessagesAfter).not.toHaveBeenCalled();
+  room.close();
+});
+
+// Fix round 1 -- the regression test for the ordering defect flagged in
+// review: the initial load used to go through listMessagesAfter with no
+// cursor, and store.list_messages_after's own query for that case is
+// `ORDER BY created_at ASC LIMIT 200` (agent_collab/store.py:1517) -- the
+// OLDEST 200 messages of a thread with more, not the newest. This test
+// fails against that old behaviour, because a 200-message ASC page of 250
+// messages starting at m-0 simply does not contain "m-249" at all (see the
+// fix-round section of task-13-report.md for the actual red run). GET
+// /threads/{id} (`get_thread_detail`) has no such limit -- returns all 250,
+// ascending -- so the client-side `.slice(-MAX_FEED_MESSAGES)` in
+// loadInitialMessages is what now keeps the true newest 200 regardless of
+// how long the thread's full history is. Three separate consumers of that
+// same `state.messages` array are checked here, because review found the
+// defect's blast radius was three features sharing one derivation, not one:
+// the feed itself (asserted via the messages array directly), the read
+// cursor markRead sends, and decideWithLatest's own message id.
+test("a thread with more than 200 messages opens showing the newest, and both the read cursor and decideWithLatest name it", async () => {
+  const allMessages = Array.from({ length: 250 }, (_, index) => message({ id: `m-${index}` }));
+  const getThread = vi.fn(async () => ({ thread: thread(), messages: allMessages }));
+  const listMessagesAfter = vi.fn(async () => ({ thread_id: "t-1", after: "x", messages: [] }));
+  const markThreadRead = vi.fn(async () => {});
+  const decideThread = vi.fn(async () => thread({ decision_message_id: "m-249" }));
+  const room = createRoom(deps({ getThread, listMessagesAfter, markThreadRead, decideThread }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().messages).toHaveLength(200));
+
+  // The newest 200, not the oldest 200: m-249 (the true newest message that
+  // exists) is present and last; m-0..m-49 (the oldest 50) are dropped --
+  // NOT m-200..m-249, which is what an oldest-first 200-message page would
+  // have kept instead.
+  expect(room.getState().messages.at(-1)).toMatchObject({ id: "m-249" });
+  expect(room.getState().messages[0]).toMatchObject({ id: "m-50" });
+  expect(room.getState().messages.some((existing) => existing.id === "m-0")).toBe(false);
+
+  // The initial load never touches the cursor endpoint.
+  expect(listMessagesAfter).not.toHaveBeenCalled();
+
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalled());
+  expect(markThreadRead).toHaveBeenCalledWith(expect.anything(), "t-1", "m-249");
+
+  await room.decideWithLatest();
+  expect(decideThread).toHaveBeenCalledTimes(1);
+  const [, , messageId] = decideThread.mock.calls[0] as [unknown, string, string];
+  expect(messageId).toBe("m-249");
   room.close();
 });
 
@@ -284,11 +376,11 @@ test("reply rejects when there is no active thread, and still logs room.reply.fa
 test("a reply that settles after the active thread has changed clears pending without erasing the new thread's own error", async () => {
   let resolvePost: (value: unknown) => void = () => {};
   const postMessage = vi.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
-  const listMessagesAfter = vi.fn(async (_options: unknown, threadId: string) => {
+  const getThread = vi.fn(async (_options: unknown, threadId: string) => {
     if (threadId === "t-2") throw new Error("boom");
-    return { thread_id: threadId, after: null, messages: [] };
+    return { thread: thread({ id: threadId }), messages: [] };
   });
-  const room = await openedRoom({ postMessage, listMessagesAfter }); // opens t-1
+  const room = await openedRoom({ postMessage, getThread }); // opens t-1
 
   const replyPromise = room.reply("hi", "fyi"); // in flight for t-1
   expect(room.getState().pending).toBe(true);
@@ -314,12 +406,12 @@ test("a reply that settles after the active thread has changed clears pending wi
 test("a reply that fails after the active thread has changed does not overwrite the new thread's own state.error, but still logs and rejects", async () => {
   let rejectPost: (error: unknown) => void = () => {};
   const postMessage = vi.fn(() => new Promise((_resolve, reject) => { rejectPost = reject; }));
-  const listMessagesAfter = vi.fn(async (_options: unknown, threadId: string) => {
+  const getThread = vi.fn(async (_options: unknown, threadId: string) => {
     if (threadId === "t-2") throw new Error("boom");
-    return { thread_id: threadId, after: null, messages: [] };
+    return { thread: thread({ id: threadId }), messages: [] };
   });
   const log = vi.fn();
-  const room = await openedRoom({ postMessage, listMessagesAfter, diagnostics: { log, tail: () => [] } }); // opens t-1
+  const room = await openedRoom({ postMessage, getThread, diagnostics: { log, tail: () => [] } }); // opens t-1
 
   const replyPromise = room.reply("hi", "fyi"); // in flight for t-1
   expect(room.getState().pending).toBe(true);
@@ -384,26 +476,26 @@ test("dedupe order B: the message.created broadcast arrives BEFORE the POST's ow
 });
 
 // A third, related race this task's own reply() makes newly reachable: the
-// initial history fetch openThread() kicks off (`after: null`) is still in
-// flight the instant Composer can post, because activeThreadId is set (and
-// Composer rendered) synchronously, before that fetch resolves. Confirms
-// the wholesale-replace in loadMessages' `after === null` branch doesn't
-// erase a message reply() (or a broadcast) added while the fetch was still
-// outstanding.
+// initial history fetch openThread() kicks off (now via getThread -- fix
+// round 1) is still in flight the instant Composer can post, because
+// activeThreadId is set (and Composer rendered) synchronously, before that
+// fetch resolves. Confirms the wholesale-replace in loadInitialMessages
+// doesn't erase a message reply() (or a broadcast) added while the fetch
+// was still outstanding.
 test("a reply posted while the initial history fetch is still in flight survives that fetch resolving", async () => {
   let resolveHistory: (value: unknown) => void = () => {};
-  const listMessagesAfter = vi.fn(() => new Promise((resolve) => { resolveHistory = resolve; }));
+  const getThread = vi.fn(() => new Promise((resolve) => { resolveHistory = resolve; }));
   const sent = message({ id: "m-303" });
   const postMessage = vi.fn(async () => sent);
-  const room = createRoom(deps({ listMessagesAfter, postMessage }));
+  const room = createRoom(deps({ getThread, postMessage }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
 
   room.openThread("t-1"); // kicks off the (still-pending) initial history fetch
   await room.reply("hi", "fyi"); // lands while that fetch is still outstanding
   expect(room.getState().messages).toHaveLength(1);
 
-  resolveHistory({ thread_id: "t-1", after: null, messages: [] }); // the stale, now-resolving fetch
-  await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(1));
+  resolveHistory({ thread: thread(), messages: [] }); // the stale, now-resolving fetch
+  await vi.waitFor(() => expect(getThread).toHaveBeenCalledTimes(1));
   await new Promise((resolve) => setTimeout(resolve, 0)); // let its setState land
 
   expect(room.getState().messages).toHaveLength(1);
@@ -415,10 +507,10 @@ test("a reply posted while the initial history fetch is still in flight survives
 
 test("opening a thread marks it read with the newest fetched message's id", async () => {
   const markThreadRead = vi.fn(async () => {});
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-1" }), message({ id: "m-2" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-1" }), message({ id: "m-2" })],
   }));
-  const room = createRoom(deps({ markThreadRead, listMessagesAfter }));
+  const room = createRoom(deps({ markThreadRead, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
 
   room.openThread("t-1");
@@ -431,7 +523,7 @@ test("opening a thread marks it read with the newest fetched message's id", asyn
 
 test("opening a thread with no messages marks it read with null", async () => {
   const markThreadRead = vi.fn(async () => {});
-  // The base fixture's listMessagesAfter already returns an empty page.
+  // The base fixture's getThread already returns an empty page.
   const room = createRoom(deps({ markThreadRead }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
 
@@ -515,10 +607,10 @@ test("openConfirmDecision and closeModal toggle modal between none and confirmDe
 // derivation.
 test("decideWithLatest calls decideThread with the active thread and its newest known message id", async () => {
   const decideThread = vi.fn(async () => thread({ decision_message_id: "m-2", decided_by: "Matt" }));
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-1" }), message({ id: "m-2" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-1" }), message({ id: "m-2" })],
   }));
-  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  const room = createRoom(deps({ decideThread, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(2));
@@ -533,10 +625,10 @@ test("decideWithLatest calls decideThread with the active thread and its newest 
 
 test("a successful decide merges the returned thread into state.threads and closes the modal", async () => {
   const decideThread = vi.fn(async () => thread({ decision_message_id: "m-2", decided_by: "Matt", status: "resolved" }));
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-2" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-2" })],
   }));
-  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  const room = createRoom(deps({ decideThread, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
@@ -552,10 +644,10 @@ test("a successful decide merges the returned thread into state.threads and clos
 test("pending is true only for the span of decideWithLatest's request", async () => {
   let resolveDecide: (value: unknown) => void = () => {};
   const decideThread = vi.fn(() => new Promise((resolve) => { resolveDecide = resolve; }));
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-1" })],
   }));
-  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  const room = createRoom(deps({ decideThread, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
@@ -577,7 +669,7 @@ test("decideWithLatest against a thread with no messages rejects without calling
   const decideThread = vi.fn(async () => thread());
   const room = createRoom(deps({ decideThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
-  room.openThread("t-1"); // the base fixture's listMessagesAfter returns an empty page
+  room.openThread("t-1"); // the base fixture's getThread returns an empty page
 
   await expect(room.decideWithLatest()).rejects.toThrow("nothing to decide with");
   expect(decideThread).not.toHaveBeenCalled();
@@ -603,11 +695,11 @@ test("decideWithLatest with no active thread rejects, logs, and never calls deci
 // above, this one asserts modal is UNCHANGED, not closed).
 test("a failing decide (409, already decided) sets state.error with the server's own wording and leaves modal open", async () => {
   const decideThread = vi.fn(async () => { throw new ApiError(409, "Thread is already decided."); });
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-1" })],
   }));
   const log = vi.fn();
-  const room = createRoom(deps({ decideThread, listMessagesAfter, diagnostics: { log, tail: () => [] } }));
+  const room = createRoom(deps({ decideThread, getThread, diagnostics: { log, tail: () => [] } }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
@@ -623,10 +715,10 @@ test("a failing decide (409, already decided) sets state.error with the server's
 
 test("a 422 (message_id not on this thread) also sets state.error with the server's own wording", async () => {
   const decideThread = vi.fn(async () => { throw new ApiError(422, "message_id does not belong to this thread."); });
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-1" })],
   }));
-  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  const room = createRoom(deps({ decideThread, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
@@ -638,10 +730,10 @@ test("a 422 (message_id not on this thread) also sets state.error with the serve
 
 test("a network throw (not an ApiError) also sets state.error and rejects", async () => {
   const decideThread = vi.fn(async () => { throw new TypeError("fetch failed"); });
-  const listMessagesAfter = vi.fn(async () => ({
-    thread_id: "t-1", after: null, messages: [message({ id: "m-1" })],
+  const getThread = vi.fn(async () => ({
+    thread: thread(), messages: [message({ id: "m-1" })],
   }));
-  const room = createRoom(deps({ decideThread, listMessagesAfter }));
+  const room = createRoom(deps({ decideThread, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));
@@ -660,10 +752,10 @@ test("a decide that settles after the active thread has changed clears pending w
   let resolveDecide: (value: unknown) => void = () => {};
   const decideThread = vi.fn(() => new Promise((resolve) => { resolveDecide = resolve; }));
   const listThreads = vi.fn(async () => [thread({ id: "t-1" }), thread({ id: "t-2", topic: "other" })]);
-  const listMessagesAfter = vi.fn(async (_options: unknown, threadId: string) => ({
-    thread_id: threadId, after: null, messages: threadId === "t-1" ? [message({ id: "m-1" })] : [],
+  const getThread = vi.fn(async (_options: unknown, threadId: string) => ({
+    thread: thread({ id: threadId }), messages: threadId === "t-1" ? [message({ id: "m-1" })] : [],
   }));
-  const room = createRoom(deps({ decideThread, listThreads, listMessagesAfter }));
+  const room = createRoom(deps({ decideThread, listThreads, getThread }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(2));
   room.openThread("t-1");
   await vi.waitFor(() => expect(room.getState().messages).toHaveLength(1));

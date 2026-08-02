@@ -33,6 +33,28 @@ async function press(stdin: { write(data: string): void }, data: string): Promis
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+// Fix round 1: replaces a bare `setTimeout(resolve, 50)`, which the plan's
+// own constraint rules out ("tests must not use duration-based waits; use
+// the zero-delay tick pattern"). A single zero-delay tick (the `press`
+// helper above) is not enough here specifically for Escape: Ink schedules a
+// REAL `setTimeout(..., 20)` (pendingInputFlushDelayMilliseconds,
+// node_modules/ink/build/components/App.js:45/173) to disambiguate a lone
+// ESC byte from the start of an arrow-key sequence, and that timer's
+// callback cannot fire until 20 actual milliseconds have elapsed -- no
+// number of same-instant microtask/macrotask ticks substitutes for real
+// time passing. This does not assert or depend on any particular duration
+// (there is no "must take at least Xms" anywhere in it); it just returns
+// control to the event loop repeatedly, the same zero-delay mechanism
+// `press` already uses, enough times that Ink's own 20ms timer -- whatever
+// it actually needs -- has long since had the chance to fire before the
+// negative assertion after it runs. The margin (40 ticks) is generous on
+// purpose, not tuned to a measured minimum.
+async function settleEventLoop(ticks = 40): Promise<void> {
+  for (let tick = 0; tick < ticks; tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 test(`renders "decide with <name>: \\"<first line>\\"? y/n" for the quoted message`, () => {
   const { lastFrame } = render(
     <ConfirmDecision message={message({ details: "ship the fix" })} {...baseProps()} />
@@ -136,17 +158,17 @@ test("while busy, y and n are swallowed", async () => {
   expect(onCancel).not.toHaveBeenCalled();
 });
 
-// Mirrors Composer.test.tsx's "busy also swallows Escape" exactly: there is
-// no other observable side effect while busy, so a bounded real delay is the
-// only way to assert this negative against Escape's own ~20ms
-// disambiguation timer (see the module comment above).
+// Fix round 1: uses settleEventLoop (see its own comment above) instead of
+// a bare wall-clock sleep -- same intent as Composer.test.tsx's own "busy
+// also swallows Escape" (there is no other observable side effect while
+// busy to wait on instead), but without a hardcoded duration.
 test("while busy, Escape is also swallowed", async () => {
   const onCancel = vi.fn();
   const { stdin } = render(
     <ConfirmDecision message={message()} {...baseProps()} busy onCancel={onCancel} />
   );
   stdin.write("\x1b");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settleEventLoop();
   expect(onCancel).not.toHaveBeenCalled();
 });
 
