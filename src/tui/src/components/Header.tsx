@@ -7,7 +7,10 @@ export interface HeaderProps {
   you: string;
 }
 
-function displayNameFor(state: RoomState, handle: string): string {
+// Exported so App.tsx can build the same handle -> display name resolution
+// for Feed's `resolveName` prop -- there is exactly one convention for this
+// in the TUI, not a second one invented per component.
+export function displayNameFor(state: RoomState, handle: string): string {
   // Falls back to the raw handle, never to a placeholder that hides the
   // identity entirely -- an unresolved roster entry is still someone real.
   return state.identities.find((identity) => identity.handle === handle)?.display_name ?? handle;
