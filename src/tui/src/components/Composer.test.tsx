@@ -94,12 +94,27 @@ test("^t cycles intent fyi -> question -> handoff -> fyi", async () => {
 // deviation note in Composer.tsx and the test above), so pressing it must do
 // exactly what Tab does -- move focus -- rather than silently doing nothing,
 // crashing, or (worse) cycling intent by accident.
+//
+// Fix round 1: the first version of this test wrote \x09 and "X" back to
+// back with no tick between them -- exactly the same-batch staleness the
+// `press()` helper above exists to avoid. Because the typed "X" is appended
+// via a plain read of `focusedIndex` (not a functional updater), it landed
+// wherever focus already was *before* the batch resolved, so `toContain("X")`
+// passed whether or not Ctrl-I actually moved focus. A regression that
+// turned Ctrl-I into a complete no-op would have shipped this test green.
+// Fixed by giving the tab its own tick (via `press`) before typing, and by
+// asserting *where* "X" landed -- the second field, not the first -- instead
+// of only that "X" appears somewhere in the frame.
 test("^i (the same byte as Tab) moves focus rather than cycling intent", async () => {
   const { lastFrame, stdin } = render(<Composer fields={TWO_FIELDS} {...baseProps()} intent="fyi" />);
-  stdin.write("\x09"); // Ctrl-I / Tab, byte-identical
-  stdin.write("X");
-  await waitForFrame(lastFrame, "X");
-  expect(lastFrame() ?? "").not.toContain("question"); // intent must not have cycled
+  await press(stdin, "\x09"); // Ctrl-I / Tab, byte-identical
+  await press(stdin, "X");
+  const frame = lastFrame() ?? "";
+  const topicLine = frame.split("\n").find((line) => line.includes("topic")) ?? "";
+  const bodyLine = frame.split("\n").find((line) => line.includes("body")) ?? "";
+  expect(bodyLine).toContain("X"); // focus moved to the second field...
+  expect(topicLine).not.toContain("X"); // ...not left behind in the first
+  expect(frame).not.toContain("question"); // intent must not have cycled
 });
 
 test("^s calls onSubmit with every field value keyed by field.key and the current intent", async () => {
@@ -223,36 +238,67 @@ class FixedWidthStdout extends EventEmitter {
   };
 }
 
-class InertStdin extends EventEmitter {
+// Unlike InertStdin's ancestor (which never sent input), this has to be a
+// real, writable fake -- fix round 1 caught that the original version of
+// this test was named for "a long placeholder and a long typed value" but
+// only ever rendered the placeholder path, since nothing was ever typed
+// through a stdin the static helper didn't expose. Modeled on
+// ink-testing-library's own internal Stdin fake (write -> emit 'readable'
+// then 'data', read -> hand back and clear the buffered chunk).
+class WritableStdin extends EventEmitter {
   isTTY = true;
-  setRawMode(): void {
-    // no-op: this test never sends input, it only needs raw mode to be
-    // "supported" so Ink doesn't throw on mount.
-  }
+  private buffered: string | null = null;
+  setRawMode(): void {}
   setEncoding(): void {}
   resume(): void {}
   pause(): void {}
   ref(): void {}
   unref(): void {}
-  read(): null {
-    return null;
+  write(data: string): void {
+    this.buffered = data;
+    this.emit("readable");
+    this.emit("data", data);
+  }
+  read(): string | null {
+    const chunk = this.buffered;
+    this.buffered = null;
+    return chunk;
   }
 }
 
-function renderAtWidth(node: ReactElement, columns: number): string {
+// `interactive: false` writes exactly one final frame, at unmount, rather
+// than a stream of cursor-movement redraws (see Header.test.tsx) -- so
+// capturing a frame that reflects typed input means typing first, letting
+// the resulting state update actually commit, and only then unmounting.
+function renderAtWidth(node: ReactElement, columns: number): { stdin: WritableStdin; unmountAndGetFrame(): string } {
   const stdout = new FixedWidthStdout(columns);
+  const stdin = new WritableStdin();
   const instance = inkRender(node, {
     stdout: stdout as unknown as NodeJS.WriteStream,
-    stdin: new InertStdin() as unknown as NodeJS.ReadStream,
+    stdin: stdin as unknown as NodeJS.ReadStream,
     exitOnCtrlC: false,
     patchConsole: false,
     interactive: false,
   });
-  instance.unmount();
-  return stripAnsi(stdout.frames.at(-1) ?? "");
+  return {
+    stdin,
+    unmountAndGetFrame: () => {
+      instance.unmount();
+      return stripAnsi(stdout.frames.at(-1) ?? "");
+    },
+  };
 }
 
-test("stays within 60 columns even with a long placeholder and a long typed value", () => {
+function assertWrapsWithin60Columns(frame: string): void {
+  const lines = frame.split("\n");
+  expect(lines.length).toBeGreaterThan(1);
+  for (const line of lines) {
+    expect(line.length).toBeLessThanOrEqual(60);
+  }
+  expect(frame).not.toContain("…");
+}
+
+test("stays within 60 columns even with a long placeholder and a long typed value", async () => {
   const longField: ComposerField[] = [
     {
       key: "details",
@@ -260,15 +306,32 @@ test("stays within 60 columns even with a long placeholder and a long typed valu
       placeholder: "describe the thing you want the room to know about in full detail",
     },
   ];
-  const frame = renderAtWidth(<Composer fields={longField} {...baseProps()} />, 60);
-  const lines = frame.split("\n");
-  // A hostile fixture -- a placeholder well past 60 characters -- must
-  // actually be forced to wrap for this test to mean anything; otherwise it
-  // would trivially pass against a frame that got truncated instead.
-  expect(lines.length).toBeGreaterThan(1);
-  for (const line of lines) {
-    expect(line.length).toBeLessThanOrEqual(60);
-  }
-  expect(frame).not.toContain("…");
-  expect(frame).toContain("detail");
+
+  // The placeholder path -- a hostile fixture (well past 60 characters) that
+  // must actually be forced to wrap for this half of the test to mean
+  // anything; otherwise it would trivially pass against a frame that got
+  // truncated instead.
+  const placeholder = renderAtWidth(<Composer fields={longField} {...baseProps()} />, 60);
+  const placeholderFrame = placeholder.unmountAndGetFrame();
+  assertWrapsWithin60Columns(placeholderFrame);
+  expect(placeholderFrame).toContain("detail");
+
+  // The typed-value path -- the test's own name promises this is covered
+  // too, and it wasn't: nothing was ever typed into the field before this
+  // fix. Same fixture Feed.test.tsx uses for its own 60-column wrap test, so
+  // both components are held to the same hostile input.
+  const longValue =
+    "the deploy pipeline is stuck again and nobody has looked at the queue since yesterday afternoon so someone please pick it up";
+  const typed = renderAtWidth(<Composer fields={longField} {...baseProps()} />, 60);
+  typed.stdin.write(longValue);
+  await new Promise((resolve) => setTimeout(resolve, 20)); // let the resulting state update commit before unmount takes its one frame
+  const typedFrame = typed.unmountAndGetFrame();
+  assertWrapsWithin60Columns(typedFrame);
+  // Checked word-by-word, not as one phrase: a legitimate wrap boundary can
+  // fall between any two of these words, same as Feed.test.tsx's version of
+  // this check.
+  expect(typedFrame).toContain("pipeline");
+  expect(typedFrame).toContain("afternoon");
+  expect(typedFrame).toContain("pick");
+  expect(typedFrame).toContain("it up");
 });
