@@ -10,6 +10,7 @@
     "start": "node --enable-source-maps dist/index.js"
   },
   "dependencies": {
+    "@greenroom/client": "*",
     "ws": "^8.18.3"
   },
   "devDependencies": {

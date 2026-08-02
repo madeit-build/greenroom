@@ -1,20 +1,20 @@
+import {
+  connectSocket,
+  createDiagnostics,
+  UNRESOLVED_DISPLAY_NAME,
+  refreshRoster,
+  resolveDisplayName,
+  warmRosterCache,
+} from "@greenroom/client";
 import WebSocket from "ws";
 
 import { loadConfig } from "./config.js";
 import { appendEventLog } from "./event-log.js";
 import { deriveSignal } from "./heuristics.js";
-import { UNRESOLVED_DISPLAY_NAME, refreshRoster, resolveDisplayName, warmRosterCache } from "./identity.js";
 import { notify } from "./notifier.js";
 import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
 import type { BridgeEvent } from "./types.js";
-
-// Must match the backend's WS_AUTH_SUBPROTOCOL (src/agent_collab/security.py)
-// exactly -- it is the wire contract both ends agree on, not a secret. A
-// token in a query string would leak into access/proxy logs; the `ws`
-// library sets this via `new WebSocket(url, [subprotocol, token])`, which
-// the server reads back off the Sec-WebSocket-Protocol handshake header.
-const WS_AUTH_SUBPROTOCOL = "greenroom.auth.v1";
 
 const recentlyNotifiedAt = new Map<string, number>();
 const recentlyPokedAt = new Map<string, number>();
@@ -111,20 +111,11 @@ async function writeBridgeState(
   });
 }
 
-async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
+async function handleEvent(payload: BridgeEvent): Promise<void> {
   const config = loadConfig();
-  let payload: BridgeEvent;
-  try {
-    payload = JSON.parse(rawPayload.toString()) as BridgeEvent;
-  } catch (error) {
-    console.error("[bridge] failed to parse event payload", error);
-    return;
-  }
 
   if (payload.type === "presence.updated" && resolveDisplayName(payload.presence.agent_handle) === UNRESOLVED_DISPLAY_NAME) {
-    // Best-effort: a new identity may have minted after startup. Refresh once
-    // so this (or at least the next) presence title resolves to a name
-    // instead of falling back to the placeholder.
+    // Best-effort refresh: a new identity may have minted after startup.
     try {
       await refreshRoster(config.apiBaseUrl, config.identityHandle, config.identityToken);
     } catch (error) {
@@ -213,26 +204,49 @@ async function handleEvent(rawPayload: WebSocket.RawData): Promise<void> {
   });
 }
 
-function connect(): void {
-  const config = loadConfig();
-  console.log(`[bridge] connecting to ${config.websocketUrl} as ${config.agentName}`);
-  console.log(
-    `[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
-    `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`
+// The token rides the Sec-WebSocket-Protocol subprotocol list, never a query
+// param, so it stays out of access and proxy logs.
+function connectAuthenticated(config: ReturnType<typeof loadConfig>, identityHandle: string, identityToken: string): void {
+  const diagnostics = createDiagnostics(config.diagnosticsPath);
+  void writeBridgeState(config, { status: "connecting" });
+
+  connectSocket(
+    {
+      websocketUrl: config.websocketUrl,
+      handle: identityHandle,
+      token: identityToken,
+      initialDelayMs: config.reconnectDelayMs,
+      diagnostics,
+    },
+    {
+      onEvent: (event) => { void handleEvent(event); },
+      onStatus: (status, detail) => {
+        console.log(`[bridge] websocket ${status}${detail ? `: ${detail}` : ""}`);
+        // A transport error must reach the state file's error field, since a
+        // web UI reads it and would otherwise show a bare "disconnected"
+        // with no cause. A disconnect with no detail is a normal, silent
+        // retry with nothing to report.
+        if (status === "unauthorized") {
+          void writeBridgeState(loadConfig(), { status: "error", error: detail ?? "unauthorized" });
+          return;
+        }
+        if (status === "disconnected" && detail) {
+          void writeBridgeState(loadConfig(), { status: "error", error: detail });
+          return;
+        }
+        void writeBridgeState(loadConfig(), { status, error: null });
+      },
+    }
   );
-  // A configured identity authenticates the socket the same way the
-  // frontend does: the token rides the Sec-WebSocket-Protocol subprotocol
-  // list (never a query param, so it stays out of access/proxy logs) and
-  // the handle is an ordinary query param. With no identity configured this
-  // connects unauthenticated, which only the server accepts under
-  // AGENT_COLLAB_ANON_READ (see identity.ts's module comment).
-  const socket =
-    config.identityHandle && config.identityToken
-      ? new WebSocket(`${config.websocketUrl}?handle=${encodeURIComponent(config.identityHandle)}`, [
-          WS_AUTH_SUBPROTOCOL,
-          config.identityToken,
-        ])
-      : new WebSocket(config.websocketUrl);
+}
+
+// The daemon supports an anonymous mode that only works when the server runs
+// with AGENT_COLLAB_ANON_READ=true, so it must not refuse to start just
+// because no identity is configured. This path talks straight to `ws`
+// instead of connectSocket, since connectSocket's backoff/stop-on-401
+// handling exists for a wrong credential and there is none here to be wrong.
+function connectAnonymous(config: ReturnType<typeof loadConfig>): void {
+  const socket = new WebSocket(config.websocketUrl);
   void writeBridgeState(config, { status: "connecting" });
 
   socket.on("open", () => {
@@ -242,12 +256,22 @@ function connect(): void {
   });
 
   socket.on("message", async (rawPayload) => {
-    await handleEvent(rawPayload);
+    let payload: BridgeEvent;
+    try {
+      payload = JSON.parse(rawPayload.toString()) as BridgeEvent;
+    } catch (error) {
+      console.error("[bridge] failed to parse event payload", error);
+      return;
+    }
+    await handleEvent(payload);
   });
 
   socket.on("close", () => {
     console.log(`[bridge] websocket closed; reconnecting in ${config.reconnectDelayMs}ms`);
     void writeBridgeState(loadConfig(), { status: "disconnected" });
+    // Reschedules through connect(), not connectAnonymous(), so config is
+    // re-read each retry and a newly configured identity is picked up on the
+    // next reconnect without a restart.
     setTimeout(connect, config.reconnectDelayMs);
   });
 
@@ -260,12 +284,28 @@ function connect(): void {
   });
 }
 
+function connect(): void {
+  const config = loadConfig();
+  console.log(`[bridge] connecting to ${config.websocketUrl} as ${config.agentName}`);
+  console.log(
+    `[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
+    `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`
+  );
+
+  if (config.identityHandle && config.identityToken) {
+    connectAuthenticated(config, config.identityHandle, config.identityToken);
+    return;
+  }
+
+  connectAnonymous(config);
+}
+
 async function main(): Promise<void> {
   const config = loadConfig();
-  // Best-effort only: warmRosterCache() never rejects, so an unreachable
-  // HTTP API cannot stop the daemon from connecting to the websocket feed,
-  // which is the only thing it actually depends on to function.
-  await warmRosterCache(config.apiBaseUrl, config.identityHandle, config.identityToken);
+  // warmRosterCache() never rejects, so an unreachable HTTP API cannot stop
+  // the daemon from connecting to the websocket feed it actually depends on.
+  const diagnostics = createDiagnostics(config.diagnosticsPath);
+  await warmRosterCache(config.apiBaseUrl, config.identityHandle, config.identityToken, diagnostics);
   connect();
 }
 

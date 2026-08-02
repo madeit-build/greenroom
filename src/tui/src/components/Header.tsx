@@ -1,0 +1,58 @@
+import { Box, Text } from "ink";
+
+import type { RoomState } from "../room.js";
+
+export interface HeaderProps {
+  state: RoomState;
+  you: string;
+}
+
+export function displayNameFor(state: RoomState, handle: string): string {
+  return state.identities.find((identity) => identity.handle === handle)?.display_name ?? handle;
+}
+
+// Null renders as a permanent green "connected" badge, not nothing, so the
+// header always shows a definite state instead of going quiet when nothing
+// is wrong.
+function statusLabel(status: RoomState["status"]): string | null {
+  if (status === "unauthorized") return "not authorized";
+  if (status === "disconnected") return "disconnected";
+  if (status === "connecting") return "connecting…";
+  return null;
+}
+
+function statusColor(status: RoomState["status"]): "red" | "yellow" {
+  return status === "unauthorized" ? "red" : "yellow";
+}
+
+export function Header({ state, you }: HeaderProps) {
+  const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
+  const label = statusLabel(state.status);
+
+  return (
+    <Box flexDirection="column" borderStyle="round" paddingX={1}>
+      <Box justifyContent="space-between">
+        <Text bold>Greenroom</Text>
+        {label ? <Text color={statusColor(state.status)}>{label}</Text> : <Text color="green">connected</Text>}
+      </Box>
+      <Text dimColor>{activeThread ? activeThread.topic : "no thread open"}</Text>
+      <Box flexWrap="wrap">
+        {state.presence.length === 0 ? (
+          <Text dimColor>nobody else here yet</Text>
+        ) : (
+          state.presence.map((presence) => {
+            const isYou = presence.agent_handle === you;
+            return (
+              <Text key={presence.agent_handle}>
+                {"● "}
+                {displayNameFor(state, presence.agent_handle)}
+                {isYou ? " (you)" : ""}
+                {"  "}
+              </Text>
+            );
+          })
+        )}
+      </Box>
+    </Box>
+  );
+}

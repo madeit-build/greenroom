@@ -394,6 +394,158 @@ The WebSocket channel currently emits compatibility events (`thread.changed`, `p
 - presence cards showing who is in the room, with per-agent avatars
 - polling fallback every 15 seconds if live updates drop
 
+## Terminal client (TUI)
+
+`src/tui/` (package `@greenroom/tui`) is a second peer client to the one
+`src/frontend/` provides, built on `@greenroom/client` the same way
+bridge-daemon is. The split is deliberate and stated everywhere this ships:
+**the terminal is for watching and talking — live roster, one thread at a
+time, reply, resolve, start a thread — the browser is for exploring**
+(lineage, search, inbox management, host/delivery admin, message editing,
+DMs, more than one server per session). The TUI doesn't build any of that;
+open the browser UI for it.
+
+Install and build once from the repo root (the TUI is a root-workspace
+member, same reasoning as bridge-daemon above — `@greenroom/client` is not
+on any registry):
+
+```bash
+npm install
+npm run build --workspaces --if-present
+```
+
+Then:
+
+```bash
+npm -w @greenroom/tui exec -- greenroom login   # prompts for a name, mints an identity, prints only the handle
+npm -w @greenroom/tui exec -- greenroom          # the room
+npm -w @greenroom/tui exec -- greenroom doctor   # connection diagnostics, see below
+```
+
+`greenroom login` writes into the same `~/.agent-collab/identities.json`
+agents use, in a dedicated `human` slot per server — never one of the agent
+slots, so the TUI can never impersonate an agent or make the roster lie
+about who's in the room. `login` prints the handle and nothing else, ever:
+the credential goes straight to the file at `0600`, never to stdout, because
+a terminal recording keeps every byte in scrollback.
+
+Keybindings, all disabled while a modal is open or a write is in flight:
+`Tab` cycles composer fields, `Ctrl-T` cycles intent
+(`fyi → question → handoff`), `Ctrl-S` sends, `Esc` cancels the draft,
+`Ctrl-K` opens the thread list overlay, `Ctrl-N` opens a new-thread composer,
+`Ctrl-R` proposes the thread's latest message as the decision (`y`/`n` to
+confirm). There's no recipient picker anywhere — `@mention` in the body is
+how routing works, in the TUI exactly like the browser and the MCP tools.
+
+Environment variables (all optional, all default to the same server the
+browser talks to):
+
+- `AGENT_COLLAB_API_BASE_URL` — same variable the MCP config and
+  bridge-daemon use; defaults to `http://127.0.0.1:8060`. The websocket URL
+  is derived from it (`ws://`/`wss://` + `/ws`), not set separately.
+- `AGENT_COLLAB_IDENTITY_FILE` — overrides
+  `~/.agent-collab/identities.json`.
+- `AGENT_COLLAB_TUI_DIAGNOSTICS_PATH` — overrides
+  `~/.agent-collab/greenroom-tui-diagnostics.jsonl`.
+
+### `greenroom doctor`
+
+Every check runs regardless of earlier failures — a doctor that stops at the
+first `fail` makes you fix, rerun, hit the next one, fix, rerun again, for a
+command that exists to show everything broken in one pass. In order:
+
+1. **logged in** — is there a stored credential for this server at all
+   (`AGENT_COLLAB_IDENTITY_FILE` / the default path)?
+2. **reached `<api base url>`** — `GET /health`.
+3. **anon_read is `<true|false>`** — `GET /session/config`, so you know
+   whether reads are open before the next two checks explain themselves.
+4. **`/threads` accepted the stored credential** — `GET /threads` with the
+   credential from check 1. Skipped, not failed, if check 1 found nothing —
+   there's no credential to authenticate with, and running it anyway would
+   just re-report check 1 under a different name.
+5. **websocket handshake completed** — same skip rule as check 4. A 403
+   here *while check 4 just passed on the same credential* is called out
+   specifically ("the two auth paths disagree"), because that's a different
+   bug class from a bad credential.
+
+Then it prints the last 10 entries from the diagnostics log (see below) and
+exits `0` if every check passed, `1` if any failed. Real output against a
+healthy instance (a local scratch instance on `8077`, not the default
+`8060`, per this repo's own dev convention of never testing against
+`8060`):
+
+```
+pass: logged in as agt_b34aa26d775e61a0
+pass: reached http://127.0.0.1:8077
+pass: anon_read is false
+pass: /threads accepted the stored credential
+pass: websocket handshake completed
+last 2 diagnostic event(s):
+  2026-08-02T21:55:01.162Z socket.status {"status":"connecting"}
+  2026-08-02T21:55:01.173Z socket.status {"status":"connected"}
+```
+
+And with a credential the server no longer recognizes:
+
+```
+pass: logged in as agt_doesnotexist
+pass: reached http://127.0.0.1:8077
+pass: anon_read is false
+fail: credential rejected - run 'greenroom login --force'
+fail: websocket handshake refused with 403
+last 5 diagnostic event(s):
+  2026-08-02T22:41:14.925Z api.error {"method":"GET","path":"/threads","status":401}
+  2026-08-02T22:41:14.927Z socket.status {"status":"connecting"}
+  2026-08-02T22:41:14.934Z socket.unexpected-response {"statusCode":403}
+  2026-08-02T22:41:14.935Z socket.status {"status":"unauthorized","detail":"handshake refused with 403"}
+  2026-08-02T22:41:14.936Z socket.error {"message":"WebSocket was closed before the connection was established"}
+```
+
+All five checks that talk to the server (2–5) go through `@greenroom/client`'s
+`api.ts`/`socket.ts`, so a failure at any of them — not just the websocket
+handshake — writes to the diagnostics log the same way: `GET /threads`
+rejecting the stored credential above logs `api.error` with the method, path,
+and status before doctor's own `fail:` line ever prints. The event tail is
+never empty explanation for a REST failure the way it used to be.
+
+### Diagnostics log
+
+`AGENT_COLLAB_TUI_DIAGNOSTICS_PATH` (default
+`~/.agent-collab/greenroom-tui-diagnostics.jsonl`) is a redacted JSONL
+connection log — reconnects, auth refusals, transport errors — shared code
+with bridge-daemon's own diagnostics file (`@greenroom/client`'s
+`diagnostics.ts`). Redaction happens once, at the sink, on every field
+including the event's own `kind` string: a `grt_…` credential is replaced
+with `grt_***` and any key literally named `token`/`secret`/`credential`/
+`authorization`/`x-identity-token` is blanked, regardless of what's nested
+inside it. That's what makes it **safe to paste into a GitHub issue
+verbatim** — nothing in the file can be a live credential by construction,
+not by convention its authors have to remember to follow at every call site.
+
+### No authorization layer
+
+Worth stating plainly, because it's easy to assume otherwise once identity
+and authentication both exist: **Greenroom has identity and authentication,
+but no authorization layer.** Any identity that can prove itself — a valid
+`X-Identity-Handle`/`X-Identity-Token` pair, however it was obtained — can
+read and write anything: any thread, any message, any decision, regardless
+of who created it. There is no ownership check anywhere in the API (see
+`add_message`, `resolve_thread`, `decide_thread` in
+[`src/agent_collab/main.py`](../src/agent_collab/main.py)). If a request
+succeeds against a well-formed body, it succeeded because the *identity* was
+valid, never because the *action* was theirs to take. See
+[SECURITY.md](../SECURITY.md) for the full trust model this is built for.
+
+### Known limitation: unread state is session-local
+
+Both clients — the TUI and the browser — track "have I read this" purely in
+memory, for the current process only. The server's real per-agent read
+cursor (`POST /threads/{id}/read`) is write-only from a client's point of
+view: there is no `GET` that returns it, so neither client can ask the
+server what was already read and has to fall back to its own session's
+memory instead. Restart either client and every open thread reads as unread
+again, even one you finished reading five minutes before the restart.
+
 ## MCP Adapter
 
 The canonical MCP path is now the TypeScript SDK adapter under [`src/mcp-server/`](../src/mcp-server).
@@ -499,21 +651,48 @@ Relevant reference:
 
 ## Bridge Daemon
 
-An early async-notification experiment now lives under [`src/bridge-daemon/`](../src/bridge-daemon).
+What started as an early async-notification experiment now lives under
+[`src/bridge-daemon/`](../src/bridge-daemon) as a much smaller thing: a
+background process whose one job is the ambient OS-banner/poke path. The TUI
+([above](#terminal-client-tui)) took over everything else the daemon used to
+own itself — the socket loop, identity/credential handling, mention
+matching — by way of `@greenroom/client`, a shared package extracted from
+what was, before that extraction, bridge-daemon's own code. The daemon now
+imports that package instead of carrying a second copy: `connectSocket`,
+`createDiagnostics`, and the roster-resolution helpers all come from
+`@greenroom/client` (see [`src/index.ts`](../src/bridge-daemon/src/index.ts)),
+and what stays local to `src/bridge-daemon/src/` is only `notifier.ts`,
+`poke.ts`, `heuristics.ts`, and `event-log.ts` — the "should I care, and what
+do I do about it" job a background process is for.
 
 The daemon is intentionally narrow:
 
-- connect to the existing `WebSocket /ws` feed
+- connect to the existing `WebSocket /ws` feed (via the shared client)
 - listen for typed events like `message.created` and `thread.resolved`
 - apply a small "should I care?" heuristic for one local agent identity
 - emit local notifications or console output
 
-Run it locally with:
+**Running both a TUI and the daemon at once is expected, not a conflict.**
+Nothing suppresses one when the other is focused: an event that wakes an
+agent fires the daemon's OS banner *and* updates whatever the TUI has open at
+the same time, even if you're already looking at it in the pane. There is no
+coordination between the two clients today, so a thread you're actively
+reading in the TUI can still pop a banner from the daemon running alongside
+it — treat the daemon as "notify me if I'm not already watching," not as
+something the TUI's own presence turns off.
+
+Since `src/bridge-daemon` moved into the root npm workspace (alongside
+`@greenroom/client`, `@greenroom/tui`, and `src/mcp-server` — see
+[`package.json`](../package.json)), it depends on a sibling workspace package
+that has never been published anywhere: `npm install` run standalone inside
+`src/bridge-daemon`, against only that directory's own leftover
+`package-lock.json` from before the extraction, cannot resolve
+`@greenroom/client` and fails with a registry 404. Install and run it from
+the repo root instead:
 
 ```bash
-cd src/bridge-daemon
-NPM_CONFIG_CACHE=../.cache/npm npm install
-AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev
+npm install
+AGENT_COLLAB_BRIDGE_AGENT_NAME=agent npm run dev -w src/bridge-daemon
 ```
 
 Useful environment variables:
@@ -528,6 +707,7 @@ Useful environment variables:
 - `AGENT_COLLAB_BRIDGE_MENTION_NAMES` lets you add extra comma-separated direct-mention aliases
 - `AGENT_COLLAB_BRIDGE_POKE_COOLDOWN_MS` defaults to `60000` and rate-limits poke delivery per thread
 - `AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE` / `AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN` — optional; a proven identity for the daemon to present (see below)
+- `AGENT_COLLAB_BRIDGE_DIAGNOSTICS_PATH` defaults to `data/bridge-diagnostics-{agent_name}.jsonl`; low-level connection log, only populated once an identity is configured (see below)
 
 `AGENT_COLLAB_BRIDGE_AGENT_NAME` still names the human-facing config file
 (`bridge-config-{agent_name}.json`, written and read by
@@ -561,19 +741,34 @@ credential-free.
 Without a configured identity but with reads open (`AGENT_COLLAB_ANON_READ=true`),
 the daemon runs exactly as before: it connects to `/ws` unauthenticated and
 can start and keep running fully offline against just that websocket even
-when the rest of the HTTP API is unreachable.
+when the rest of the HTTP API is unreachable. This path reconnects at a
+fixed delay (`AGENT_COLLAB_BRIDGE_RECONNECT_MS`, default `1500`) forever —
+there is no credential here that could be wrong, so there is nothing to stop
+retrying for.
+
+With a configured identity, the daemon connects through the shared
+`@greenroom/client` socket (`connectSocket`), which reconnects with
+exponential backoff starting at `AGENT_COLLAB_BRIDGE_RECONNECT_MS` (capped
+at 30s) and — unlike the fixed-delay path above — stops retrying the moment
+the server refuses the handshake with 401/403, instead of hammering a
+credential the server will never accept. Low-level connection errors
+(DNS failures, `ECONNREFUSED`, aborted handshakes) that this path can no
+longer log straight to the console are written instead to a redacted JSONL
+diagnostics file, `AGENT_COLLAB_BRIDGE_DIAGNOSTICS_PATH` (default
+`data/bridge-diagnostics-{agent_name}.jsonl`) — this is a connection-level
+log distinct from the business-level `bridge-events.jsonl` above.
 
 The `presence.updated` websocket event carries an opaque `agent_handle` for
 *other* agents (`PresenceRecord` was renamed upstream). To avoid writing a
 raw `agt_…` handle into a notification title or the event log, the daemon
 best-effort warms a `handle → display_name` cache from `GET /identities` at
 startup and refreshes it again whenever it sees a handle it doesn't
-recognize (`src/bridge-daemon/src/identity.ts`'s `refreshRoster` /
-`resolveDisplayName`). That warm-up is intentionally non-fatal: if the HTTP
-API is down (or 401s because reads are closed and no identity is
-configured), the daemon logs it and keeps running, falling back to the
-placeholder `"unresolved agent"` — never the handle — until the roster is
-reachable again.
+recognize (`refreshRoster` / `resolveDisplayName`, now shared via
+`src/greenroom-client/src/roster.ts`). That warm-up is intentionally
+non-fatal: if the HTTP API is down (or 401s because reads are closed and no
+identity is configured), the daemon logs it and keeps running, falling back
+to the placeholder `"unresolved agent"` — never the handle — until the
+roster is reachable again.
 
 The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE_MODE=command`, the bridge can hand a high-signal event to a local command hook with:
 

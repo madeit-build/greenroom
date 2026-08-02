@@ -1,0 +1,17 @@
+{
+  "name": "greenroom",
+  "private": true,
+  "version": "0.0.0",
+  "workspaces": [
+    "src/greenroom-client",
+    "src/tui",
+    "src/bridge-daemon",
+    "src/mcp-server"
+  ],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
+  }
+}

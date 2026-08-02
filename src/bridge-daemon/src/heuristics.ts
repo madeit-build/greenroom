@@ -1,5 +1,6 @@
+import { parseExplicitMentions } from "@greenroom/client";
+
 import type { BridgeEvent, MessageCreatedEvent, ThreadResolvedEvent } from "./types.js";
-import { parseExplicitMentions } from "./mentions.js";
 
 export interface DerivedSignal {
   eventKey: string;
@@ -30,15 +31,20 @@ function compactText(value: string | null | undefined, maxLength = 160): string 
   return (value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
+// summary/details/action_requested are nullable, and interpolating a null
+// straight into a template literal stringifies it to the literal text
+// "null", landing inside the string a mention scan reads. Coalesce to ""
+// first, since mention matching here drives shouldPoke/shouldNotify.
+export function buildMentionScanText(message: MessageCreatedEvent["message"]): string {
+  return `${message.summary ?? ""}\n${message.details ?? ""}\n${message.action_requested ?? ""}`;
+}
+
 function deriveForMessage(event: MessageCreatedEvent, currentAgent: string, agentNames: string[]): DerivedSignal {
   const author = normalizeText(event.message.author);
   const summary = event.message.summary || event.thread.id;
   const bodySource = event.message.action_requested ?? event.message.details;
   const body = compactText(bodySource) || "New thread activity.";
-  const mentions = parseExplicitMentions(
-    `${event.message.summary}\n${event.message.details}\n${event.message.action_requested ?? ""}`,
-    agentNames,
-  );
+  const mentions = parseExplicitMentions(buildMentionScanText(event.message), agentNames);
   const hasBroadcastMention = mentions.broadcasts.length > 0;
   const hasTargetedMention = mentions.targeted.includes(currentAgent);
 
@@ -151,10 +157,7 @@ export function deriveSignal(
   }
 
   if (event.type === "presence.updated") {
-    // event.presence.agent_handle is an opaque agt_... handle now (see
-    // types.ts), so it is resolved to a display name before it ever reaches
-    // a title/body a human reads. The event key stays handle-based - it is
-    // a dedup key, not something rendered.
+    // eventKey stays handle-based since it's a dedup key, not something rendered.
     const displayName = resolveDisplayName(event.presence.agent_handle);
     return {
       eventKey: `presence:${event.presence.agent_handle}:${event.presence.last_seen_at}`,

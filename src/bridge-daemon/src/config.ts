@@ -20,20 +20,20 @@ export interface BridgeConfig {
   pokeCooldownMs: number;
   directMentionNames: string[];
   eventLogPath: string;
+  // Distinct from eventLogPath: this is the low-level connection log
+  // (socket status/error), never the business-level signal/poke data.
+  diagnosticsPath: string;
   identityHandle: string | null;
   identityToken: string | null;
 }
 
 const defaultWebsocketUrl = "ws://127.0.0.1:8060/ws";
 const defaultAppBaseUrl = "http://127.0.0.1:8060/";
-// Same env var name the backend and mcp-server already use for the HTTP
-// API origin (no trailing slash - see src/mcp-server/src/config.ts). Kept
-// distinct from appBaseUrl above, which is the browser-facing deep-link base
-// and may legitimately point somewhere else (e.g. a dev server port).
+// Kept distinct from appBaseUrl above, which is the browser-facing deep-link
+// base and may legitimately point somewhere else, like a dev server port.
 const defaultApiBaseUrl = "http://127.0.0.1:8060";
-// Three levels: this file sits at src/bridge-daemon/{src,dist}/config.*, and
-// data/ lives at the repo root. Both src and dist are one level deep, so the
-// same relative walk works compiled and uncompiled.
+// src and dist both sit one level below src/bridge-daemon/, so the same
+// relative walk up to data/ works compiled and uncompiled.
 const repoDataDir = resolve(fileURLToPath(new URL("../../../data/", import.meta.url)));
 
 function parseNotifyMode(input: string | undefined): NotifyMode {
@@ -120,12 +120,15 @@ export function loadConfig(): BridgeConfig {
       || process.env.AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH
       || resolve(repoDataDir, "bridge-events.jsonl"),
     ),
-    // Optional: a bridge presents a *configured* identity rather than
-    // minting its own (see identity.ts's module comment for why). Neither
-    // var alone is enough - the roster fetch and the WS connect below both
-    // require the pair to send auth at all, and fall back to unauthenticated
-    // behaviour (which only works when the instance runs with
-    // AGENT_COLLAB_ANON_READ) if either is missing.
+    diagnosticsPath: String(
+      fileOverrides.diagnostics_path
+      || fileOverrides.diagnosticsPath
+      || process.env.AGENT_COLLAB_BRIDGE_DIAGNOSTICS_PATH
+      || resolve(repoDataDir, `bridge-diagnostics-${effectiveAgentName}.jsonl`),
+    ),
+    // A bridge presents a configured identity rather than minting its own;
+    // neither var alone is enough, so a missing partner falls back to
+    // unauthenticated behavior.
     identityHandle: process.env.AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE?.trim() || null,
     identityToken: process.env.AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN?.trim() || null,
   };

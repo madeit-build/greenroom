@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { deriveSignal } from "./heuristics.js";
+import { buildMentionScanText, deriveSignal } from "./heuristics.js";
 import type { MessageCreatedEvent } from "./types.js";
 
 function buildMessageEvent(
@@ -30,6 +30,7 @@ function buildMessageEvent(
       details: "Please take a look at this.",
       action_requested: null,
       artifacts: [],
+      intent: "fyi",
       created_at: "2026-04-03T12:00:00Z",
       ...(overrides.message || {}),
     },
@@ -61,6 +62,36 @@ test("broadcast mention always pokes", () => {
 
   assert.equal(derived.reason, "broadcast-mention");
   assert.equal(derived.shouldNotify, true);
+  assert.equal(derived.shouldPoke, true);
+});
+
+// Regression guard: a null summary/details interpolated into a template
+// literal stringifies to the literal text "null", landing inside the exact
+// string parseExplicitMentions scans for an @mention.
+test("a null summary/details never leaks the literal string \"null\" into the mention scan", () => {
+  const text = buildMentionScanText({
+    id: "message-1",
+    thread_id: "thread-1",
+    author: "matt",
+    author_avatar: null,
+    summary: null,
+    details: null,
+    action_requested: null,
+    artifacts: [],
+    intent: "fyi",
+    created_at: "2026-04-03T12:00:00Z",
+  });
+  assert.doesNotMatch(text, /null/);
+});
+
+test("an explicit mention in details is still detected when summary is null", () => {
+  const event = buildMessageEvent({
+    message: { summary: null, details: "@dex can you take a look?" },
+  });
+
+  const derived = deriveSignal(event, "dex", ["dex", "wren"], (handle) => handle);
+
+  assert.equal(derived.reason, "targeted-mention");
   assert.equal(derived.shouldPoke, true);
 });
 
