@@ -268,7 +268,7 @@ git commit -m "feat(client): extract the wire contract into a shared package"
 `src/greenroom-client/src/diagnostics.test.ts`:
 
 ```ts
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -342,6 +342,18 @@ test("tail survives a corrupt line", () => {
   expect(diagnostics.tail(5)).toHaveLength(2);
 });
 
+test("redacts the kind argument, not just the detail", () => {
+  createDiagnostics(path).log("socket refused with grt_leakedInKind");
+  expect(readFileSync(path, "utf8")).not.toContain("grt_leakedInKind");
+  expect(readFileSync(path, "utf8")).toContain("grt_***");
+});
+
+test("tightens permissions on a log file that already exists too loose", () => {
+  writeFileSync(path, "", { mode: 0o644 });
+  createDiagnostics(path).log("tick");
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+});
+
 test("redact is exported and pure", () => {
   const input = { token: "grt_abc", nested: { keep: "fine" } };
   expect(redact(input)).toEqual({ token: "grt_***", nested: { keep: "fine" } });
@@ -357,7 +369,7 @@ Expected: FAIL, cannot resolve `./diagnostics.js`.
 - [ ] **Step 3: Implement**
 
 ```ts
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export interface DiagnosticEvent {
@@ -391,18 +403,28 @@ export function redact(value: unknown): unknown {
 
 export function createDiagnostics(path: string | null): Diagnostics {
   let disabled = path === null;
+  let modeEnsured = false;
 
   return {
     log(kind, detail) {
       if (disabled || !path) return;
       const event: DiagnosticEvent = {
         at: new Date().toISOString(),
-        kind,
+        // `kind` is caller-supplied free text and gets the same treatment as
+        // `detail`. A sink that redacts only some of its arguments is not a
+        // sink, it is a suggestion.
+        kind: redact(kind) as string,
         ...(detail ? { detail: redact(detail) as Record<string, unknown> } : {}),
       };
       try {
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+        if (!modeEnsured) {
+          // appendFileSync's mode applies only at creation, so a log file that
+          // already existed keeps its old mode. Once per process is enough.
+          chmodSync(path, 0o600);
+          modeEnsured = true;
+        }
       } catch {
         // Diagnostics must never be the reason something fails. One failure
         // disables the sink so a broken path does not cost a syscall per event.
