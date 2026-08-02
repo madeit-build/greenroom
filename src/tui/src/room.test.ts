@@ -138,6 +138,41 @@ test("surfaces unauthorized as a terminal state", async () => {
   room.close();
 });
 
+// Regression test: handleStatus used to clear state.error unconditionally on
+// every non-"unauthorized" status, so an ordinary reconnect cycle
+// (disconnected -> connecting -> connected) silently wiped out a
+// reply()/decideWithLatest()/load failure the human had not read yet -- the
+// exact asymmetric-staleness discipline Tasks 11 and 13 built into those
+// methods' own success paths (only clear error as a side effect of the
+// specific action that produced it succeeding), undone by a completely
+// unrelated event.
+test("a reconnect cycle does not clear a human-facing error the store already set", async () => {
+  let status: (s: string, d?: string) => void = () => {};
+  const postMessage = vi.fn(async () => {
+    throw new ApiError(422, "A handoff cannot be sent to @all or @here. Name one agent.");
+  });
+  const room = createRoom(deps({
+    postMessage,
+    connect: (_o: unknown, h: { onStatus: (s: string, d?: string) => void }) => {
+      status = h.onStatus; return { close: () => {} };
+    },
+  }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().activeThreadId).toBe("t-1"));
+
+  await expect(room.reply("@all go", "handoff")).rejects.toThrow();
+  expect(room.getState().error).toBe("A handoff cannot be sent to @all or @here. Name one agent.");
+
+  status("connected");
+  status("disconnected");
+  status("connecting");
+  status("connected");
+
+  expect(room.getState().error).toBe("A handoff cannot be sent to @all or @here. Name one agent.");
+  room.close();
+});
+
 // Not from the brief -- added in fix round 1 after a live run against a real
 // server showed the reconnect refetch silently never fired. Drives the exact
 // three-step sequence connectSocket's own retry loop produces (disconnected,

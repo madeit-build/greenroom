@@ -84,6 +84,19 @@ test("tightens permissions on a log file that already exists too loose", () => {
   expect(statSync(path).mode & 0o777).toBe(0o600);
 });
 
+// A circular `detail` used to blow the call stack inside redact() (no cycle
+// detection), and that construction ran OUTSIDE log()'s own try -- so the
+// RangeError escaped straight past the "diagnostics never fails the caller"
+// contract this file otherwise enforces for every other kind of failure
+// (an unwritable path, a corrupt line on tail). This is the regression test
+// for moving that construction inside the try.
+test("a circular detail does not throw out of log()", () => {
+  const diagnostics = createDiagnostics(path);
+  const circular: Record<string, unknown> = { a: 1 };
+  circular.self = circular;
+  expect(() => diagnostics.log("tick", circular)).not.toThrow();
+});
+
 test("redact is exported and pure", () => {
   const input = { token: "grt_abc", nested: { keep: "fine" } };
   expect(redact(input)).toEqual({ token: "grt_***", nested: { keep: "fine" } });

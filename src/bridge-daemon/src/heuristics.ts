@@ -31,15 +31,23 @@ function compactText(value: string | null | undefined, maxLength = 160): string 
   return (value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
+// Exported so heuristics.test.ts can assert on the exact text
+// parseExplicitMentions scans, directly -- summary/details are nullable on
+// MessageRecord (unlike this file's own pre-migration local type, where both
+// were required), and interpolating a null straight into a template literal
+// stringifies it to the literal text "null", landing inside the string a
+// mention scan reads. Mention matching drives shouldPoke/shouldNotify, so a
+// stray "null" here is not cosmetic.
+export function buildMentionScanText(message: MessageCreatedEvent["message"]): string {
+  return `${message.summary ?? ""}\n${message.details ?? ""}\n${message.action_requested ?? ""}`;
+}
+
 function deriveForMessage(event: MessageCreatedEvent, currentAgent: string, agentNames: string[]): DerivedSignal {
   const author = normalizeText(event.message.author);
   const summary = event.message.summary || event.thread.id;
   const bodySource = event.message.action_requested ?? event.message.details;
   const body = compactText(bodySource) || "New thread activity.";
-  const mentions = parseExplicitMentions(
-    `${event.message.summary}\n${event.message.details}\n${event.message.action_requested ?? ""}`,
-    agentNames,
-  );
+  const mentions = parseExplicitMentions(buildMentionScanText(event.message), agentNames);
   const hasBroadcastMention = mentions.broadcasts.length > 0;
   const hasTargetedMention = mentions.targeted.includes(currentAgent);
 

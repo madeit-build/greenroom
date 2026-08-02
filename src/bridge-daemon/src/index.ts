@@ -346,8 +346,11 @@ async function main(): Promise<void> {
   const config = loadConfig();
   // Best-effort only: warmRosterCache() never rejects, so an unreachable
   // HTTP API cannot stop the daemon from connecting to the websocket feed,
-  // which is the only thing it actually depends on to function.
-  await warmRosterCache(config.apiBaseUrl, config.identityHandle, config.identityToken);
+  // which is the only thing it actually depends on to function. Diagnostics
+  // is what a failure here reaches instead of a console write -- roster.ts
+  // is shared with the TUI, which cannot afford a stray stdout write.
+  const diagnostics = createDiagnostics(config.diagnosticsPath);
+  await warmRosterCache(config.apiBaseUrl, config.identityHandle, config.identityToken, diagnostics);
   connect();
 }
 

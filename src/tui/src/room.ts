@@ -762,7 +762,18 @@ export function createRoom(deps: RoomDeps): Room {
     // the room store's own view of the connection, the socket layer's is
     // scoped to the transport, and each is cheap to append.
     deps.diagnostics?.log("room.status", { status, ...(detail ? { detail } : {}) });
-    setState({ status, error: status === "unauthorized" ? (detail ?? "not authorized") : null });
+    // Same asymmetric-staleness discipline as reply()/decideWithLatest()
+    // (Tasks 11/13): state.error is only ever cleared as a side effect of
+    // the specific action that produced it succeeding (a reply that lands, a
+    // decide that lands, a thread that loads) -- never as a side effect of
+    // an unrelated event. Clearing it unconditionally on every status change
+    // used to mean a plain reconnect (disconnected -> connecting ->
+    // connected), which carries no information about whether whatever
+    // produced the current error is now fixed, silently wiped an error the
+    // human has not yet read. "unauthorized" is the one status this store
+    // treats as itself carrying error content, so it is the only one that
+    // touches `error` here; every other status leaves it exactly as it was.
+    setState(status === "unauthorized" ? { status, error: detail ?? "not authorized" } : { status });
     // NOT `state.status === "disconnected"` measured at this instant: verified
     // live against connectSocket()'s actual retry loop (socket.ts), every
     // retry attempt reports disconnected, then connecting, then either

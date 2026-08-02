@@ -37,15 +37,22 @@ export function createDiagnostics(path: string | null): Diagnostics {
   return {
     log(kind, detail) {
       if (disabled || !path) return;
-      const event: DiagnosticEvent = {
-        at: new Date().toISOString(),
-        // `kind` is caller-supplied free text and gets the same treatment as
-        // `detail`. A sink that redacts only some of its arguments is not a
-        // sink, it is a suggestion.
-        kind: redact(kind) as string,
-        ...(detail ? { detail: redact(detail) as Record<string, unknown> } : {}),
-      };
+      // Building `event` (in particular, redact(detail)) has to live inside
+      // this same try: redact() recurses through `detail` with no cycle
+      // detection, so a circular structure blows the call stack there, not
+      // in the fs calls below. Constructing it outside the try would let
+      // that throw straight out of log(), breaking the one guarantee this
+      // whole file exists to make -- diagnostics must never be the reason
+      // something fails.
       try {
+        const event: DiagnosticEvent = {
+          at: new Date().toISOString(),
+          // `kind` is caller-supplied free text and gets the same treatment as
+          // `detail`. A sink that redacts only some of its arguments is not a
+          // sink, it is a suggestion.
+          kind: redact(kind) as string,
+          ...(detail ? { detail: redact(detail) as Record<string, unknown> } : {}),
+        };
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
         if (!modeEnsured) {
