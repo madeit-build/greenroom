@@ -34,6 +34,16 @@ const MIN_FEED_HEIGHT = 6;
 // instead.
 const REPLY_FIELDS: ComposerField[] = [{ key: "details", label: "reply", placeholder: "type a reply…" }];
 
+// The two-field instantiation Task 10's bet was actually about: same
+// component, same file, nothing here special-cases the arity. Field keys
+// match room.startThread's own parameter names (`topic`, `details`) so
+// handleStartThreadSubmit below can pass `values` straight through without a
+// translation layer.
+const NEW_THREAD_FIELDS: ComposerField[] = [
+  { key: "topic", label: "topic", placeholder: "what's this about…" },
+  { key: "details", label: "message", placeholder: "type the first message…" },
+];
+
 function feedHeight(): number {
   const rows = process.stdout.rows;
   if (!rows) return 20; // not a TTY (e.g. piped output, some test harnesses) -- a reasonable fixed fallback.
@@ -89,6 +99,17 @@ export interface RoomViewProps {
   onPickThread(threadId: string): void;
   onOpenOverlay(): void;
   onOpenConfirmDecision(): void;
+  // Bound to room.openNewThread -- same narrow-callback shape as the two
+  // above, matching room.startThread's own generalization of RoomModal (see
+  // room.ts's own comment on why this earned a fourth union member, not a
+  // fourth boolean).
+  onOpenNewThread(): void;
+  // Bound to room.startThread. Same rejected-promise contract as onReply
+  // above: a failure already landed on state.error/state.pending (and, per
+  // startThread's own comment, may ALSO have already opened the thread it
+  // failed to post into) before rethrowing, so RoomView only needs to
+  // swallow it here.
+  onStartThread(topic: string, details: string, intent: MessageIntent): Promise<void>;
   // Generalizes Task 12's onDismissOverlay -- ThreadOverlay's onDismiss AND
   // ConfirmDecision's onCancel both wire to this same callback now, matching
   // room.closeModal()'s own generalization (see room.ts's RoomModal
@@ -110,7 +131,8 @@ export interface RoomViewProps {
 // reach every branch too -- Ctrl-K/Ctrl-R -> a modal -> Enter/y/n is real
 // keyboard navigation, not just a RoomState fixture's doing.
 export function RoomView({
-  state, you, onReply, onPickThread, onOpenOverlay, onOpenConfirmDecision, onDismissModal, onDecideWithLatest,
+  state, you, onReply, onPickThread, onOpenOverlay, onOpenConfirmDecision, onOpenNewThread, onDismissModal,
+  onDecideWithLatest, onStartThread,
 }: RoomViewProps) {
   const resolveName = (handle: string) => displayNameFor(state, handle);
   const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
@@ -159,6 +181,20 @@ export function RoomView({
     }
     if (key.ctrl && input === "r" && state.modal === "none" && !state.pending && state.activeThreadId && !isDecided) {
       onOpenConfirmDecision();
+      return;
+    }
+    // Ctrl-N, Task 14's own binding: confirmed distinct from every chord
+    // already claimed here the same way Ctrl-K/Ctrl-R were (room.ts's own
+    // module comment on RoomModal) -- 0x0e falls into parseKeypress's generic
+    // `s.length === 1 && s <= '\x1a'` ctrl+letter branch
+    // (node_modules/ink/build/parse-keypress.js), producing `{ name: 'n',
+    // ctrl: true }`, the same mechanism Ctrl-K/Ctrl-R/Composer's own
+    // Ctrl-T/Ctrl-S already rely on. No active-thread requirement, unlike
+    // Ctrl-R: starting a fresh conversation is exactly what a human with zero
+    // threads open needs, so the guard is the same bare "nothing already
+    // open, nothing already in flight" check Ctrl-K uses.
+    if (key.ctrl && input === "n" && state.modal === "none" && !state.pending) {
+      onOpenNewThread();
     }
   });
 
@@ -204,6 +240,23 @@ export function RoomView({
     onDecideWithLatest().catch(() => {});
   }
 
+  // Deliberately no composerGeneration-style remount here, on success OR
+  // failure -- unlike handleSubmit above. On success, `state.modal` itself
+  // flips away from "newThread" (room.startThread's own doing), which
+  // unmounts this Composer by taking the whole branch below out of the tree;
+  // there is no "next new thread" to clear a draft for from the same mount.
+  // On failure, the whole point is that this exact instance stays put with
+  // its typed topic/body untouched -- see room.startThread's own comment for
+  // why a postMessage failure does not remount it either, even though the
+  // thread it's now attached to has already changed under it.
+  function handleStartThread(values: Record<string, string>, intent: MessageIntent): void {
+    onStartThread(values.topic, values.details, intent).catch(() => {
+      // Already handled: room.startThread() put the failure on state.error
+      // (and, for a postMessage failure specifically, already opened the
+      // thread it couldn't post into) before rethrowing. Nothing left to do.
+    });
+  }
+
   return (
     <Box flexDirection="column">
       <Header state={state} you={you} />
@@ -238,6 +291,21 @@ export function RoomView({
             busy={state.pending}
             error={state.error}
             onConfirm={handleConfirmDecision}
+            onCancel={onDismissModal}
+          />
+        ) : state.modal === "newThread" ? (
+          // Same "replaces, does not stack" reasoning as ThreadOverlay/
+          // ConfirmDecision above -- and the reason room.startThread keeps
+          // this branch on screen through a postMessage failure rather than
+          // flipping activeThreadId's own branch below out from under it: no
+          // second Composer instance ever exists for this call, so there is
+          // nothing to thread a preserved draft into.
+          <Composer
+            fields={NEW_THREAD_FIELDS}
+            intent="fyi"
+            busy={state.pending}
+            error={state.error}
+            onSubmit={handleStartThread}
             onCancel={onDismissModal}
           />
         ) : state.activeThreadId ? (
@@ -318,8 +386,10 @@ export function App({ deps, you }: AppProps) {
       onPickThread={room.openThread}
       onOpenOverlay={room.openOverlay}
       onOpenConfirmDecision={room.openConfirmDecision}
+      onOpenNewThread={room.openNewThread}
       onDismissModal={room.closeModal}
       onDecideWithLatest={room.decideWithLatest}
+      onStartThread={room.startThread}
     />
   );
 }

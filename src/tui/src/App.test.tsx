@@ -33,8 +33,10 @@ const noopThreadCallbacks = {
   onPickThread: () => {},
   onOpenOverlay: () => {},
   onOpenConfirmDecision: () => {},
+  onOpenNewThread: () => {},
   onDismissModal: () => {},
   onDecideWithLatest: async () => {},
+  onStartThread: async () => {},
 };
 
 async function waitForFrame(lastFrame: () => string | undefined, needle: string): Promise<void> {
@@ -769,4 +771,235 @@ test("Ctrl-R then y decides a thread through a live App, reaching the decided ba
 
   await waitForFrame(lastFrame, "decided by Matt");
   expect(lastFrame() ?? "").not.toContain("type a reply");
+});
+
+// Task 14: Ctrl-N, the two-field new-thread form, and startThread.
+
+test("Ctrl-N calls onOpenNewThread", async () => {
+  const onOpenNewThread = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state()}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenNewThread={onOpenNewThread}
+    />
+  );
+  await press(stdin, "\x0e"); // Ctrl-N
+  expect(onOpenNewThread).toHaveBeenCalledTimes(1);
+});
+
+// Same "nothing already open, nothing already in flight" guard Ctrl-K uses
+// (not Ctrl-R's stricter one) -- unlike deciding, starting a thread needs no
+// active thread at all, so this only has to prove the modal/pending half of
+// the guard.
+test("Ctrl-N is a no-op while a modal is already open or a request is pending", async () => {
+  const onOpenNewThread = vi.fn();
+  const { stdin, rerender } = render(
+    <RoomView
+      state={state({ modal: "threadPicker" })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenNewThread={onOpenNewThread}
+    />
+  );
+  await press(stdin, "\x0e");
+  expect(onOpenNewThread).not.toHaveBeenCalled();
+
+  rerender(
+    <RoomView
+      state={state({ pending: true, activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenNewThread={onOpenNewThread}
+    />
+  );
+  await press(stdin, "\x0e");
+  expect(onOpenNewThread).not.toHaveBeenCalled();
+});
+
+// Unlike Ctrl-R, Ctrl-N works with zero threads open at all -- starting the
+// very first conversation is exactly the case this exists for.
+test("Ctrl-N works with no active thread and no threads yet", async () => {
+  const onOpenNewThread = vi.fn();
+  const { stdin } = render(
+    <RoomView state={state()} you="h-me" onReply={noopReply} {...noopThreadCallbacks} onOpenNewThread={onOpenNewThread} />
+  );
+  await press(stdin, "\x0e");
+  expect(onOpenNewThread).toHaveBeenCalledTimes(1);
+});
+
+// The same "modal replaces, does not stack" proof Task 12/13 already ran for
+// ThreadOverlay/ConfirmDecision, applied to the third modal: with an active
+// thread AND messages already in state, neither the feed nor the reply
+// composer is mounted while modal is "newThread" -- the two-field form wins
+// outright.
+test("with modal set to newThread, renders the two-field composer instead of the feed, reply composer, or thread list", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        modal: "newThread",
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1", topic: "port conflict" })],
+        messages: [message({ details: "should not be visible while the new-thread form is up" })],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("topic");
+  expect(frame).toContain("what's this about");
+  expect(frame).not.toContain("should not be visible"); // Feed's message, not mounted
+  expect(frame).not.toContain("type a reply"); // the reply composer, not mounted
+});
+
+test("submitting the new-thread form calls onStartThread with the typed topic, body, and current intent", async () => {
+  const onStartThread = vi.fn(async () => {});
+  const { lastFrame, stdin } = render(
+    <RoomView state={state({ modal: "newThread" })} you="h-me" onReply={noopReply} {...noopThreadCallbacks} onStartThread={onStartThread} />
+  );
+  await press(stdin, "flaky CI");
+  await waitForFrame(lastFrame, "flaky CI");
+  await press(stdin, "\t"); // -> body field
+  await press(stdin, "test_foo keeps failing");
+  await waitForFrame(lastFrame, "test_foo keeps failing");
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => {
+    expect(onStartThread).toHaveBeenCalledWith("flaky CI", "test_foo keeps failing", "fyi");
+  });
+});
+
+// The "never a lost draft" guarantee for the createThread-fails half of the
+// two-call problem: both typed fields survive, exactly like a failed reply's
+// single field does, because this is still the same mounted Composer
+// instance -- room.startThread never remounts it on this path either.
+test("a failed start-thread (createThread itself fails) leaves both typed fields on screen with the error", async () => {
+  const onStartThread = vi.fn(async () => {
+    throw new Error("bad repo reference");
+  });
+  const activeState = state({ modal: "newThread" });
+  const { lastFrame, stdin, rerender } = render(
+    <RoomView state={activeState} you="h-me" onReply={noopReply} {...noopThreadCallbacks} onStartThread={onStartThread} />
+  );
+  await press(stdin, "flaky CI");
+  await waitForFrame(lastFrame, "flaky CI");
+  await press(stdin, "\t");
+  await press(stdin, "test_foo keeps failing");
+  await waitForFrame(lastFrame, "test_foo keeps failing");
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => expect(onStartThread).toHaveBeenCalledTimes(1));
+  // Same zero-delay-tick reasoning as the reply-failure tests above: onStartThread
+  // is a plain async throw with no timers of its own, so its .catch()
+  // continuation is ordinary microtask work.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  rerender(
+    <RoomView
+      state={{ ...activeState, error: "bad repo reference" }}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onStartThread={onStartThread}
+    />
+  );
+  await waitForFrame(lastFrame, "bad repo reference");
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("flaky CI");
+  expect(frame).toContain("test_foo keeps failing");
+});
+
+// The other half of the two-call problem: once createThread succeeds,
+// room.startThread's own contract is "opened anyway" even if postMessage then
+// fails -- exercised here at the wiring level by simulating exactly that
+// post-open state (modal already flipped away from "newThread" is NOT what
+// happens on this failure -- see room.startThread's own comment -- so this
+// state keeps modal "newThread" with the thread now present in state.threads,
+// matching what room.ts actually produces).
+test("a failed start-thread (postMessage fails after createThread succeeded) keeps the form up with the error, and the new thread is already in state.threads", async () => {
+  const onStartThread = vi.fn(async () => {
+    throw new Error("A handoff cannot be sent to @all or @here. Name one agent.");
+  });
+  const activeState = state({
+    modal: "newThread",
+    activeThreadId: "t-new",
+    threads: [thread({ id: "t-new", topic: "flaky CI" })],
+  });
+  const { lastFrame, stdin, rerender } = render(
+    <RoomView state={activeState} you="h-me" onReply={noopReply} {...noopThreadCallbacks} onStartThread={onStartThread} />
+  );
+  await press(stdin, "flaky CI");
+  await waitForFrame(lastFrame, "flaky CI");
+  await press(stdin, "\t");
+  await press(stdin, "@all please look");
+  await waitForFrame(lastFrame, "@all please look");
+  stdin.write("\x13");
+  await vi.waitFor(() => expect(onStartThread).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  rerender(
+    <RoomView
+      state={{ ...activeState, error: "A handoff cannot be sent to @all or @here. Name one agent." }}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onStartThread={onStartThread}
+    />
+  );
+  await waitForFrame(lastFrame, "Name one agent.");
+  expect(lastFrame() ?? "").toContain("@all please look"); // the draft that failed to post, still there
+});
+
+// The full round trip through a live App, matching the bar Task 12/13's own
+// live tests set: ^n opens the form, typing a topic and a body and hitting
+// ^s actually creates the thread and posts to it through real (fake) deps,
+// and the app lands on the new thread's own feed and reply composer.
+test("Ctrl-N, typing a topic and body, and Ctrl-S starts a thread through a live App, reaching its feed and reply composer", async () => {
+  const createThread = vi.fn(async () => thread({ id: "t-new", topic: "flaky CI" }));
+  const postMessage = vi.fn(async () => message({ id: "m-1", thread_id: "t-new", details: "test_foo keeps failing" }));
+  const markThreadRead = vi.fn(async () => {});
+  const deps = {
+    options: { apiBaseUrl: "http://x", handle: "h-me", token: "grt_t" },
+    websocketUrl: "ws://x/ws",
+    listPresence: async () => [],
+    listThreads: async () => [],
+    getThread: async () => ({ thread: thread({ id: "t-new" }), messages: [] }),
+    listMessagesAfter: async () => ({ thread_id: "t-new", after: "x", messages: [] }),
+    postMessage,
+    markThreadRead,
+    decideThread: async () => thread(),
+    createThread,
+    connect: () => ({ close: () => {} }),
+  } as never;
+
+  const { lastFrame, stdin } = render(<App deps={deps} you="h-me" />);
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("No threads yet."));
+
+  await press(stdin, "\x0e"); // Ctrl-N
+  await waitForFrame(lastFrame, "what's this about");
+
+  await press(stdin, "flaky CI");
+  await waitForFrame(lastFrame, "flaky CI");
+  await press(stdin, "\t");
+  await press(stdin, "test_foo keeps failing");
+  await waitForFrame(lastFrame, "test_foo keeps failing");
+  stdin.write("\x13"); // Ctrl-S
+
+  await vi.waitFor(() => expect(createThread).toHaveBeenCalledTimes(1));
+  const [, createBody] = createThread.mock.calls[0] as [unknown, Record<string, unknown>];
+  expect(createBody).toEqual({ topic: "flaky CI", summary: "test_foo keeps failing" });
+
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+  const [, postedThreadId, postBody] = postMessage.mock.calls[0] as [unknown, string, Record<string, unknown>];
+  expect(postedThreadId).toBe("t-new");
+  expect(postBody).toEqual({ details: "test_foo keeps failing", intent: "fyi" });
+
+  await waitForFrame(lastFrame, "test_foo keeps failing"); // now rendered by Feed, not the composer
+  await waitForFrame(lastFrame, "type a reply"); // the reply composer, one field
+  expect(lastFrame() ?? "").not.toContain("what's this about");
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalledWith(expect.anything(), "t-new", "m-1"));
 });

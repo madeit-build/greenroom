@@ -1,5 +1,6 @@
 import {
-  ApiError, connectSocket, decideThread as apiDecideThread, getThread as apiGetThread,
+  ApiError, connectSocket, createThread as apiCreateThread, decideThread as apiDecideThread,
+  firstLine, getThread as apiGetThread,
   listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence, listThreads as apiListThreads,
   markThreadRead as apiMarkThreadRead, postMessage as apiPostMessage, refreshRoster,
   type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageIntent, type MessageRecord,
@@ -34,18 +35,20 @@ export interface RosterEntry {
 
 // What is currently taking over the single-column pane, in place of
 // Feed+Composer -- ThreadOverlay ("threadPicker"), Task 13's own
-// ConfirmDecision ("confirmDecision"), or nothing ("none"). One field, not
-// one boolean per modal: Task 12 shipped `overlayOpen: boolean` alone, and
-// this task is the one the carry-in review flagged for it -- a second
-// independent boolean (say, `confirmDecisionOpen`) would let both be true at
-// once, which is exactly the "^k reopens the picker underneath the
-// confirmation prompt" bug the review called out, and would leave Escape/
-// Enter ambiguous about which modal they apply to. A single "what is open"
-// field makes the two mutually exclusive by construction -- there is no
-// state to represent "both", so there is nothing for a guard to get wrong.
-// Task 14's new-thread form is expected to add a fourth member here
-// ("newThread") rather than a fourth boolean anywhere else.
-export type RoomModal = "none" | "threadPicker" | "confirmDecision";
+// ConfirmDecision ("confirmDecision"), Task 14's new-thread form
+// ("newThread"), or nothing ("none"). One field, not one boolean per modal:
+// Task 12 shipped `overlayOpen: boolean` alone, and this task is the one the
+// carry-in review flagged for it -- a second independent boolean (say,
+// `confirmDecisionOpen`) would let both be true at once, which is exactly the
+// "^k reopens the picker underneath the confirmation prompt" bug the review
+// called out, and would leave Escape/Enter ambiguous about which modal they
+// apply to. A single "what is open" field makes the two mutually exclusive by
+// construction -- there is no state to represent "both", so there is nothing
+// for a guard to get wrong. Task 14 confirms the prediction: a fourth member
+// here, not a fourth boolean anywhere else, and every existing "is anything
+// already open" guard (`modal !== "none"`) stays correct without touching a
+// single one of them.
+export type RoomModal = "none" | "threadPicker" | "confirmDecision" | "newThread";
 
 export interface RoomState {
   status: SocketStatus;
@@ -128,6 +131,15 @@ export interface RoomDeps {
   // comment for why (the latter is `deprecated=True`, main.py:788, and
   // rejects mutating a thread that already has a decision_message_id).
   decideThread(options: ApiOptions, threadId: string, messageId: string): Promise<ThreadRecord>;
+  // Required, same as the three above: starting a thread is this task's own
+  // job, not an extra. `summary` is required server-side
+  // (ThreadCreateRequest.summary, min_length=1, agent_collab/models.py) --
+  // startThread below derives it from the body with `firstLine`, the same
+  // rule the server itself uses for message headlines, rather than inventing
+  // a second truncation rule (see startThread's own comment for the proof
+  // that Composer's validation keeps this call from ever sending an empty
+  // string).
+  createThread(options: ApiOptions, body: { topic: string; summary: string }): Promise<ThreadRecord>;
   // Optional: the room.test.ts fixture (the plan's own fixed test, Task
   // 8 Step 2) never supplies this or `diagnostics`, so both must degrade to
   // "do nothing" rather than throw when absent.
@@ -155,6 +167,14 @@ export interface Room {
   // fresh on every render instead (see decideWithLatest's own comment for
   // why a snapshot taken at open time would be the wrong choice here).
   openConfirmDecision(): void;
+  // Task 14's own modal trigger, same shape as openOverlay/openConfirmDecision
+  // above. Also resets whatever `startThread` may privately remember about a
+  // previous, abandoned attempt (see startThread's own comment on why that
+  // memory exists and why it must not survive a fresh open) -- so pressing
+  // ^n again after walking away from a failed attempt always starts clean,
+  // rather than silently resuming a thread the human never asked to return
+  // to.
+  openNewThread(): void;
   // Generalizes Task 12's closeOverlay: closes whichever modal is currently
   // open, not "the overlay" specifically. ThreadOverlay's onDismiss and
   // ConfirmDecision's onCancel both wire to this same method -- there is one
@@ -167,6 +187,15 @@ export interface Room {
   // updating `state.error`/`state.pending` itself, so a caller that only
   // cares about rendering the resulting state doesn't have to also catch.
   reply(details: string, intent: MessageIntent): Promise<void>;
+  // The payoff of Task 10's arity bet: creates a thread (POST /threads) then
+  // posts its first message (POST /threads/{id}/messages) -- two independent
+  // calls, no transaction around them -- and opens the result either way. See
+  // startThread's own comment in createRoom for exactly what "either way"
+  // means for each of the two ways this can fail differently. Same
+  // writes-throw convention as reply()/decideWithLatest: a rejected promise
+  // means `state.error`/`state.pending` are already updated before the
+  // rethrow.
+  startThread(topic: string, details: string, intent: MessageIntent): Promise<void>;
   // Names `state.messages.at(-1)` as the thread's decision. Same
   // writes-throw convention as reply() -- see its own comment for what
   // "the newest message this client knows" is and is not honest to claim.
@@ -247,6 +276,18 @@ export function createRoom(deps: RoomDeps): Room {
   let closed = false;
   let lastMessageId: string | null = null;
   let missedEventsSinceConnected = false;
+  // Private to startThread's own retry story -- NOT part of RoomState,
+  // because nothing outside this closure needs to read it (mirrors
+  // lastMessageId/missedEventsSinceConnected above, the same "implementation
+  // detail of the store" class of variable). Set the instant createThread
+  // succeeds; cleared the instant postMessage finally succeeds too, OR the
+  // instant openNewThread() is called again (a fresh ^n abandons whatever
+  // this remembered, on purpose -- see openNewThread's own comment). While
+  // set, a subsequent startThread() call skips createThread entirely and
+  // retries only the postMessage half against this same id -- the "one
+  // keystroke" retry the brief asks for, and the reason a retry can never
+  // double-create a thread no matter how many times ^s is pressed.
+  let pendingThreadId: string | null = null;
   const subscribers = new Set<(state: RoomState) => void>();
 
   function setState(patch: Partial<RoomState>): void {
@@ -467,6 +508,128 @@ export function createRoom(deps: RoomDeps): Room {
       // thread; `pending` is cleared either way, for the same reason as
       // the success branch (it tracks this request's own lifecycle, not
       // which thread is displayed).
+      if (closed || state.activeThreadId !== threadId) {
+        setState({ pending: false });
+        throw error;
+      }
+      setState({ pending: false, error: replyErrorMessage(error) });
+      throw error;
+    }
+  }
+
+  // The payoff of Task 10's arity bet, and the two-call problem the brief
+  // names directly: POST /threads then POST /threads/{id}/messages, with no
+  // transaction around them. `topic` and `details` are exactly what the
+  // two-field Composer's own `values.topic`/`values.details` hold; `summary`
+  // is never typed separately -- it is `firstLine(details)`, the same rule
+  // derive_delivery_summary/first_line (agent_collab/summaries.py) already
+  // use for message headlines, so a headline is never authored twice by two
+  // different rules. This is provably never empty when Composer is the only
+  // caller: Composer's own `allFieldsFilled` blocks ^s unless
+  // `details.trim().length > 0`, and `firstLine` finds the first line that
+  // survives a per-line trim -- if the whole string's trim is non-empty, some
+  // character survives, that character lives on exactly one line, and
+  // trimming that one line cannot remove it. So `firstLine(details)` is
+  // non-empty whenever `details.trim()` is, which is exactly what
+  // ThreadCreateRequest.summary's `min_length=1` (models.py) requires: a 422
+  // from THIS specific cause is unreachable through the composer, unlike
+  // MessageCreateRequest.summary above, which the server treats as optional.
+  //
+  // What happens on failure is the substance of this function, and the two
+  // failure points have different correct outcomes:
+  //
+  // - createThread fails: nothing was created, nothing is opened, both typed
+  //   fields survive (Composer is never remounted -- App.tsx wires this
+  //   modal's onCancel/onSubmit the same "same instance either way" way
+  //   reply()'s own composer already works), and `state.error` shows next to
+  //   them.
+  // - createThread succeeds but postMessage fails: unlike reply()'s "no
+  //   active thread" guard, this is not a hypothetical -- a POST that fails
+  //   AFTER a 2xx for the first call is the exact scenario the brief calls
+  //   out by name. The thread is real now; leaving it invisible until a
+  //   second, successful POST would strand it (a caller has to dig it up via
+  //   ^k to ever see it, or worse, forget it exists). So it is opened
+  //   immediately, right here, the moment createThread resolves --
+  //   `activeThreadId`/`messages`/`threads` all update before postMessage is
+  //   even attempted, not after it settles. `pendingThreadId` remembers its
+  //   id so a retry (the human hits ^s again on the same still-open form)
+  //   skips createThread and only retries postMessage -- "one keystroke,"
+  //   and no risk of a second thread for the same topic no matter how many
+  //   times that retry fails.
+  //
+  // `state.modal` is deliberately NOT set to "none" until postMessage
+  // actually succeeds -- App.tsx's new-thread Composer stays mounted, same
+  // instance, through a postMessage failure, which is what "keep the body in
+  // the composer" cashes out to: there is no second Composer instance to
+  // thread a value into, because the first one never left.
+  async function startThread(topic: string, details: string, intent: MessageIntent): Promise<void> {
+    setState({ pending: true });
+    let threadId = pendingThreadId;
+    if (!threadId) {
+      try {
+        const created = await deps.createThread(apiOptions, { topic, summary: firstLine(details) });
+        threadId = created.id;
+        pendingThreadId = threadId;
+        // Same "a reconnect cursor from the PREVIOUS thread must never leak
+        // into this one" reasoning as openThread()'s own `lastMessageId =
+        // null` -- this bypasses openThread() entirely (it does not fit: a
+        // freshly created thread's message count is known locally, not worth
+        // a GET /threads/{id} round trip to rediscover what this call already
+        // knows), so it has to repeat that one line rather than inherit it.
+        lastMessageId = null;
+        setState({
+          threads: [created, ...state.threads],
+          activeThreadId: threadId,
+          messages: [],
+          error: null,
+        });
+        deps.diagnostics?.log("room.thread.opened", { threadId });
+      } catch (error) {
+        // Reuses replyErrorMessage rather than a third parser: create_thread's
+        // own explicit failure (InvalidThreadReferenceError -> 400,
+        // main.py:654-655) carries a plain string detail, handled identically
+        // to reply()'s 422 case; a Pydantic validation 422 (e.g. a topic over
+        // ThreadCreateRequest's 200-char max, which Composer does not enforce
+        // client-side) carries a list, which matches neither of
+        // replyErrorMessage's specific shapes and falls through to its own
+        // generic fallback -- exactly the behavior a dedicated parser for
+        // this endpoint would have to write from scratch anyway.
+        deps.diagnostics?.log("room.startThread.create_failed", {
+          status: error instanceof ApiError ? error.status : undefined,
+        });
+        setState({ pending: false, error: replyErrorMessage(error) });
+        throw error;
+      }
+    }
+    try {
+      const message = await deps.postMessage(apiOptions, threadId, { details, intent });
+      // Fully done: the next startThread() call (a genuinely new topic, from
+      // a freshly reopened modal) must createThread again, not resume this
+      // one.
+      pendingThreadId = null;
+      appendMessageIfNew(threadId, message);
+      // Same staleness class as reply()'s own success branch -- see its
+      // comment for why `error: null` is skipped (never erase a *newer*
+      // thread's own error) while `pending` is always cleared (it tracks this
+      // call's lifecycle, not which thread is on screen).
+      if (closed || state.activeThreadId !== threadId) {
+        setState({ pending: false });
+        return;
+      }
+      // Requirement 5's read-cursor answer: the human who just authored this
+      // thread's first message has, by construction, already read up to it --
+      // there is no server GET for the read cursor to check this against (see
+      // RoomState.readCounts' own comment), so 1 is not a guess, it is the
+      // true count of a thread this call itself just created and posted into.
+      // markThreadRead below records the same fact server-side, the same way
+      // openThread()'s own initial load does for a thread opened by picking
+      // it rather than creating it.
+      setState({ pending: false, error: null, modal: "none", readCounts: { ...state.readCounts, [threadId]: 1 } });
+      void markRead(threadId, message.id);
+    } catch (error) {
+      deps.diagnostics?.log("room.startThread.post_failed", {
+        threadId, status: error instanceof ApiError ? error.status : undefined,
+      });
       if (closed || state.activeThreadId !== threadId) {
         setState({ pending: false });
         throw error;
@@ -733,10 +896,18 @@ export function createRoom(deps: RoomDeps): Room {
     openConfirmDecision() {
       setState({ modal: "confirmDecision" });
     },
+    openNewThread() {
+      // See pendingThreadId's own comment: a fresh ^n always starts clean,
+      // even if the last attempt through this modal ended in an abandoned,
+      // still-open (but unposted-to) thread.
+      pendingThreadId = null;
+      setState({ modal: "newThread" });
+    },
     closeModal() {
       setState({ modal: "none" });
     },
     reply,
+    startThread,
     decideWithLatest,
     close() {
       closed = true;
@@ -760,6 +931,7 @@ export function realRoomDeps(
     postMessage: apiPostMessage,
     markThreadRead: apiMarkThreadRead,
     decideThread: apiDecideThread,
+    createThread: apiCreateThread,
     connect: connectSocket,
     listIdentities: (options) => refreshRoster(options.apiBaseUrl, options.handle, options.token),
     diagnostics,

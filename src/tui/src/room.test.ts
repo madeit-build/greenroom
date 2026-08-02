@@ -774,3 +774,168 @@ test("a decide that settles after the active thread has changed clears pending w
   expect(room.getState().threads.find((t) => t.id === "t-1")?.decision_message_id).toBeNull(); // not merged in
   room.close();
 });
+
+// Task 14: openNewThread and startThread -- the two-call problem.
+
+test("openNewThread and closeModal toggle modal between none and newThread", () => {
+  const room = createRoom(deps());
+  expect(room.getState().modal).toBe("none");
+  room.openNewThread();
+  expect(room.getState().modal).toBe("newThread");
+  room.closeModal();
+  expect(room.getState().modal).toBe("none");
+  room.close();
+});
+
+// The core happy path: createThread with {topic, summary: firstLine(details)}
+// (never a client-typed summary -- derived, the same rule the server uses for
+// message headlines), then postMessage with {details, intent} against the id
+// createThread returned, and the result becomes the active thread.
+test("startThread creates a thread deriving summary from firstLine(details), posts the body to it, and opens it", async () => {
+  const createThread = vi.fn(async () => thread({ id: "t-new", topic: "flaky CI" }));
+  const postMessage = vi.fn(async () => message({ id: "m-1", thread_id: "t-new", details: "the flaky test is test_foo\nsecond line" }));
+  const markThreadRead = vi.fn(async () => {});
+  const room = createRoom(deps({ createThread, postMessage, markThreadRead }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  await room.startThread("flaky CI", "the flaky test is test_foo\nsecond line", "fyi");
+
+  expect(createThread).toHaveBeenCalledTimes(1);
+  const [, createBody] = createThread.mock.calls[0] as [unknown, Record<string, unknown>];
+  expect(createBody).toEqual({ topic: "flaky CI", summary: "the flaky test is test_foo" });
+
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  const [, postedThreadId, postBody] = postMessage.mock.calls[0] as [unknown, string, Record<string, unknown>];
+  expect(postedThreadId).toBe("t-new");
+  expect(postBody).toEqual({ details: "the flaky test is test_foo\nsecond line", intent: "fyi" });
+
+  expect(room.getState().activeThreadId).toBe("t-new");
+  expect(room.getState().modal).toBe("none");
+  expect(room.getState().messages.at(-1)).toMatchObject({ id: "m-1" });
+  expect(room.getState().threads.some((existing) => existing.id === "t-new")).toBe(true);
+  expect(room.getState().pending).toBe(false);
+  expect(room.getState().error).toBeNull();
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalledWith(expect.anything(), "t-new", "m-1"));
+  room.close();
+});
+
+test("pending is true for the whole span of startThread's two calls", async () => {
+  let resolveCreate: (value: unknown) => void = () => {};
+  const createThread = vi.fn(() => new Promise((resolve) => { resolveCreate = resolve; }));
+  const postMessage = vi.fn(async () => message({ id: "m-1", thread_id: "t-new" }));
+  const room = createRoom(deps({ createThread, postMessage }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  expect(room.getState().pending).toBe(false);
+  const startPromise = room.startThread("topic", "body", "fyi");
+  expect(room.getState().pending).toBe(true);
+  resolveCreate(thread({ id: "t-new", topic: "topic" }));
+  await startPromise;
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+// The first of the two failure points the brief asks to be tested
+// separately: createThread itself fails. Nothing was created, so nothing
+// opens -- activeThreadId is untouched and postMessage is never even
+// attempted.
+test("when createThread fails, nothing opens, postMessage is never called, and the failure is logged and surfaced", async () => {
+  const createThread = vi.fn(async () => { throw new ApiError(400, "bad repo reference"); });
+  const postMessage = vi.fn(async () => message());
+  const log = vi.fn();
+  const room = createRoom(deps({ createThread, postMessage, diagnostics: { log, tail: () => [] } }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  const activeBefore = room.getState().activeThreadId;
+
+  await expect(room.startThread("new topic", "the body", "fyi")).rejects.toThrow();
+
+  expect(postMessage).not.toHaveBeenCalled();
+  expect(room.getState().activeThreadId).toBe(activeBefore);
+  expect(room.getState().error).toBe("bad repo reference");
+  expect(room.getState().pending).toBe(false);
+  expect(log).toHaveBeenCalledWith("room.startThread.create_failed", { status: 400 });
+  room.close();
+});
+
+// The second failure point, with a genuinely different correct outcome:
+// createThread succeeded, so the thread is real -- it is opened anyway
+// (activeThreadId moves to it, it is in state.threads), the postMessage
+// failure's own message is what state.error shows, and modal stays whatever
+// it was (never flips to "none" the way a full success does), so the
+// two-field form stays mounted with the failed body still in it.
+test("when postMessage fails after createThread succeeded, the new thread opens anyway and the error names the post failure", async () => {
+  const createThread = vi.fn(async () => thread({ id: "t-new", topic: "flaky CI" }));
+  const postMessage = vi.fn(async () => {
+    throw new ApiError(422, "A handoff cannot be sent to @all or @here. Name one agent.");
+  });
+  const log = vi.fn();
+  const room = createRoom(deps({ createThread, postMessage, diagnostics: { log, tail: () => [] } }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openNewThread();
+
+  await expect(room.startThread("flaky CI", "the body", "handoff")).rejects.toThrow();
+
+  expect(createThread).toHaveBeenCalledTimes(1);
+  expect(room.getState().activeThreadId).toBe("t-new"); // opened anyway
+  expect(room.getState().threads.some((existing) => existing.id === "t-new")).toBe(true);
+  expect(room.getState().modal).toBe("newThread"); // NOT closed, unlike the success case
+  expect(room.getState().error).toBe("A handoff cannot be sent to @all or @here. Name one agent.");
+  expect(room.getState().pending).toBe(false);
+  expect(log).toHaveBeenCalledWith("room.startThread.post_failed", { threadId: "t-new", status: 422 });
+  room.close();
+});
+
+// The "retry is one keystroke" guarantee: after the postMessage-only failure
+// above, calling startThread again (same topic/body, exactly what a human
+// hitting ^s again on the still-open form produces) must retry ONLY
+// postMessage -- createThread must not be called a second time, which would
+// silently leave a duplicate, empty thread behind.
+test("retrying startThread after a postMessage failure does not call createThread again", async () => {
+  const createThread = vi.fn(async () => thread({ id: "t-new", topic: "flaky CI" }));
+  const postMessage = vi.fn(async () => { throw new ApiError(500, "boom"); });
+  const room = createRoom(deps({ createThread, postMessage }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openNewThread();
+
+  await expect(room.startThread("flaky CI", "the body", "fyi")).rejects.toThrow();
+  expect(createThread).toHaveBeenCalledTimes(1);
+
+  postMessage.mockResolvedValueOnce(message({ id: "m-1", thread_id: "t-new" }));
+  await room.startThread("flaky CI", "the body", "fyi");
+
+  expect(createThread).toHaveBeenCalledTimes(1); // still just once
+  expect(postMessage).toHaveBeenCalledTimes(2);
+  expect(room.getState().error).toBeNull();
+  expect(room.getState().modal).toBe("none"); // the retry's own success closes it
+  room.close();
+});
+
+// openNewThread's own half of "a fresh ^n abandons a stale attempt": reopening
+// the modal after walking away from a failed (but thread-created) attempt
+// must make the NEXT startThread call createThread again, not silently
+// resume posting into the abandoned thread.
+test("reopening the new-thread modal after an abandoned failed attempt creates a fresh thread rather than resuming the old one", async () => {
+  const createThread = vi.fn()
+    .mockResolvedValueOnce(thread({ id: "t-abandoned", topic: "first try" }))
+    .mockResolvedValueOnce(thread({ id: "t-fresh", topic: "second try" }));
+  const postMessage = vi.fn()
+    .mockRejectedValueOnce(new ApiError(500, "boom"))
+    .mockResolvedValueOnce(message({ id: "m-1", thread_id: "t-fresh" }));
+  const room = createRoom(deps({ createThread, postMessage }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openNewThread();
+  await expect(room.startThread("first try", "body one", "fyi")).rejects.toThrow();
+  expect(room.getState().activeThreadId).toBe("t-abandoned");
+
+  room.closeModal(); // human gives up on the retry
+  room.openNewThread(); // ^n again -- must abandon "t-abandoned", not resume it
+  await room.startThread("second try", "body two", "fyi");
+
+  expect(createThread).toHaveBeenCalledTimes(2);
+  const [, secondCreateBody] = createThread.mock.calls[1] as [unknown, Record<string, unknown>];
+  expect(secondCreateBody).toEqual({ topic: "second try", summary: "body two" });
+  expect(room.getState().activeThreadId).toBe("t-fresh");
+  expect(room.getState().threads.some((existing) => existing.id === "t-fresh")).toBe(true);
+  room.close();
+});
