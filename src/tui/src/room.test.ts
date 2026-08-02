@@ -291,6 +291,37 @@ test("a reply that settles after the active thread has changed clears pending wi
   room.close();
 });
 
+// Fix round 2: the mirror image of the test above, for the catch branch
+// instead of the success branch -- a reply that FAILS after the active
+// thread has changed must not overwrite the new thread's own state.error
+// with the stale thread's failure message. `room.reply.failed` must still
+// log and the call's own promise must still reject either way (this
+// specific request really did fail, regardless of what's on screen now).
+test("a reply that fails after the active thread has changed does not overwrite the new thread's own state.error, but still logs and rejects", async () => {
+  let rejectPost: (error: unknown) => void = () => {};
+  const postMessage = vi.fn(() => new Promise((_resolve, reject) => { rejectPost = reject; }));
+  const listMessagesAfter = vi.fn(async (_options: unknown, threadId: string) => {
+    if (threadId === "t-2") throw new Error("boom");
+    return { thread_id: threadId, after: null, messages: [] };
+  });
+  const log = vi.fn();
+  const room = await openedRoom({ postMessage, listMessagesAfter, diagnostics: { log, tail: () => [] } }); // opens t-1
+
+  const replyPromise = room.reply("hi", "fyi"); // in flight for t-1
+  expect(room.getState().pending).toBe(true);
+
+  room.openThread("t-2"); // switches away while the t-1 reply is still outstanding
+  await vi.waitFor(() => expect(room.getState().error).toBe("could not load messages for this thread"));
+
+  rejectPost(new ApiError(422, "A handoff cannot be sent to @all or @here. Name one agent.")); // the stale t-1 reply finally fails
+  await expect(replyPromise).rejects.toThrow(); // this call's own caller still sees its own rejection
+
+  expect(log).toHaveBeenCalledWith("room.reply.failed", { threadId: "t-1", status: 422 }); // still logged
+  expect(room.getState().pending).toBe(false); // cleared regardless of the thread switch
+  expect(room.getState().error).toBe("could not load messages for this thread"); // t-2's own error survives, not stomped
+  room.close();
+});
+
 // The brief's hardest assertion: the server broadcasts message.created to
 // every subscriber including the sender's own socket, so the message this
 // reply posts arrives back over the websocket too. Both possible arrival

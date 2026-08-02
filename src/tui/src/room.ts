@@ -278,10 +278,32 @@ export function createRoom(deps: RoomDeps): Room {
       // Never the message body, never the token -- only enough to diagnose
       // *that* a reply failed and against which thread/status (null when
       // there was no active thread to begin with), matching the no-body
-      // convention api.ts's own `api.error` log already follows.
+      // convention api.ts's own `api.error` log already follows. Logged and
+      // rethrown unconditionally, regardless of the staleness check below:
+      // "a reply failed" is a fact about this specific request, not about
+      // whichever thread happens to be on screen when it settles, and the
+      // caller that made this exact call still needs to see its own
+      // rejection either way (writes throw -- Task 3's convention).
       deps.diagnostics?.log("room.reply.failed", {
         threadId, status: error instanceof ApiError ? error.status : undefined,
       });
+      // Same staleness class as the success branch above, but not a mirror
+      // of it -- clearing an error and setting one are different
+      // operations. The success branch skips writing `error: null` on a
+      // stale settle so it can't erase a *newer* error the now-active
+      // thread has already earned. Here, writing a *new* `error` string on
+      // a stale settle would be worse: it would silently overwrite
+      // whatever the now-active thread's own state.error already says
+      // (nothing, or a real problem of its own) with a failure message
+      // about a thread nobody is looking at anymore. So this failure's
+      // message is only written when it still belongs to the active
+      // thread; `pending` is cleared either way, for the same reason as
+      // the success branch (it tracks this request's own lifecycle, not
+      // which thread is displayed).
+      if (closed || state.activeThreadId !== threadId) {
+        setState({ pending: false });
+        throw error;
+      }
       setState({ pending: false, error: replyErrorMessage(error) });
       throw error;
     }

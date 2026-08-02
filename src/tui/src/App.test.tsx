@@ -212,8 +212,13 @@ test("a failed reply leaves the typed draft on screen and surfaces the error ins
   // Let handleSubmit's own .then()/.catch() continuation on this same
   // onReply call actually run before asserting what it left behind --
   // vi.waitFor above only proves onReply was *called*, not that its
-  // rejection has been handled yet.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // rejection has been handled yet. A zero-delay setTimeout (same tick
+  // press() above uses) is not "best-effort": onReply is a plain async
+  // throw with no timers or I/O of its own, so its .then()/.catch() chain
+  // is ordinary microtask work, and a macrotask tick is spec-guaranteed to
+  // run only after every pending microtask has drained. No duration is
+  // being guessed at here.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   rerender(
     <RoomView
@@ -245,8 +250,13 @@ test("a failed reply from a network throw also leaves the typed draft on screen"
   // Let handleSubmit's own .then()/.catch() continuation on this same
   // onReply call actually run before asserting what it left behind --
   // vi.waitFor above only proves onReply was *called*, not that its
-  // rejection has been handled yet.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // rejection has been handled yet. A zero-delay setTimeout (same tick
+  // press() above uses) is not "best-effort": onReply is a plain async
+  // throw with no timers or I/O of its own, so its .then()/.catch() chain
+  // is ordinary microtask work, and a macrotask tick is spec-guaranteed to
+  // run only after every pending microtask has drained. No duration is
+  // being guessed at here.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   rerender(<RoomView state={{ ...activeState, error: "fetch failed" }} you="h-me" onReply={onReply} />);
   await waitForFrame(lastFrame, "fetch failed");
@@ -277,8 +287,13 @@ test("a failed reply from a 409 (thread already decided) also leaves the typed d
   // Let handleSubmit's own .then()/.catch() continuation on this same
   // onReply call actually run before asserting what it left behind --
   // vi.waitFor above only proves onReply was *called*, not that its
-  // rejection has been handled yet.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // rejection has been handled yet. A zero-delay setTimeout (same tick
+  // press() above uses) is not "best-effort": onReply is a plain async
+  // throw with no timers or I/O of its own, so its .then()/.catch() chain
+  // is ordinary microtask work, and a macrotask tick is spec-guaranteed to
+  // run only after every pending microtask has drained. No duration is
+  // being guessed at here.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   rerender(
     <RoomView
