@@ -804,6 +804,7 @@ Expected: FAIL, cannot resolve `./socket.js`.
 ```ts
 import WebSocket from "ws";
 
+import type { Diagnostics } from "./diagnostics.js";
 import { WS_AUTH_SUBPROTOCOL } from "./protocol.js";
 import type { GreenroomEvent } from "./types.js";
 
@@ -822,6 +823,7 @@ export interface SocketOptions {
   maxDelayMs?: number;
   // Test seam. Production passes nothing and gets a real ws socket.
   createSocket?: (url: string, protocols: string[]) => WebSocket;
+  diagnostics?: Diagnostics;
 }
 
 export interface SocketHandle {
@@ -838,23 +840,31 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
   let timer: NodeJS.Timeout | null = null;
   let socket: WebSocket | null = null;
 
+  // Single choke point so no status can reach the caller without also
+  // reaching the log. A reconnect that never succeeds has to be readable
+  // from the event log alone.
+  function reportStatus(status: SocketStatus, detail?: string): void {
+    handlers.onStatus(status, detail);
+    options.diagnostics?.log("socket.status", { status, ...(detail ? { detail } : {}) });
+  }
+
   function scheduleReconnect(): void {
     if (stopped) return;
-    handlers.onStatus("disconnected");
+    reportStatus("disconnected");
     timer = setTimeout(open, delayMs);
     delayMs = Math.min(delayMs * 2, maxDelayMs);
   }
 
   function open(): void {
     if (stopped) return;
-    handlers.onStatus("connecting");
+    reportStatus("connecting");
     const url = `${options.websocketUrl}?handle=${encodeURIComponent(options.handle)}`;
     const next = create(url, [WS_AUTH_SUBPROTOCOL, options.token]);
     socket = next;
 
     next.on("open", () => {
       delayMs = initialDelayMs;
-      handlers.onStatus("connected");
+      reportStatus("connected");
       next.send("ready");
     });
 
@@ -869,19 +879,29 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
 
     // Auth refusal arrives as an HTTP response at handshake, never as a close
     // frame. Retrying it forever would hammer a server that has already said
-    // no, so this is terminal until the human re-authenticates.
+    // no, so 401 and 403 are terminal until the human re-authenticates.
+    //
+    // The unconditional close() is load-bearing and NOT optional. ws only
+    // aborts the handshake itself when nobody is listening -- websocket.js
+    // reads `} else if (!websocket.emit("unexpected-response", req, res))`,
+    // and emit() returns true once a listener exists. Attaching this handler
+    // is exactly what disables ws's own failure path, so without close() a
+    // non-401/403 response hangs forever: no error, no close, no reconnect.
     next.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => {
       if (response.statusCode === 401 || response.statusCode === 403) {
+        // Set before close(): abortHandshake defers its close event to
+        // nextTick, and scheduleReconnect must see `stopped` when it lands.
         stopped = true;
-        handlers.onStatus("unauthorized", `handshake refused with ${response.statusCode}`);
-        return;
+        reportStatus("unauthorized", `handshake refused with ${response.statusCode}`);
       }
-      handlers.onStatus("disconnected", `handshake failed with ${response.statusCode ?? "no status"}`);
+      next.close();
     });
 
-    next.on("error", () => {
-      // `ws` always follows an error with a close, which is where the
-      // reconnect is scheduled. Handling it here too would double-schedule.
+    next.on("error", (error: Error) => {
+      // No reconnect here -- ws follows this with a close, which schedules it.
+      // But the error must still reach the log, or a connection that never
+      // succeeds is undiagnosable, which is the whole point of Task 2.
+      options.diagnostics?.log("socket.error", { message: error.message });
     });
 
     next.on("close", () => {
