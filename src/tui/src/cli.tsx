@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-import { createDiagnostics } from "@greenroom/client";
+import { render } from "ink";
+import { createDiagnostics, readHumanCredential } from "@greenroom/client";
 
+import { App } from "./App.js";
 import { loadTuiConfig } from "./config.js";
 import { realDoctorDeps, runDoctor } from "./doctor.js";
 import { realLoginDeps, runLogin } from "./login.js";
+import { realRoomDeps } from "./room.js";
 
 // A single async entry point with one top-level await at the bottom, rather
 // than the brief's `process.exit(await runLogin(...))` scattered inline
@@ -32,8 +35,24 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  console.error("The room is not built yet. `greenroom login` and `greenroom doctor` work.");
-  return 1;
+  const credential = readHumanCredential(config.identityFilePath, config.apiBaseUrl);
+  if (!credential) {
+    console.error("not logged in - run 'greenroom login'");
+    return 1;
+  }
+
+  const diagnostics = createDiagnostics(config.diagnosticsPath);
+  const deps = realRoomDeps(config, credential, diagnostics);
+  // waitUntilExit(), not a bare render() call: render() returns as soon as
+  // the first frame is painted, not when the user is done. `main()` here
+  // feeds process.exit(await main()) below -- without awaiting exit, that
+  // exit call would fire on the very next tick and tear the freshly
+  // rendered UI down before anyone could see it, defeating the entire
+  // point of an interactive app. Ctrl+C still terminates immediately via
+  // Node's default SIGINT handling, since nothing here traps it (yet); this
+  // path only covers a graceful exit once the app itself calls exit().
+  await render(<App deps={deps} you={credential.handle} />).waitUntilExit();
+  return 0;
 }
 
 const exitCode = await main();
