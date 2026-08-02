@@ -14,6 +14,8 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     error: null,
     identities: [],
     pending: false,
+    overlayOpen: false,
+    readCounts: {},
     ...overrides,
   };
 }
@@ -22,6 +24,17 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
 // still has to pass a well-typed onReply -- it is a required prop now that
 // Task 11 wires a real one through from App.
 const noopReply = async () => {};
+
+// Same rationale, for the three thread-switching callbacks Task 12 adds:
+// every RoomView test that doesn't exercise Ctrl-K/overlay picking still
+// needs *some* well-typed callback wired up, since RoomView's own useInput
+// (Ctrl-K) is mounted unconditionally now, regardless of which branch is on
+// screen.
+const noopThreadCallbacks = {
+  onPickThread: () => {},
+  onOpenOverlay: () => {},
+  onDismissOverlay: () => {},
+};
 
 async function waitForFrame(lastFrame: () => string | undefined, needle: string): Promise<void> {
   await vi.waitFor(() => {
@@ -59,12 +72,12 @@ function message(overrides: Partial<MessageRecord> = {}): MessageRecord {
 }
 
 test("always renders the header, regardless of RoomState", () => {
-  const { lastFrame } = render(<RoomView state={state()} you="h-me" onReply={noopReply} />);
+  const { lastFrame } = render(<RoomView state={state()} you="h-me" onReply={noopReply} {...noopThreadCallbacks} />);
   expect(lastFrame()).toContain("Greenroom");
 });
 
 test("with no active thread and no threads, shows the empty-threads fallback and not the feed or composer", () => {
-  const { lastFrame } = render(<RoomView state={state()} you="h-me" onReply={noopReply} />);
+  const { lastFrame } = render(<RoomView state={state()} you="h-me" onReply={noopReply} {...noopThreadCallbacks} />);
   const frame = lastFrame() ?? "";
   expect(frame).toContain("No threads yet.");
   expect(frame).not.toContain("No messages yet."); // Feed's own empty state, must not also be mounted
@@ -82,6 +95,7 @@ test("with no active thread but open threads, lists them and still shows neither
       })}
       you="h-me"
       onReply={noopReply}
+      {...noopThreadCallbacks}
     />
   );
   const frame = lastFrame() ?? "";
@@ -104,6 +118,7 @@ test("with an active thread, renders the feed and the reply composer instead of 
       })}
       you="h-me"
       onReply={noopReply}
+      {...noopThreadCallbacks}
     />
   );
   const frame = lastFrame() ?? "";
@@ -112,12 +127,95 @@ test("with an active thread, renders the feed and the reply composer instead of 
   expect(frame).not.toContain("No threads yet.");
 });
 
+// Task 12's honest answer to "renders over the feed, not beside it": Ink has
+// no z-index, so this is a swap, not a stack. With overlayOpen true, neither
+// Feed's message nor Composer's placeholder is mounted at all, even though
+// activeThreadId and messages are both set -- proving the overlay branch
+// really does win outright rather than merely being drawn in front.
+test("with overlayOpen, renders the thread overlay instead of the feed and composer", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        overlayOpen: true,
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1", topic: "port conflict" })],
+        messages: [message({ details: "should not be visible while the overlay is up" })],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("port conflict"); // the thread's topic, via the overlay's own list
+  expect(frame).not.toContain("should not be visible"); // Feed's message, not mounted
+  expect(frame).not.toContain("type a reply"); // Composer, not mounted
+});
+
+// The Ctrl-K fix itself, exercised at the wiring level: RoomView's own
+// useInput calls onOpenOverlay, unguarded by which branch happens to be on
+// screen (this state has no active thread at all, only the plain
+// informational list -- Ctrl-K has to work there too, since picking your
+// very first thread is exactly what the overlay is for).
+test("Ctrl-K calls onOpenOverlay", async () => {
+  const onOpenOverlay = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({ threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenOverlay={onOpenOverlay}
+    />
+  );
+  await press(stdin, "\x0b"); // Ctrl-K
+  expect(onOpenOverlay).toHaveBeenCalledTimes(1);
+});
+
+// Guards against a mash: Ctrl-K must not re-fire onOpenOverlay while the
+// overlay is already up, and must not fire at all while a reply is mid-
+// flight (state.pending) -- the same "busy locks everything" rule Composer
+// already applies to itself.
+test("Ctrl-K is a no-op while the overlay is already open or a reply is pending", async () => {
+  const onOpenOverlay = vi.fn();
+  const { stdin, rerender } = render(
+    <RoomView
+      state={state({ overlayOpen: true, threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenOverlay={onOpenOverlay}
+    />
+  );
+  await press(stdin, "\x0b");
+  expect(onOpenOverlay).not.toHaveBeenCalled();
+
+  rerender(
+    <RoomView
+      state={state({ pending: true, activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onOpenOverlay={onOpenOverlay}
+    />
+  );
+  await press(stdin, "\x0b");
+  expect(onOpenOverlay).not.toHaveBeenCalled();
+});
+
 test("surfaces state.error regardless of which branch is active", () => {
-  const withoutError = render(<RoomView state={state({ error: null })} you="h-me" onReply={noopReply} />);
+  const withoutError = render(
+    <RoomView state={state({ error: null })} you="h-me" onReply={noopReply} {...noopThreadCallbacks} />
+  );
   expect(withoutError.lastFrame() ?? "").not.toMatch(/could not/);
 
   const withError = render(
-    <RoomView state={state({ error: "could not load messages for this thread" })} you="h-me" onReply={noopReply} />
+    <RoomView
+      state={state({ error: "could not load messages for this thread" })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
   );
   expect(withError.lastFrame() ?? "").toContain("could not load messages for this thread");
 });
@@ -135,6 +233,7 @@ test("with an active thread, state.error renders inside the composer and not as 
       })}
       you="h-me"
       onReply={noopReply}
+      {...noopThreadCallbacks}
     />
   );
   const frame = lastFrame() ?? "";
@@ -145,10 +244,8 @@ test("with an active thread, state.error renders inside the composer and not as 
 // The one test that goes through the real `App`, not `RoomView` directly --
 // confirming the Room lifecycle wiring (createRoom, subscribe, the async
 // presence/threads/identities loads) still lands the right state on screen.
-// Everything branch-specific above is covered against RoomView because nothing
-// in this tree can drive a live App into the activeThreadId-set branch yet
-// (see the comment on RoomView in App.tsx) -- this test only needs to reach
-// the reachable branch (no active thread, threads loaded).
+// This one only needs the no-active-thread branch; the next test drives the
+// same live App all the way into the activeThreadId-set branch.
 test("App wires a live room through to RoomView", async () => {
   const deps = {
     options: { apiBaseUrl: "http://x", handle: "h-me", token: "grt_t" },
@@ -157,6 +254,7 @@ test("App wires a live room through to RoomView", async () => {
     listThreads: async () => [thread({ id: "t-1", topic: "the actual room's thread" })],
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
     postMessage: async () => message(),
+    markThreadRead: async () => {},
     connect: () => ({ close: () => {} }),
   } as never;
 
@@ -166,9 +264,40 @@ test("App wires a live room through to RoomView", async () => {
   });
 });
 
-// Task 11: wiring the composer to a real reply, through RoomView (the
-// live App still can't reach the activeThreadId-set branch -- see the
-// comment above; Task 12 is what makes that reachable).
+// Task 12 is what first makes this reachable through a *live* App (every
+// test above drives RoomView directly, handed a RoomState with
+// activeThreadId already set) -- Ctrl-K opens the overlay, Enter picks the
+// only thread on the list, and that has to actually flow through
+// room.openThread -> a real fetch -> RoomState -> back out to Feed+Composer
+// on screen, not just through callbacks asserted in isolation.
+test("Ctrl-K then Enter opens a thread through a live App, reaching Feed and Composer", async () => {
+  const markThreadRead = vi.fn(async () => {});
+  const deps = {
+    options: { apiBaseUrl: "http://x", handle: "h-me", token: "grt_t" },
+    websocketUrl: "ws://x/ws",
+    listPresence: async () => [],
+    listThreads: async () => [thread({ id: "t-1", topic: "the actual room's thread" })],
+    listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
+    postMessage: async () => message(),
+    markThreadRead,
+    connect: () => ({ close: () => {} }),
+  } as never;
+
+  const { lastFrame, stdin } = render(<App deps={deps} you="h-me" />);
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("the actual room's thread"));
+
+  await press(stdin, "\x0b"); // Ctrl-K
+  await waitForFrame(lastFrame, "Threads");
+
+  await press(stdin, "\r"); // Enter picks the only (pre-selected) thread
+  await waitForFrame(lastFrame, "type a reply");
+  expect(lastFrame() ?? "").not.toContain("Threads");
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalledWith(
+    expect.anything(), "t-1", null
+  ));
+});
+
+// Task 11: wiring the composer to a real reply, through RoomView.
 
 test("submitting a reply calls onReply with the typed details and current intent, and clears the draft on success", async () => {
   const onReply = vi.fn(async () => {});
@@ -177,6 +306,7 @@ test("submitting a reply calls onReply with the typed details and current intent
       state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
       you="h-me"
       onReply={onReply}
+      {...noopThreadCallbacks}
     />
   );
   await press(stdin, "the deploy queue is stuck");
@@ -203,7 +333,7 @@ test("a failed reply leaves the typed draft on screen and surfaces the error ins
   });
   const activeState = state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] });
   const { lastFrame, stdin, rerender } = render(
-    <RoomView state={activeState} you="h-me" onReply={onReply} />
+    <RoomView state={activeState} you="h-me" onReply={onReply} {...noopThreadCallbacks} />
   );
   await press(stdin, "@all please take a look");
   await waitForFrame(lastFrame, "@all please take a look");
@@ -225,6 +355,7 @@ test("a failed reply leaves the typed draft on screen and surfaces the error ins
       state={{ ...activeState, error: "A handoff cannot be sent to @all or @here. Name one agent." }}
       you="h-me"
       onReply={onReply}
+      {...noopThreadCallbacks}
     />
   );
   await waitForFrame(lastFrame, "Name one agent.");
@@ -241,7 +372,7 @@ test("a failed reply from a network throw also leaves the typed draft on screen"
   });
   const activeState = state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] });
   const { lastFrame, stdin, rerender } = render(
-    <RoomView state={activeState} you="h-me" onReply={onReply} />
+    <RoomView state={activeState} you="h-me" onReply={onReply} {...noopThreadCallbacks} />
   );
   await press(stdin, "a network blip should not eat this");
   await waitForFrame(lastFrame, "a network blip should not eat this");
@@ -258,7 +389,14 @@ test("a failed reply from a network throw also leaves the typed draft on screen"
   // being guessed at here.
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  rerender(<RoomView state={{ ...activeState, error: "fetch failed" }} you="h-me" onReply={onReply} />);
+  rerender(
+    <RoomView
+      state={{ ...activeState, error: "fetch failed" }}
+      you="h-me"
+      onReply={onReply}
+      {...noopThreadCallbacks}
+    />
+  );
   await waitForFrame(lastFrame, "fetch failed");
   expect(lastFrame() ?? "").toContain("a network blip should not eat this");
 });
@@ -278,7 +416,7 @@ test("a failed reply from a 409 (thread already decided) also leaves the typed d
   });
   const activeState = state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] });
   const { lastFrame, stdin, rerender } = render(
-    <RoomView state={activeState} you="h-me" onReply={onReply} />
+    <RoomView state={activeState} you="h-me" onReply={onReply} {...noopThreadCallbacks} />
   );
   await press(stdin, "one more thing before this closes out");
   await waitForFrame(lastFrame, "one more thing before this closes out");
@@ -300,6 +438,7 @@ test("a failed reply from a 409 (thread already decided) also leaves the typed d
       state={{ ...activeState, error: "Thread is decided. Split a new thread from the decision to supersede it." }}
       you="h-me"
       onReply={onReply}
+      {...noopThreadCallbacks}
     />
   );
   await waitForFrame(lastFrame, "Thread is decided.");
@@ -312,6 +451,7 @@ test("state.pending renders the composer as busy", () => {
       state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })], pending: true })}
       you="h-me"
       onReply={noopReply}
+      {...noopThreadCallbacks}
     />
   );
   expect((lastFrame() ?? "").toLowerCase()).toMatch(/sending|pending/);
@@ -326,6 +466,7 @@ test("Escape (when not busy) discards the draft via onCancel", async () => {
       state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
       you="h-me"
       onReply={noopReply}
+      {...noopThreadCallbacks}
     />
   );
   await press(stdin, "second-guessing this one");

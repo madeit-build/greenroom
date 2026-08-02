@@ -18,6 +18,7 @@ function deps(overrides = {}) {
     listThreads: async () => [{ id: "t-1", topic: "port conflict" }],
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
     postMessage: async () => message(),
+    markThreadRead: async () => {},
     connect: () => ({ close: () => {} }),
     ...overrides,
   } as never;
@@ -394,5 +395,91 @@ test("a reply posted while the initial history fetch is still in flight survives
 
   expect(room.getState().messages).toHaveLength(1);
   expect(room.getState().messages[0]).toMatchObject({ id: "m-303" });
+  room.close();
+});
+
+// Task 12: openThread, openOverlay/closeOverlay, and the read cursor
+
+test("opening a thread marks it read with the newest fetched message's id", async () => {
+  const markThreadRead = vi.fn(async () => {});
+  const listMessagesAfter = vi.fn(async () => ({
+    thread_id: "t-1", after: null, messages: [message({ id: "m-1" }), message({ id: "m-2" })],
+  }));
+  const room = createRoom(deps({ markThreadRead, listMessagesAfter }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalled());
+  const [, threadId, lastReadMessageId] = markThreadRead.mock.calls[0] as [unknown, string, string | null];
+  expect(threadId).toBe("t-1");
+  expect(lastReadMessageId).toBe("m-2");
+  room.close();
+});
+
+test("opening a thread with no messages marks it read with null", async () => {
+  const markThreadRead = vi.fn(async () => {});
+  // The base fixture's listMessagesAfter already returns an empty page.
+  const room = createRoom(deps({ markThreadRead }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalled());
+  expect(markThreadRead).toHaveBeenCalledWith(expect.anything(), "t-1", null);
+  room.close();
+});
+
+// The brief's core requirement for this endpoint: POST /threads/{id}/read is
+// bookkeeping, not a gate. A human reading a thread must never depend on the
+// server successfully recording that they did.
+test("a failed markThreadRead is swallowed, logged, and never blocks the thread from opening", async () => {
+  const log = vi.fn();
+  const markThreadRead = vi.fn(async () => {
+    throw new Error("read cursor endpoint unavailable");
+  });
+  const room = createRoom(deps({ markThreadRead, diagnostics: { log, tail: () => [] } }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().activeThreadId).toBe("t-1"));
+  await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalled());
+  await vi.waitFor(() => expect(log).toHaveBeenCalledWith(
+    "room.thread.read_failed", expect.objectContaining({ threadId: "t-1" })
+  ));
+  // The thread is genuinely open, not just "not crashed": its own (empty)
+  // message load landed, and the read-cursor failure never became a visible
+  // state.error the way a reply()/postMessage failure would.
+  expect(room.getState().messages).toEqual([]);
+  expect(room.getState().error).toBeNull();
+  room.close();
+});
+
+test("openThread snapshots the thread's currently known message_count into readCounts", async () => {
+  const listThreads = vi.fn(async () => [{ id: "t-1", topic: "port conflict", message_count: 7 }]);
+  const room = createRoom(deps({ listThreads }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1");
+  expect(room.getState().readCounts).toEqual({ "t-1": 7 });
+  room.close();
+});
+
+test("openThread closes the overlay", async () => {
+  const room = createRoom(deps());
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openOverlay();
+  expect(room.getState().overlayOpen).toBe(true);
+  room.openThread("t-1");
+  expect(room.getState().overlayOpen).toBe(false);
+  room.close();
+});
+
+test("openOverlay and closeOverlay toggle overlayOpen", () => {
+  const room = createRoom(deps());
+  expect(room.getState().overlayOpen).toBe(false);
+  room.openOverlay();
+  expect(room.getState().overlayOpen).toBe(true);
+  room.closeOverlay();
+  expect(room.getState().overlayOpen).toBe(false);
   room.close();
 });

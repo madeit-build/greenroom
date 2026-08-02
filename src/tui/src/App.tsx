@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Box, Text } from "ink";
+import { Box, Text, useInput } from "ink";
 
 import type { MessageIntent } from "@greenroom/client";
 import { displayNameFor, Header } from "./components/Header.js";
 import { Feed } from "./components/Feed.js";
 import { Composer, type ComposerField } from "./components/Composer.js";
+import { ThreadOverlay } from "./components/ThreadOverlay.js";
 import { createRoom, type RoomDeps, type RoomState } from "./room.js";
 
 export interface AppProps {
@@ -17,8 +18,9 @@ export interface AppProps {
 // (now in the tree below Feed), and a little slack for Task 13/14's
 // prompts. Passing `process.stdout.rows` straight through to Feed would let
 // it claim the entire pane, which is exactly what the brief warns against --
-// Task 12 also lands a thread-list overlay ON TOP of this same pane, so the
-// feed was never meant to own full pane height forever.
+// Task 12 renders ThreadOverlay in this exact same pane (replacing
+// Feed+Composer while open, not stacking on top of them -- Ink has no
+// z-index), so the feed was never meant to own full pane height forever.
 const RESERVED_ROWS = 10;
 const MIN_FEED_HEIGHT = 6;
 
@@ -44,26 +46,59 @@ export interface RoomViewProps {
   // throw after updating state), so RoomView only needs to swallow it here,
   // not re-derive a message from the error itself.
   onReply(details: string, intent: MessageIntent): Promise<void>;
+  // Bound to room.openThread/openOverlay/closeOverlay -- narrow callbacks,
+  // not the whole Room object, matching onReply above: RoomView stays a
+  // pure function of props (no store reference of its own), the same
+  // discipline Header.tsx and Feed.tsx already hold to.
+  onPickThread(threadId: string): void;
+  onOpenOverlay(): void;
+  onDismissOverlay(): void;
 }
 
-// The composition logic itself -- which of Header/Feed/the open-threads
-// fallback/Composer/the error line render for a given RoomState -- pulled
-// out as its own pure function of props (no room, no subscription, no side
-// effects), the same shape Header.tsx and Feed.tsx already use. This is
-// what makes App.test.tsx able to exercise every branch directly against a
-// RoomState fixture instead of only through a live room.
-//
-// That split matters concretely: thread switching (openThread) lands in
-// Task 12 with real keyboard navigation, and until then nothing in the live
-// `App` below ever calls it, so `activeThreadId`/`messages` stay at their
-// initial empty state and a real `App` can never actually be driven into
-// the branch below that renders Feed and Composer -- only RoomView, handed
-// a RoomState with activeThreadId set directly, can. The open-threads list
-// (ThreadRecord's topic/message_count/status, no `openThread` call needed)
-// stays the orientation surface for that gap; the moment a thread is open,
-// the plain list gives way to the real Feed plus a reply Composer.
-export function RoomView({ state, you, onReply }: RoomViewProps) {
+// The composition logic itself -- which of Header/the overlay/Feed/the
+// open-threads fallback/Composer/the error line render for a given
+// RoomState -- pulled out as its own pure function of props (no room, no
+// subscription, no side effects), the same shape Header.tsx and Feed.tsx
+// already use. This is what makes App.test.tsx able to exercise every
+// branch directly against a RoomState fixture instead of only through a
+// live room, even though as of this task (Task 12) a live `App` really can
+// reach every branch -- Ctrl-K -> ThreadOverlay -> Enter is real keyboard
+// navigation now, not just a RoomState fixture's doing. The open-threads
+// list (ThreadRecord's topic/message_count/status, no interaction of its
+// own) stays the orientation surface for "you have threads, Ctrl-K to open
+// one"; the moment a thread is open, it gives way to the real Feed plus a
+// reply Composer.
+export function RoomView({ state, you, onReply, onPickThread, onOpenOverlay, onDismissOverlay }: RoomViewProps) {
   const resolveName = (handle: string) => displayNameFor(state, handle);
+
+  // The brief's own spec for this task says "Tab opens it," but Tab is
+  // already Composer's field-cycle key (Task 10), and Composer is mounted
+  // for exactly as long as a thread is open -- the one case where thread
+  // switching actually matters. With one field that collision is invisible
+  // (cycling a single field back to itself looks like a no-op); Task 14
+  // gives the new-thread composer two fields, where it would stop being
+  // invisible and start eating a real keystroke. Ctrl-K is the substitute:
+  // confirmed distinct from Tab against Ink's own parser
+  // (node_modules/ink/build/parse-keypress.js) -- 0x0b is not one of the
+  // bytes special-cased before the generic ctrl+letter branch (unlike 0x09
+  // Tab/Ctrl-I, 0x0d Return/Ctrl-M, 0x0a Enter/Ctrl-J, 0x1b Escape/Ctrl-[),
+  // so it falls through to `{ name: 'k', ctrl: true }`, the same mechanism
+  // Composer's own Ctrl-T/Ctrl-S already rely on. It also does not collide
+  // with anything Composer.tsx currently binds, at any field count: an
+  // unrecognized ctrl chord falls into Composer's own catch-all
+  // (`if (key.return || key.ctrl || key.meta) return;`) and is silently
+  // dropped there, so Task 14's two-field composer needs no change at all --
+  // this handler and Composer's each see the same keystroke independently
+  // (Ink's useInput has no single-listener exclusivity; see
+  // node_modules/ink/build/hooks/use-input.js) and neither interferes with
+  // the other. Guarded against reopening (state.overlayOpen) and against a
+  // reply mid-flight (state.pending) -- the same "busy locks everything"
+  // rule Composer's own useInput already applies to itself.
+  useInput((input, key) => {
+    if (key.ctrl && input === "k" && !state.overlayOpen && !state.pending) {
+      onOpenOverlay();
+    }
+  });
 
   // Remounting <Composer key={composerGeneration} .../> is the only way to
   // clear its typed fields -- Composer.tsx (Task 10, not this task's file
@@ -102,7 +137,25 @@ export function RoomView({ state, you, onReply }: RoomViewProps) {
     <Box flexDirection="column">
       <Header state={state} you={you} />
       <Box flexDirection="column" marginTop={1}>
-        {state.activeThreadId ? (
+        {state.overlayOpen ? (
+          // Ink has no z-index and no way to paint one tree on top of
+          // another -- "renders over the feed, not beside it" (the design
+          // spec's own words) is achieved here by rendering the overlay
+          // INSTEAD of Feed+Composer while it is open, not literally on top
+          // of them. A second pane is unusable at the plan's 60-column
+          // floor, which is why beside was never on the table either. When
+          // this branch is active neither Feed nor Composer is mounted at
+          // all, which is also what keeps this task's Ctrl-K fix real:
+          // there is no Composer around to contend with Tab/arrows/Enter
+          // while the picker itself is up.
+          <ThreadOverlay
+            threads={state.threads}
+            activeThreadId={state.activeThreadId}
+            readCounts={state.readCounts}
+            onPick={onPickThread}
+            onDismiss={onDismissOverlay}
+          />
+        ) : state.activeThreadId ? (
           <>
             <Feed messages={state.messages} height={feedHeight()} resolveName={resolveName} />
             <Composer
@@ -136,7 +189,7 @@ export function RoomView({ state, you, onReply }: RoomViewProps) {
       {/* A reply failure already renders inside the Composer above (its own
           `error` prop, right next to the draft it applies to) -- shown here
           too only when there is no Composer on screen to show it in. */}
-      {!state.activeThreadId && state.error ? <Text color="red">{state.error}</Text> : null}
+      {!state.activeThreadId && !state.overlayOpen && state.error ? <Text color="red">{state.error}</Text> : null}
     </Box>
   );
 }
@@ -156,5 +209,14 @@ export function App({ deps, you }: AppProps) {
     };
   }, [room]);
 
-  return <RoomView state={state} you={you} onReply={room.reply} />;
+  return (
+    <RoomView
+      state={state}
+      you={you}
+      onReply={room.reply}
+      onPickThread={room.openThread}
+      onOpenOverlay={room.openOverlay}
+      onDismissOverlay={room.closeOverlay}
+    />
+  );
 }

@@ -117,6 +117,27 @@ test("^i (the same byte as Tab) moves focus rather than cycling intent", async (
   expect(frame).not.toContain("question"); // intent must not have cycled
 });
 
+// Task 12's resolution to the Tab-vs-thread-overlay collision: RoomView (not
+// Composer) owns a global Ctrl-K handler that opens ThreadOverlay, precisely
+// because Composer already ignores any ctrl chord it doesn't recognise (the
+// `if (key.return || key.ctrl || key.meta) return;` catch-all above). This
+// pins that down directly, at whatever field count -- Task 14's two-field
+// new-thread form needs no change to Composer.tsx at all: Ctrl-K neither
+// types into a field, moves focus, nor submits, regardless of arity.
+test("Ctrl-K is silently ignored -- it neither types, moves focus, nor submits, at any field count", async () => {
+  const onSubmit = vi.fn();
+  const { lastFrame, stdin } = render(
+    <Composer fields={TWO_FIELDS} {...baseProps()} onSubmit={onSubmit} intent="fyi" />
+  );
+  await press(stdin, "\x0b"); // Ctrl-K
+  await press(stdin, "X");
+  const frame = lastFrame() ?? "";
+  const topicLine = frame.split("\n").find((line) => line.includes("topic")) ?? "";
+  expect(topicLine).toContain("X"); // focus never left the first field
+  expect(frame).not.toContain("question"); // intent untouched
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
 test("^s calls onSubmit with every field value keyed by field.key and the current intent", async () => {
   const onSubmit = vi.fn();
   const { stdin } = render(<Composer fields={TWO_FIELDS} {...baseProps()} onSubmit={onSubmit} intent="fyi" />);

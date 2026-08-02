@@ -1,6 +1,6 @@
 import {
   ApiError, connectSocket, listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence,
-  listThreads as apiListThreads, postMessage as apiPostMessage, refreshRoster,
+  listThreads as apiListThreads, markThreadRead as apiMarkThreadRead, postMessage as apiPostMessage, refreshRoster,
   type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageIntent, type MessageRecord,
   type PresenceRecord, type SocketHandle, type SocketHandlers, type SocketOptions, type SocketStatus,
   type ThreadMessagesAfterResponse, type ThreadRecord,
@@ -41,6 +41,29 @@ export interface RoomState {
   // network latency, not a local UI-only flag, which is why it lives on
   // RoomState next to `error` rather than as component state.
   pending: boolean;
+  // True while ThreadOverlay is the thing on screen. Lives on RoomState (not
+  // as component-local state in App/RoomView) because Task 13's confirmation
+  // prompt and Task 14's new-thread form are separate modals that also need
+  // to answer "is a modal already up" before opening themselves -- room.ts
+  // is the one place all three can check and set that from, the same reason
+  // `pending` lives here instead of in Composer. The overlay's own
+  // SELECTION index is a different question and does NOT live here -- see
+  // ThreadOverlay.tsx's module comment for why that one stays local.
+  overlayOpen: boolean;
+  // A client-side, session-only "have I looked at this" snapshot: threadId
+  // -> the ThreadRecord.message_count seen the moment that thread was last
+  // opened via openThread(). This is NOT the server's read cursor (see
+  // markRead below) -- it exists only so ThreadOverlay can put an unread dot
+  // on a thread, and it is honestly weaker than that dot implies: it resets
+  // every process restart, and a thread this session has never opened reads
+  // as unread (0) even if some other client already read it to the end
+  // server-side. The server's real per-agent cursor (ThreadReadCursorRecord,
+  // agent_collab/models.py) is write-only from here -- there is no GET that
+  // returns it, so building a cross-session-accurate unread signal is not
+  // possible with the API as it stands today. This is the honest substitute:
+  // grounded entirely in data already on the wire (ThreadRecord.message_count
+  // from GET /threads), never invented.
+  readCounts: Record<string, number>;
 }
 
 export interface RoomDeps {
@@ -58,6 +81,11 @@ export interface RoomDeps {
   postMessage(
     options: ApiOptions, threadId: string, body: { details: string; intent: MessageIntent }
   ): Promise<MessageRecord>;
+  // Required, like postMessage above: recording the read cursor is this
+  // task's own job, not an extra. It still never gates the open -- see
+  // markRead's own comment below for why a required dependency and a
+  // non-blocking failure are not a contradiction.
+  markThreadRead(options: ApiOptions, threadId: string, lastReadMessageId: string | null): Promise<void>;
   // Optional: the room.test.ts fixture (the plan's own fixed test, Task
   // 8 Step 2) never supplies this or `diagnostics`, so both must degrade to
   // "do nothing" rather than throw when absent.
@@ -75,6 +103,12 @@ export interface Room {
   // openThread is part of the surface starting now, and later tasks should
   // keep extending this Room interface rather than inventing a parallel one.
   openThread(threadId: string): void;
+  // Both close over the same `overlayOpen` flag openThread also writes to
+  // (picking a thread dismisses the picker) -- see RoomState.overlayOpen's
+  // own comment for why this lives on the store rather than as component
+  // state in whatever renders ThreadOverlay.
+  openOverlay(): void;
+  closeOverlay(): void;
   // Posts to the active thread and never sends `summary` -- the server
   // derives the delivery headline itself (derive_delivery_summary,
   // src/agent_collab/summaries.py) precisely so it is never authored twice.
@@ -99,6 +133,8 @@ function initialState(): RoomState {
     error: null,
     identities: [],
     pending: false,
+    overlayOpen: false,
+    readCounts: {},
   };
 }
 
@@ -191,6 +227,21 @@ export function createRoom(deps: RoomDeps): Room {
     }
   }
 
+  // The one deliberate exception to this file's "writes throw" convention
+  // (Task 3): POST /threads/{id}/read is bookkeeping, not a gate. A human
+  // must be able to read a thread whether or not the server manages to
+  // record that they did -- so unlike reply()/postMessage, a failure here is
+  // logged (every failure still reaches the diagnostics log, per the plan's
+  // own global rule) and then dropped on the floor, never surfaced as
+  // state.error and never rethrown to whatever called openThread.
+  async function markRead(threadId: string, lastReadMessageId: string | null): Promise<void> {
+    try {
+      await deps.markThreadRead(apiOptions, threadId, lastReadMessageId);
+    } catch (error) {
+      deps.diagnostics?.log("room.thread.read_failed", { threadId, message: errorMessage(error) });
+    }
+  }
+
   async function loadMessages(threadId: string, after: string | null): Promise<void> {
     try {
       const response = await deps.listMessagesAfter(apiOptions, threadId, after);
@@ -221,6 +272,16 @@ export function createRoom(deps: RoomDeps): Room {
       const windowed = merged.slice(-MAX_FEED_MESSAGES);
       lastMessageId = windowed.at(-1)?.id ?? lastMessageId;
       setState({ messages: windowed, error: null });
+      // Scoped to `after === null` -- the initial fetch openThread() always
+      // kicks off, not every reconnect catch-up fetch (those pass the last
+      // seen id as `after`, landing in the branch above instead). Marking
+      // read is about "the human just opened this thread," which happens
+      // exactly once per openThread() call, not once per background refetch.
+      // The newest id known at this point (or null, for an empty thread) is
+      // exactly what the brief asks markThreadRead to be called with.
+      if (after === null) {
+        void markRead(threadId, windowed.at(-1)?.id ?? null);
+      }
     } catch (error) {
       if (closed || state.activeThreadId !== threadId) return;
       deps.diagnostics?.log("room.messages.load_failed", { threadId, message: errorMessage(error) });
@@ -451,9 +512,28 @@ export function createRoom(deps: RoomDeps): Room {
     },
     openThread(threadId) {
       lastMessageId = null;
-      setState({ activeThreadId: threadId, messages: [], error: null });
+      // Snapshot the count `state.threads` already knows for this thread
+      // (from the last GET /threads or thread.changed refetch) as "read" --
+      // synchronous, unlike the server cursor above, because it only needs a
+      // count already sitting in state, not a message id that requires a
+      // fetch. See RoomState.readCounts's own comment for what this is (and
+      // is not) honest to claim.
+      const knownCount = state.threads.find((thread) => thread.id === threadId)?.message_count ?? 0;
+      setState({
+        activeThreadId: threadId,
+        messages: [],
+        error: null,
+        overlayOpen: false,
+        readCounts: { ...state.readCounts, [threadId]: knownCount },
+      });
       deps.diagnostics?.log("room.thread.opened", { threadId });
       void loadMessages(threadId, null);
+    },
+    openOverlay() {
+      setState({ overlayOpen: true });
+    },
+    closeOverlay() {
+      setState({ overlayOpen: false });
     },
     reply,
     close() {
@@ -475,6 +555,7 @@ export function realRoomDeps(
     listThreads: apiListThreads,
     listMessagesAfter: apiListMessagesAfter,
     postMessage: apiPostMessage,
+    markThreadRead: apiMarkThreadRead,
     connect: connectSocket,
     listIdentities: (options) => refreshRoster(options.apiBaseUrl, options.handle, options.token),
     diagnostics,
