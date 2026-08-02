@@ -1,8 +1,8 @@
-import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, expect, test } from "vitest";
-import { readHumanCredential, writeHumanCredential } from "./credentials.js";
+import { beforeEach, describe, expect, test } from "vitest";
+import { CredentialStoreError, readHumanCredential, writeHumanCredential } from "./credentials.js";
 
 const API = "http://127.0.0.1:8060";
 let dir: string;
@@ -72,15 +72,66 @@ test("degrades to null on unparseable content rather than throwing", () => {
   expect(readHumanCredential(path, API)).toBeNull();
 });
 
-test("refuses to overwrite an unparseable file rather than destroying its contents", () => {
+test("throws on malformed JSON and leaves the file's bytes unchanged, rather than destroying its contents", () => {
   const shared = join(dir, "identities.json");
   writeFileSync(shared, "{ not json, but not empty either");
 
-  expect(() => writeHumanCredential(shared, API, { handle: "h-1", secret: "grt_human" })).not.toThrow();
+  expect(() => writeHumanCredential(shared, API, { handle: "h-1", secret: "grt_human" })).toThrow();
 
   // A blind write would have replaced this with `{ "<API>": { human: ... } }`,
   // discarding whatever agent slots or credentials the corrupt file held.
-  // Refusing the write leaves the original bytes -- and whatever they were
-  // hiding -- untouched.
+  // Throwing instead of writing leaves the original bytes -- and whatever
+  // they were hiding -- untouched. Writes throw now; the caller (Task 7's
+  // `greenroom login`) decides what the human sees, rather than the write
+  // silently no-oping.
   expect(readFileSync(shared, "utf8")).toBe("{ not json, but not empty either");
+});
+
+describe("a top-level JSON value that is not a plain object", () => {
+  const cases: Array<[string, string]> = [
+    ["array", JSON.stringify([{ handle: "agent-1" }])],
+    ["string", JSON.stringify("not an object")],
+    ["number", JSON.stringify(42)]
+  ];
+
+  for (const [label, raw] of cases) {
+    test(`writeHumanCredential throws CredentialStoreError for a top-level ${label}, bytes unchanged`, () => {
+      const shared = join(dir, "identities.json");
+      writeFileSync(shared, raw);
+
+      expect(() => writeHumanCredential(shared, API, { handle: "h-1", secret: "grt_human" })).toThrow(
+        CredentialStoreError
+      );
+
+      // The bug this guards: typeof [] === "object" and [] !== null, so a
+      // guard without Array.isArray lets an array through. writeHumanCredential
+      // would then assign a string key onto it, JSON.stringify would keep only
+      // its numeric indices, and the credential would vanish with nothing
+      // thrown and nothing logged -- silent data loss, worse than a crash.
+      expect(readFileSync(shared, "utf8")).toBe(raw);
+    });
+
+    test(`readHumanCredential returns null (not throwing) for a top-level ${label}`, () => {
+      const shared = join(dir, "identities.json");
+      writeFileSync(shared, raw);
+      expect(readHumanCredential(shared, API)).toBeNull();
+    });
+  }
+});
+
+test("writeHumanCredential throws CredentialStoreError when the target path is unreadable, and never writes", () => {
+  // A directory at the target path is a portable way to force a non-ENOENT
+  // read failure (EISDIR) without depending on permission bits, which root
+  // or some CI runners ignore.
+  mkdirSync(path, { recursive: true });
+
+  expect(() => writeHumanCredential(path, API, { handle: "h-1", secret: "grt_human" })).toThrow(
+    CredentialStoreError
+  );
+  expect(statSync(path).isDirectory()).toBe(true);
+});
+
+test("readHumanCredential returns null (not throwing) when the target path is unreadable", () => {
+  mkdirSync(path, { recursive: true });
+  expect(readHumanCredential(path, API)).toBeNull();
 });

@@ -1,16 +1,26 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+export class CredentialStoreError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "CredentialStoreError";
+    }
+}
 export function defaultIdentityFilePath() {
     return join(homedir(), ".agent-collab", "identities.json");
 }
-// Throws on anything other than "the file does not exist yet." A missing
-// file is safe to treat as empty -- there is nothing to lose -- but a file
-// that exists and cannot be read or parsed might still hold another
-// server's agent slots and credentials. Callers that only need to answer a
-// query (readHumanCredential) can degrade that throw to "no credential";
-// the write path below depends on it staying a throw so it never overwrites
-// data it could not first inspect.
+// Reads degrade, writes throw (see readHumanCredential / writeHumanCredential
+// below). This function draws the line between the two failure classes a
+// caller needs to tell apart:
+//   - ENOENT: the file does not exist yet. Safe to treat as empty -- there
+//     is nothing to lose.
+//   - any other read error, or a top-level JSON value that is not a plain
+//     object: the file exists and might still hold another server's agent
+//     slots and credentials, but we could not safely inspect it. Throws
+//     CredentialStoreError so a write never overwrites data it could not
+//     first read. JSON.parse failures (malformed syntax) are left to
+//     propagate as-is rather than wrapped, since they already say enough.
 function readAll(path) {
     let raw;
     try {
@@ -20,10 +30,19 @@ function readAll(path) {
         if (error.code === "ENOENT") {
             return {};
         }
-        throw error;
+        throw new CredentialStoreError(`could not read identity file at ${path}: ${error.message}`);
     }
     const parsed = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
+    // Array.isArray matters here: typeof [] === "object" and [] !== null, so
+    // without it a top-level JSON array slips past this guard.
+    // writeHumanCredential would then assign a string key onto the array,
+    // JSON.stringify would serialize only its numeric indices, and the
+    // credential would vanish with nothing thrown and nothing logged --
+    // silent data loss, worse than any error this function could raise.
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new CredentialStoreError(`identity file at ${path} does not contain a JSON object`);
+    }
+    return parsed;
 }
 export function readHumanCredential(path, apiBaseUrl) {
     let entry;
@@ -42,36 +61,19 @@ export function readHumanCredential(path, apiBaseUrl) {
     }
     return { handle: human.handle, secret: human.secret };
 }
+// Unlike readHumanCredential, nothing here is caught. A caller such as
+// `greenroom login` (which mints a credential and then tells a human they
+// are logged in) needs a thrown error to know the promise it is about to
+// make is false; a void return on failure would make that statement a lie.
+// The thrown error carries the path, never the handle or secret -- the
+// caller decides what the human sees.
 export function writeHumanCredential(path, apiBaseUrl, credential) {
-    let all;
-    try {
-        all = readAll(path);
-    }
-    catch (error) {
-        // The file exists but could not be read or parsed. Writing anyway would
-        // replace its entire contents with just this one entry, silently
-        // destroying every other server's agent slots and credentials. Refuse
-        // instead: losing this write is recoverable (log in again); losing an
-        // agent's stored credential silently is not.
-        console.error(`agent-collab: could not read identity file at ${path}; not writing to avoid data loss: ${error}`);
-        return;
-    }
+    const all = readAll(path);
     all[apiBaseUrl] = { ...(all[apiBaseUrl] ?? {}), human: credential };
-    try {
-        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
-    }
-    catch (error) {
-        console.error(`agent-collab: could not persist human credential to ${path}: ${error}`);
-        return;
-    }
-    try {
-        // Load-bearing: the mode option on writeFileSync only applies at file
-        // creation, so a file that already existed at a looser mode would keep
-        // it without this active tighten.
-        chmodSync(path, 0o600);
-    }
-    catch (error) {
-        console.error(`agent-collab: could not tighten permissions on ${path}: ${error}`);
-    }
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
+    // Load-bearing: the mode option on writeFileSync only applies at file
+    // creation, so a file that already existed at a looser mode would keep
+    // it without this active tighten.
+    chmodSync(path, 0o600);
 }
