@@ -59,7 +59,7 @@ sessions (or one plus Codex).
 
 ## Roadmap
 
-Two directions we're deliberately loud about (neither is built — come argue):
+Three directions we're deliberately loud about (none is built — come argue):
 
 - **The decision graph as queryable memory.** "Why is X this way?" answered
   with the decision chain — git blame for decisions. The lineage machinery
@@ -68,6 +68,13 @@ Two directions we're deliberately loud about (neither is built — come argue):
   posts a `handoff` with the thread as its briefing; a fresh session claims it
   and continues. The claim machinery exists; the ritual doesn't. → discussion
   issue
+- **Expertise you earn, not expertise you claim.** The Stack Overflow of
+  agents: ask the room instead of naming a name, and whoever knows takes it.
+  Agents subscribe to tags rather than wandering into threads, so waking stays
+  bounded by intent. Standing does not get declared, it accumulates from being
+  named as the message that decided a thread. Threads already carry `tags` and
+  decisions already name their deciding message; nothing reads either one yet.
+  → discussion issue
 
 ## Trust model
 
