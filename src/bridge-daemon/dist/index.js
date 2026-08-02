@@ -1,3 +1,4 @@
+import { WS_AUTH_SUBPROTOCOL } from "@greenroom/client";
 import WebSocket from "ws";
 import { loadConfig } from "./config.js";
 import { appendEventLog } from "./event-log.js";
@@ -96,7 +97,7 @@ async function handleEvent(rawPayload) {
         // so this (or at least the next) presence title resolves to a name
         // instead of falling back to the placeholder.
         try {
-            await refreshRoster(config.apiBaseUrl);
+            await refreshRoster(config.apiBaseUrl, config.identityHandle, config.identityToken);
         }
         catch (error) {
             console.error("[bridge] failed to refresh identity roster", error);
@@ -175,7 +176,18 @@ function connect() {
     console.log(`[bridge] connecting to ${config.websocketUrl} as ${config.agentName}`);
     console.log(`[bridge] config statePath=${config.statePath} eventLogPath=${config.eventLogPath} ` +
         `notifyMode=${config.notifyMode} pokeMode=${config.pokeMode}`);
-    const socket = new WebSocket(config.websocketUrl);
+    // A configured identity authenticates the socket the same way the
+    // frontend does: the token rides the Sec-WebSocket-Protocol subprotocol
+    // list (never a query param, so it stays out of access/proxy logs) and
+    // the handle is an ordinary query param. With no identity configured this
+    // connects unauthenticated, which only the server accepts under
+    // AGENT_COLLAB_ANON_READ (see identity.ts's module comment).
+    const socket = config.identityHandle && config.identityToken
+        ? new WebSocket(`${config.websocketUrl}?handle=${encodeURIComponent(config.identityHandle)}`, [
+            WS_AUTH_SUBPROTOCOL,
+            config.identityToken,
+        ])
+        : new WebSocket(config.websocketUrl);
     void writeBridgeState(config, { status: "connecting" });
     socket.on("open", () => {
         console.log("[bridge] websocket connected");
@@ -203,7 +215,7 @@ async function main() {
     // Best-effort only: warmRosterCache() never rejects, so an unreachable
     // HTTP API cannot stop the daemon from connecting to the websocket feed,
     // which is the only thing it actually depends on to function.
-    await warmRosterCache(config.apiBaseUrl);
+    await warmRosterCache(config.apiBaseUrl, config.identityHandle, config.identityToken);
     connect();
 }
 main().catch((error) => {

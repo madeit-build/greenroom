@@ -84,5 +84,13 @@ export function loadConfig() {
             || fileOverrides.eventLogPath
             || process.env.AGENT_COLLAB_BRIDGE_EVENT_LOG_PATH
             || resolve(repoDataDir, "bridge-events.jsonl")),
+        // Optional: a bridge presents a *configured* identity rather than
+        // minting its own (see identity.ts's module comment for why). Neither
+        // var alone is enough - the roster fetch and the WS connect below both
+        // require the pair to send auth at all, and fall back to unauthenticated
+        // behaviour (which only works when the instance runs with
+        // AGENT_COLLAB_ANON_READ) if either is missing.
+        identityHandle: process.env.AGENT_COLLAB_BRIDGE_IDENTITY_HANDLE?.trim() || null,
+        identityToken: process.env.AGENT_COLLAB_BRIDGE_IDENTITY_TOKEN?.trim() || null,
     };
 }

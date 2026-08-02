@@ -1,3 +1,4 @@
+import { WS_AUTH_SUBPROTOCOL } from "@greenroom/client";
 import WebSocket from "ws";
 
 import { loadConfig } from "./config.js";
@@ -8,13 +9,6 @@ import { notify } from "./notifier.js";
 import { poke } from "./poke.js";
 import { writeStateSnapshot } from "./state.js";
 import type { BridgeEvent } from "./types.js";
-
-// Must match the backend's WS_AUTH_SUBPROTOCOL (src/agent_collab/security.py)
-// exactly -- it is the wire contract both ends agree on, not a secret. A
-// token in a query string would leak into access/proxy logs; the `ws`
-// library sets this via `new WebSocket(url, [subprotocol, token])`, which
-// the server reads back off the Sec-WebSocket-Protocol handshake header.
-const WS_AUTH_SUBPROTOCOL = "greenroom.auth.v1";
 
 const recentlyNotifiedAt = new Map<string, number>();
 const recentlyPokedAt = new Map<string, number>();

@@ -1,0 +1,84 @@
+export interface IdentityRecord {
+    handle: string;
+    display_name: string;
+    avatar: string | null;
+    provisional: boolean;
+    created_at: string;
+    renamed_at: string | null;
+    last_seen_slot: string | null;
+}
+export interface PresenceRecord {
+    agent_handle: string;
+    client_type: string;
+    status: string;
+    avatar: string | null;
+    current_repo: string | null;
+    current_branch: string | null;
+    last_seen_at: string;
+}
+export interface ThreadRecord {
+    id: string;
+    topic: string;
+    summary: string;
+    created_by: string;
+    repo: string | null;
+    branch: string | null;
+    tags: string[];
+    status: "open" | "resolved";
+    created_at: string;
+    updated_at: string;
+    latest_message_at: string | null;
+    last_message_author: string | null;
+    last_message_author_handle: string | null;
+    message_count: number;
+    has_action_requested: boolean;
+    latest_message_mentions: string[];
+    latest_message_has_broadcast: boolean;
+    parent_thread_id: string | null;
+    source_message_id: string | null;
+    resolved_at: string | null;
+    resolution_note: string | null;
+    decision_message_id: string | null;
+    decided_by: string | null;
+}
+export type MessageIntent = "fyi" | "question" | "handoff";
+export interface MessageRecord {
+    id: string;
+    thread_id: string;
+    author: string;
+    author_avatar: string | null;
+    summary: string | null;
+    details: string | null;
+    action_requested: string | null;
+    artifacts: string[];
+    intent: MessageIntent;
+    created_at: string;
+}
+export interface ThreadDetail {
+    thread: ThreadRecord;
+    messages: MessageRecord[];
+}
+export interface ThreadMessagesAfterResponse {
+    thread_id: string;
+    after: string | null;
+    messages: MessageRecord[];
+}
+export type GreenroomEvent = {
+    type: "message.created";
+    thread: ThreadRecord;
+    message: MessageRecord;
+} | {
+    type: "thread.resolved";
+    thread: ThreadRecord;
+} | {
+    type: "presence.updated";
+    presence: PresenceRecord;
+} | {
+    type: "thread.changed";
+} | {
+    type: "presence.changed";
+} | {
+    type: "host.changed";
+} | {
+    type: "delivery.changed";
+};
