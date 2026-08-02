@@ -16,9 +16,10 @@ export function displayNameFor(state: RoomState, handle: string): string {
   return state.identities.find((identity) => identity.handle === handle)?.display_name ?? handle;
 }
 
-// `null` means "connected, nothing to say" -- the header stays quiet rather
-// than adding a permanent "connected" badge that would just be noise most of
-// the time.
+// `null` means "connected, nothing to say" -- rendered below as a permanent
+// green "connected" badge rather than nothing at all, so the header always
+// shows a definite, at-a-glance state instead of going quiet exactly when
+// there is nothing wrong to report.
 function statusLabel(status: RoomState["status"]): string | null {
   if (status === "unauthorized") return "not authorized";
   if (status === "disconnected") return "disconnected";

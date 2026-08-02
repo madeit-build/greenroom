@@ -54,6 +54,22 @@ async function press(stdin: { write(data: string): void }, data: string): Promis
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+// Same helper as ConfirmDecision.test.tsx's own (see its comment there for
+// the full rationale): a bare `setTimeout(resolve, 50)` used below to assert
+// a negative ("this key was swallowed") is a duration-based wait the plan
+// forbids, and worse than merely flaky here -- on a loaded machine the
+// assertion can pass having never given Composer's own event handler a
+// chance to run at all, which would make it prove nothing about whether the
+// keypress was actually swallowed versus simply not yet processed. Repeated
+// zero-delay ticks return control to the event loop the same number of times
+// either way, but scale with however long the machine actually needs instead
+// of gambling on a fixed duration.
+async function settleEventLoop(ticks = 40): Promise<void> {
+  for (let tick = 0; tick < ticks; tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 test("typing appends to the focused field", async () => {
   const { lastFrame, stdin } = render(<Composer fields={ONE_FIELD} {...baseProps()} />);
   stdin.write("hello");
@@ -194,10 +210,10 @@ test("busy renders a pending marker and swallows ^s", async () => {
   expect(frame.toLowerCase()).toMatch(/sending|pending/);
   stdin.write("\x13"); // Ctrl-S
   // There is nothing else to wait on here (busy locks the whole form, so no
-  // other observable side effect follows this write) -- a short real delay
-  // is the only way to assert a negative against an event loop tick that
-  // genuinely does nothing.
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // other observable side effect follows this write) -- settleEventLoop
+  // gives the (correctly) swallowed keypress every chance to have been
+  // processed before asserting its absence, without hardcoding a duration.
+  await settleEventLoop();
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
@@ -221,9 +237,9 @@ test("busy also swallows Escape (no cancel while a send is in flight)", async ()
   expect(frame.toLowerCase()).toMatch(/sending|pending/);
   stdin.write("\x1b"); // Escape
   // Same rationale as the Ctrl-S case above: busy locks the whole form, so
-  // there is no other observable side effect to wait on besides a real,
-  // short delay.
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // there is no other observable side effect to wait on besides letting the
+  // event loop settle before asserting the negative.
+  await settleEventLoop();
   expect(onCancel).not.toHaveBeenCalled();
 });
 
@@ -435,7 +451,7 @@ test("stays within 60 columns even with a long placeholder and a long typed valu
     "the deploy pipeline is stuck again and nobody has looked at the queue since yesterday afternoon so someone please pick it up";
   const typed = renderAtWidth(<Composer fields={longField} {...baseProps()} />, 60);
   typed.stdin.write(longValue);
-  await new Promise((resolve) => setTimeout(resolve, 20)); // let the resulting state update commit before unmount takes its one frame
+  await settleEventLoop(); // let the resulting state update commit before unmount takes its one frame
   const typedFrame = typed.unmountAndGetFrame();
   assertWrapsWithin60Columns(typedFrame);
   // Checked word-by-word, not as one phrase: a legitimate wrap boundary can

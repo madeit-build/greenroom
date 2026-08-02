@@ -14,3 +14,4 @@ src/tui/dist/
 *.tsbuildinfo
 src/frontend/.vitest-localstorage.db*
 .DS_Store
+.env
