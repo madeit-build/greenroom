@@ -9,6 +9,7 @@ node_modules/
 src/frontend/dist/
 src/mcp-server/dist/
 src/bridge-daemon/dist/
+src/greenroom-client/dist/
 *.tsbuildinfo
 src/frontend/.vitest-localstorage.db*
 .DS_Store
