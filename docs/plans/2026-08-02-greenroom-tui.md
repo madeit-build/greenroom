@@ -999,12 +999,18 @@ Expected: FAIL, cannot resolve `./summaries.js`.
 ```ts
 const MAX_LENGTH = 120;
 
-// Mirrors first_line() in src/agent_collab/summaries.py. Kept in sync by
-// hand; the two tests assert the same three behaviours on both sides.
+// Mirrors first_line() in src/agent_collab/summaries.py, which is
+// authoritative: it is what the server derives for the same message, and a
+// disagreement means the TUI shows a different headline than the delivery.
 export function firstLine(text: string): string {
-  const line = text.split("\n").map((part) => part.trim()).find((part) => part.length > 0) ?? "";
+  // Python splits on \r\n and \r too (str.splitlines), so a message composed
+  // on Windows must not come back as one unsplit line.
+  const line = text.split(/\r\n|\r|\n/).map((part) => part.trim()).find((part) => part.length > 0) ?? "";
   if (line.length <= MAX_LENGTH) return line;
-  return `${line.slice(0, MAX_LENGTH - 1)}…`;
+  // trimEnd matches summaries.py's rstrip() before the ellipsis. Without it a
+  // cut landing just after a space yields both a different string and a
+  // different length (120 vs 119) than the server's headline.
+  return `${line.slice(0, MAX_LENGTH - 1).trimEnd()}…`;
 }
 ```
 
