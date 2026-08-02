@@ -92,11 +92,19 @@ describe("the identity file", () => {
     expect(readCredential(tempFile(), "http://a", "agt_1111111111111111")).toBeNull();
   });
 
-  it("survives writing a credential to a corrupt file instead of throwing", () => {
+  it("refuses to write a credential over a corrupt file, without throwing", () => {
     const path = tempFile();
     writeFileSync(path, "{ this is not json");
+    const before = readFileSync(path, "utf8");
+
+    // Not throwing is the promise this test has always made, and it still
+    // holds. What changed is the second assertion: it used to require the
+    // write to SUCCEED, which meant requiring the corrupt file to be
+    // overwritten -- and that file may hold other instances' bearer
+    // credentials. Refusing the write is the correct degradation.
     expect(() => writeCredential(path, "http://a", "agt_1", "grt_x")).not.toThrow();
-    expect(readCredential(path, "http://a", "agt_1")).toBe("grt_x");
+    expect(readCredential(path, "http://a", "agt_1")).toBeNull();
+    expect(readFileSync(path, "utf8")).toBe(before);
   });
 
   it("clearSlotBinding removes both the slot and its credential", () => {
@@ -147,4 +155,71 @@ describe("the identity file", () => {
       expect(statSync(path).mode & 0o777).toBe(0o600);
     }
   );
+});
+
+// --- Regression: an unreadable identity file must never be overwritten ---
+//
+// readAll() used to swallow every failure into {}, so any writer that ran
+// against a corrupt or briefly unreadable file rewrote it containing only the
+// server it was touching -- silently destroying every other server's slots,
+// roster and credentials, including live agent bearer secrets.
+
+describe("an unreadable identity file is never overwritten", () => {
+  const API_BASE_URL = "http://127.0.0.1:8060";
+  const OTHER = "http://other-instance:9999";
+
+  function corruptFileWith(contents: string): string {
+    const path = join(mkdtempSync(join(tmpdir(), "identity-corrupt-")), "identities.json");
+    writeFileSync(path, contents, "utf8");
+    return path;
+  }
+
+  it("writeCredential leaves a corrupt file byte-for-byte intact", () => {
+    const path = corruptFileWith("{ this is not json");
+    const before = readFileSync(path, "utf8");
+    writeCredential(path, API_BASE_URL, "h-1", "grt_secret");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  it("writeSlotBinding leaves a corrupt file byte-for-byte intact", () => {
+    const path = corruptFileWith("{ this is not json");
+    const before = readFileSync(path, "utf8");
+    writeSlotBinding(path, API_BASE_URL, "/w", { handle: "h-1", name: "one", avatar: null, lastSeenSlot: null });
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  it("clearSlotBinding leaves a corrupt file byte-for-byte intact", () => {
+    const path = corruptFileWith("{ this is not json");
+    const before = readFileSync(path, "utf8");
+    clearSlotBinding(path, API_BASE_URL, "/w");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  it("a top-level JSON array is treated as corrupt, not as an empty object", () => {
+    const path = corruptFileWith('["not", "a", "map"]');
+    const before = readFileSync(path, "utf8");
+    writeCredential(path, API_BASE_URL, "h-1", "grt_secret");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  it("never destroys another server's credentials when this server's write runs", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "identity-multi-")), "identities.json");
+    writeCredential(path, OTHER, "h-other", "grt_other_secret");
+    writeCredential(path, API_BASE_URL, "h-mine", "grt_my_secret");
+    expect(readCredential(path, OTHER, "h-other")).toBe("grt_other_secret");
+    expect(readCredential(path, API_BASE_URL, "h-mine")).toBe("grt_my_secret");
+  });
+
+  it("readers still degrade to empty rather than throwing on a corrupt file", () => {
+    const path = corruptFileWith("{ this is not json");
+    expect(() => readIdentityFile(path, API_BASE_URL)).not.toThrow();
+    expect(readIdentityFile(path, API_BASE_URL)).toEqual({ slots: {}, roster: [] });
+    expect(readCredential(path, API_BASE_URL, "h-1")).toBeNull();
+  });
+
+  it("a missing file is still treated as empty and is still writable", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "identity-absent-")), "identities.json");
+    writeCredential(path, API_BASE_URL, "h-1", "grt_secret");
+    expect(readCredential(path, API_BASE_URL, "h-1")).toBe("grt_secret");
+  });
 });

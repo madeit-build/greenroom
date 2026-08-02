@@ -21,23 +21,74 @@ export function defaultIdentityFilePath(): string {
   return join(homedir(), ".agent-collab", "identities.json");
 }
 
-// The file is a cache. The server's identities table is authoritative and the
-// roster is always re-fetchable, so every failure here degrades to "no memory"
-// rather than to a crash. Identity must never stop the server from starting.
+// Thrown only by readAll, only when a file exists but cannot be understood.
+// It exists so writers can tell "there is nothing here yet" (safe to write)
+// apart from "there is something here I cannot read" (never safe to write).
+class UnreadableIdentityFileError extends Error {}
+
+// The file is a cache, so a MISSING file is simply no memory yet. But an
+// unreadable one is not the same thing, and treating it as empty is how this
+// module used to destroy data: every writer below rewrites the whole file from
+// what readAll returned, so returning {} for a corrupt file replaced every
+// other server's slots, roster and credentials -- including live bearer
+// secrets -- with only the entry being written.
 function readAll(path: string): Record<string, ServerEntry> {
+  let raw: string;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"));
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
+    raw = readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.error(`agent-collab: ignoring unreadable identity file at ${path}: ${error}`);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return {};
     }
+    throw new UnreadableIdentityFileError(`cannot read ${path}: ${error}`);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new UnreadableIdentityFileError(`cannot parse ${path}: ${error}`);
+  }
+
+  // Array.isArray is load-bearing: `typeof [] === "object"` passes a naive
+  // guard, and assigning a string key to an array is silently dropped by
+  // JSON.stringify, so the write would appear to succeed and persist nothing.
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new UnreadableIdentityFileError(`${path} is not an object`);
+  }
+  return parsed as Record<string, ServerEntry>;
+}
+
+// Readers degrade to no memory: the server's identities table is authoritative
+// and the roster is always re-fetchable, so a bad cache must never stop the
+// server from starting.
+function readAllOrEmpty(path: string): Record<string, ServerEntry> {
+  try {
+    return readAll(path);
+  } catch (error) {
+    console.error(`agent-collab: ignoring unreadable identity file at ${path}: ${error}`);
     return {};
   }
 }
 
+// Writers abort. Not throwing keeps this module's promise that identity never
+// stops the server, and refusing to write keeps a corrupt file from costing
+// every other instance its stored credentials. "This session will not be
+// remembered" is the same degradation persist() already falls back to.
+function readAllForWrite(path: string, what: string): Record<string, ServerEntry> | null {
+  try {
+    return readAll(path);
+  } catch (error) {
+    console.error(
+      `agent-collab: refusing to ${what} because ${path} exists but cannot be read; ` +
+      `move it aside to start fresh. This session will not be remembered: ${error}`
+    );
+    return null;
+  }
+}
+
 export function readIdentityFile(path: string, apiBaseUrl: string): ServerEntry {
-  const entry = readAll(path)[apiBaseUrl];
+  const entry = readAllOrEmpty(path)[apiBaseUrl];
   return { slots: entry?.slots ?? {}, roster: entry?.roster ?? [] };
 }
 
@@ -47,7 +98,8 @@ export function writeSlotBinding(
   slot: string,
   identity: StoredIdentity
 ): void {
-  const all = readAll(path);
+  const all = readAllForWrite(path, "persist identity");
+  if (all === null) return;
   const entry: ServerEntry = all[apiBaseUrl] ?? { slots: {}, roster: [] };
   const displaced = entry.slots[slot];
   entry.slots[slot] = identity.handle;
@@ -109,12 +161,13 @@ function persist(path: string, all: Record<string, ServerEntry>, what: string): 
 // rather than folded into StoredIdentity: the roster is shown back to agents
 // (via whoami), and a credential must never appear anywhere that gets echoed.
 export function readCredential(path: string, apiBaseUrl: string, handle: string): string | null {
-  const entry = readAll(path)[apiBaseUrl];
+  const entry = readAllOrEmpty(path)[apiBaseUrl];
   return entry?.credentials?.[handle] ?? null;
 }
 
 export function writeCredential(path: string, apiBaseUrl: string, handle: string, secret: string): void {
-  const all = readAll(path);
+  const all = readAllForWrite(path, "persist credential");
+  if (all === null) return;
   const entry: ServerEntry = all[apiBaseUrl] ?? { slots: {}, roster: [] };
   entry.credentials = { ...(entry.credentials ?? {}), [handle]: secret };
   all[apiBaseUrl] = entry;
@@ -128,7 +181,8 @@ export function writeCredential(path: string, apiBaseUrl: string, handle: string
 // handle whose stored secret is now known to be wrong. Never throws -- same
 // posture as every other write here.
 export function clearSlotBinding(path: string, apiBaseUrl: string, slot: string): void {
-  const all = readAll(path);
+  const all = readAllForWrite(path, "clear the slot binding");
+  if (all === null) return;
   const entry = all[apiBaseUrl];
   if (!entry) {
     return;
