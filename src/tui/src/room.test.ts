@@ -273,7 +273,7 @@ test("a thread with more than 200 messages opens showing the newest, and both th
 
   await room.decideWithLatest();
   expect(decideThread).toHaveBeenCalledTimes(1);
-  const [, , messageId] = decideThread.mock.calls[0] as [unknown, string, string];
+  const [, , messageId] = decideThread.mock.calls[0] as unknown as [unknown, string, string];
   expect(messageId).toBe("m-249");
   room.close();
 });
@@ -285,7 +285,7 @@ test("reply posts {details, intent} with no summary, to the active thread", asyn
   const room = await openedRoom({ postMessage });
   await room.reply("the deploy queue is stuck", "question");
   expect(postMessage).toHaveBeenCalledTimes(1);
-  const [, threadId, body] = postMessage.mock.calls[0] as [unknown, string, Record<string, unknown>];
+  const [, threadId, body] = postMessage.mock.calls[0] as unknown as [unknown, string, Record<string, unknown>];
   expect(threadId).toBe("t-1");
   expect(body).toEqual({ details: "the deploy queue is stuck", intent: "question" });
   expect(Object.hasOwn(body, "summary")).toBe(false);
@@ -515,7 +515,7 @@ test("opening a thread marks it read with the newest fetched message's id", asyn
 
   room.openThread("t-1");
   await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalled());
-  const [, threadId, lastReadMessageId] = markThreadRead.mock.calls[0] as [unknown, string, string | null];
+  const [, threadId, lastReadMessageId] = markThreadRead.mock.calls[0] as unknown as [unknown, string, string | null];
   expect(threadId).toBe("t-1");
   expect(lastReadMessageId).toBe("m-2");
   room.close();
@@ -617,7 +617,7 @@ test("decideWithLatest calls decideThread with the active thread and its newest 
 
   await room.decideWithLatest();
   expect(decideThread).toHaveBeenCalledTimes(1);
-  const [, threadId, messageId] = decideThread.mock.calls[0] as [unknown, string, string];
+  const [, threadId, messageId] = decideThread.mock.calls[0] as unknown as [unknown, string, string];
   expect(threadId).toBe("t-1");
   expect(messageId).toBe("m-2");
   room.close();
@@ -801,11 +801,11 @@ test("startThread creates a thread deriving summary from firstLine(details), pos
   await room.startThread("flaky CI", "the flaky test is test_foo\nsecond line", "fyi");
 
   expect(createThread).toHaveBeenCalledTimes(1);
-  const [, createBody] = createThread.mock.calls[0] as [unknown, Record<string, unknown>];
+  const [, createBody] = createThread.mock.calls[0] as unknown as [unknown, Record<string, unknown>];
   expect(createBody).toEqual({ topic: "flaky CI", summary: "the flaky test is test_foo" });
 
   expect(postMessage).toHaveBeenCalledTimes(1);
-  const [, postedThreadId, postBody] = postMessage.mock.calls[0] as [unknown, string, Record<string, unknown>];
+  const [, postedThreadId, postBody] = postMessage.mock.calls[0] as unknown as [unknown, string, Record<string, unknown>];
   expect(postedThreadId).toBe("t-new");
   expect(postBody).toEqual({ details: "the flaky test is test_foo\nsecond line", intent: "fyi" });
 
@@ -892,7 +892,15 @@ test("when postMessage fails after createThread succeeded, the new thread opens 
 // silently leave a duplicate, empty thread behind.
 test("retrying startThread after a postMessage failure does not call createThread again", async () => {
   const createThread = vi.fn(async () => thread({ id: "t-new", topic: "flaky CI" }));
-  const postMessage = vi.fn(async () => { throw new ApiError(500, "boom"); });
+  // Explicit return type, not the implementation's own inferred one: an
+  // implementation that only ever throws infers `Promise<never>`, which
+  // makes the later `mockResolvedValueOnce(message(...))` below a type
+  // error (nothing is assignable to `never`) even though it's exactly what
+  // this test needs to do -- switch this same mock to resolving, for the
+  // retry half of the test.
+  const postMessage = vi.fn(async (): Promise<ReturnType<typeof message>> => {
+    throw new ApiError(500, "boom");
+  });
   const room = createRoom(deps({ createThread, postMessage }));
   await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
   room.openNewThread();

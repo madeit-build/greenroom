@@ -93,18 +93,35 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      # Each package's own `typecheck` script is `tsc -p tsconfig.json
-      # --noEmit` against that package's real, non-empty `include` -- never
-      # a bare `tsc --noEmit` at a root with no tsconfig of its own, which
-      # would check zero files and exit 0 having verified nothing (the
-      # frontend's own tsconfig.json is exactly that trap: `files: []` plus
-      # project references, which is why ITS job below builds instead).
+      # Each package's own `typecheck` script runs against `tsconfig.check.json`
+      # (extends the real build tsconfig, `exclude: []`) -- the same fix
+      # src/mcp-server already carries and CONTRIBUTING.md documents why: the
+      # build tsconfig excludes `**/*.test.ts(x)` so dist stays test-free,
+      # which also means a bare `tsc -p tsconfig.json --noEmit` never sees a
+      # test file's own type errors. Never a bare `tsc --noEmit` at a root
+      # with no tsconfig of its own either, which would check zero files and
+      # exit 0 having verified nothing (the frontend's own tsconfig.json is
+      # exactly that trap: `files: []` plus project references, which is why
+      # ITS job below builds instead).
+      #
+      # Order matters here, not just grouping: @greenroom/tui imports
+      # @greenroom/client, and both `tui`'s typecheck (via tsconfig.check.json,
+      # NodeNext module resolution) and its build resolve that import through
+      # `@greenroom/client`'s own `package.json` `types`/`exports`, which point
+      # at `./dist/index.d.ts` / `./dist/index.js` -- files `npm ci` does not
+      # create. Every step below that touches `@greenroom/tui` or
+      # `bridge-daemon` (both depend on the client) is sequenced after
+      # "Build @greenroom/client", never before. Verified live: on a checkout
+      # with every package's `dist/` removed, "Typecheck @greenroom/tui" run
+      # before the client is built fails with 20+ `TS2307: Cannot find module
+      # '@greenroom/client'` errors, exit 2 -- exactly the failure mode this
+      # ordering exists to prevent.
       - name: Typecheck @greenroom/client
         run: npm run typecheck -w @greenroom/client
-      - name: Typecheck @greenroom/tui
-        run: npm run typecheck -w @greenroom/tui
       - name: Build @greenroom/client
         run: npm run build -w @greenroom/client
+      - name: Typecheck @greenroom/tui
+        run: npm run typecheck -w @greenroom/tui
       - name: Build @greenroom/tui
         run: npm run build -w @greenroom/tui
       - name: Build bridge-daemon

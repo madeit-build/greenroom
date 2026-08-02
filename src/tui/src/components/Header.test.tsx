@@ -15,6 +15,15 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     messages: [],
     error: null,
     identities: [],
+    // RoomState gained these three after this fixture was first written
+    // (Tasks 12-14's own modal/pending/readCounts); defaulted here the same
+    // way room.ts's own initialState() does, so a caller that overrides none
+    // of them still gets a structurally valid RoomState instead of relying
+    // on `overrides` to always supply required fields it was never written
+    // to guarantee.
+    pending: false,
+    modal: "none",
+    readCounts: {},
     ...overrides,
   };
 }

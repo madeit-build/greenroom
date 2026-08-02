@@ -765,7 +765,7 @@ test("Ctrl-R then y decides a thread through a live App, reaching the decided ba
 
   await press(stdin, "y");
   await vi.waitFor(() => expect(decideThread).toHaveBeenCalledTimes(1));
-  const [, threadId, messageId] = decideThread.mock.calls[0] as [unknown, string, string];
+  const [, threadId, messageId] = decideThread.mock.calls[0] as unknown as [unknown, string, string];
   expect(threadId).toBe("t-1");
   expect(messageId).toBe("m-1");
 
@@ -1018,11 +1018,11 @@ test("Ctrl-N, typing a topic and body, and Ctrl-S starts a thread through a live
   stdin.write("\x13"); // Ctrl-S
 
   await vi.waitFor(() => expect(createThread).toHaveBeenCalledTimes(1));
-  const [, createBody] = createThread.mock.calls[0] as [unknown, Record<string, unknown>];
+  const [, createBody] = createThread.mock.calls[0] as unknown as [unknown, Record<string, unknown>];
   expect(createBody).toEqual({ topic: "flaky CI", summary: "test_foo keeps failing" });
 
   await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
-  const [, postedThreadId, postBody] = postMessage.mock.calls[0] as [unknown, string, Record<string, unknown>];
+  const [, postedThreadId, postBody] = postMessage.mock.calls[0] as unknown as [unknown, string, Record<string, unknown>];
   expect(postedThreadId).toBe("t-new");
   expect(postBody).toEqual({ details: "test_foo keeps failing", intent: "fyi" });
 

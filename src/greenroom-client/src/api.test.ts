@@ -4,8 +4,15 @@ import type { DiagnosticEvent, Diagnostics } from "./diagnostics.js";
 
 const OPTIONS = { apiBaseUrl: "http://127.0.0.1:8060", handle: "h-1", token: "grt_abc" };
 
+// The two params are unused by the implementation (every test's own
+// assertions read them back out of `spy.mock.calls` instead), but their
+// presence in the signature is what matters here: an implementation
+// declared with no parameters infers `spy.mock.calls[N]` as the empty
+// tuple `[]`, which makes every `spy.mock.calls[0][1]`/destructuring cast
+// below a compile error (indexing past an empty tuple, or casting `[]` to
+// a populated one) the moment tests are typechecked instead of merely run.
 function mockFetch(status: number, body: unknown) {
-  const spy = vi.fn(async () => new Response(JSON.stringify(body), {
+  const spy = vi.fn(async (_url?: string, _init?: RequestInit) => new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   }));
