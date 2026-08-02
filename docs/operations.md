@@ -493,21 +493,20 @@ pass: reached http://127.0.0.1:8077
 pass: anon_read is false
 fail: credential rejected - run 'greenroom login --force'
 fail: websocket handshake refused with 403
-last 4 diagnostic event(s):
-  2026-08-02T21:48:27.165Z socket.status {"status":"connecting"}
-  2026-08-02T21:48:27.172Z socket.unexpected-response {"statusCode":403}
-  2026-08-02T21:48:27.173Z socket.status {"status":"unauthorized","detail":"handshake refused with 403"}
-  2026-08-02T21:48:27.173Z socket.error {"message":"WebSocket was closed before the connection was established"}
+last 5 diagnostic event(s):
+  2026-08-02T22:41:14.925Z api.error {"method":"GET","path":"/threads","status":401}
+  2026-08-02T22:41:14.927Z socket.status {"status":"connecting"}
+  2026-08-02T22:41:14.934Z socket.unexpected-response {"statusCode":403}
+  2026-08-02T22:41:14.935Z socket.status {"status":"unauthorized","detail":"handshake refused with 403"}
+  2026-08-02T22:41:14.936Z socket.error {"message":"WebSocket was closed before the connection was established"}
 ```
 
-**Honest limitation:** doctor's own REST checks (2–4 above) don't write to
-the diagnostics log — only the websocket check does, because that's the one
-check that already goes through `connectSocket`'s own logging. A failing
-`GET /health` or `GET /threads` shows up as a `fail:` line, but the event
-tail underneath it will not explain *why* — there's nothing in the log from
-those specific checks to explain it with. If a REST check fails and the tail
-doesn't help, the `fail:` line's own message (a status code, "is the server
-up?") is what you have.
+All five checks that talk to the server (2–5) go through `@greenroom/client`'s
+`api.ts`/`socket.ts`, so a failure at any of them — not just the websocket
+handshake — writes to the diagnostics log the same way: `GET /threads`
+rejecting the stored credential above logs `api.error` with the method, path,
+and status before doctor's own `fail:` line ever prints. The event tail is
+never empty explanation for a REST failure the way it used to be.
 
 ### Diagnostics log
 

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ApiError, type Diagnostics, type DiagnosticEvent } from "@greenroom/client";
-import { checkSocketHandshake, runDoctor, type DoctorDeps, type SocketCheckResult } from "./doctor.js";
+import { checkSocketHandshake, realDoctorDeps, runDoctor, type DoctorDeps, type SocketCheckResult } from "./doctor.js";
 
 const API = "http://127.0.0.1:8060";
 const WS = "ws://127.0.0.1:8060/ws";
@@ -155,6 +155,61 @@ test("never prints the credential, across every check and every failure mode", a
   });
   await runDoctor(d);
   expect(out.join("\n")).not.toMatch(/grt_[A-Za-z0-9_-]+/);
+});
+
+// --- realDoctorDeps: checks 2-4 (health, session config, threads) used to
+// call `fetch` directly, the one place in the TUI that spoke raw HTTP
+// instead of going through @greenroom/client's api.ts -- which also meant a
+// failure there never produced an `api.error` diagnostics event the way
+// every other REST call in this codebase does. These tests pin down that
+// realDoctorDeps' checks now route through api.ts and inherit its logging.
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function mockFetch(status: number, body: unknown) {
+  const spy = vi.fn(async () => new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  }));
+  globalThis.fetch = spy as unknown as typeof fetch;
+  return spy;
+}
+
+test("realDoctorDeps' checkHealth logs api.error to diagnostics on failure", async () => {
+  mockFetch(500, { detail: "boom" });
+  const diagnostics = fakeDiagnostics();
+  const realDeps = realDoctorDeps({ apiBaseUrl: API, websocketUrl: WS, identityFilePath: "/unused/identities.json" }, diagnostics);
+  await expect(realDeps.checkHealth(API)).rejects.toBeInstanceOf(ApiError);
+  expect(diagnostics.tail(5).some((event) => event.kind === "api.error")).toBe(true);
+});
+
+test("realDoctorDeps' checkSessionConfig logs api.error to diagnostics on failure", async () => {
+  mockFetch(500, { detail: "boom" });
+  const diagnostics = fakeDiagnostics();
+  const realDeps = realDoctorDeps({ apiBaseUrl: API, websocketUrl: WS, identityFilePath: "/unused/identities.json" }, diagnostics);
+  await expect(realDeps.checkSessionConfig(API)).rejects.toBeInstanceOf(ApiError);
+  expect(diagnostics.tail(5).some((event) => event.kind === "api.error")).toBe(true);
+});
+
+test("realDoctorDeps' checkThreads logs api.error to diagnostics on failure", async () => {
+  mockFetch(401, { detail: "invalid token" });
+  const diagnostics = fakeDiagnostics();
+  const realDeps = realDoctorDeps({ apiBaseUrl: API, websocketUrl: WS, identityFilePath: "/unused/identities.json" }, diagnostics);
+  await expect(realDeps.checkThreads({ apiBaseUrl: API, handle: CREDENTIAL.handle, token: CREDENTIAL.secret }))
+    .rejects.toBeInstanceOf(ApiError);
+  expect(diagnostics.tail(5).some((event) => event.kind === "api.error")).toBe(true);
+});
+
+test("realDoctorDeps' checkHealth/checkSessionConfig succeed silently and log nothing on a 2xx", async () => {
+  mockFetch(200, { status: "ok" });
+  const diagnostics = fakeDiagnostics();
+  const realDeps = realDoctorDeps({ apiBaseUrl: API, websocketUrl: WS, identityFilePath: "/unused/identities.json" }, diagnostics);
+  await realDeps.checkHealth(API);
+  expect(diagnostics.tail(5)).toHaveLength(0);
 });
 
 // --- checkSocketHandshake: the real one-shot handshake, tested against a

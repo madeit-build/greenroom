@@ -941,7 +941,7 @@ export function realRoomDeps(
     decideThread: apiDecideThread,
     createThread: apiCreateThread,
     connect: connectSocket,
-    listIdentities: (options) => refreshRoster(options.apiBaseUrl, options.handle, options.token),
+    listIdentities: (options) => refreshRoster(options.apiBaseUrl, options.handle, options.token, diagnostics),
     diagnostics,
   };
 }

@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import type { DiagnosticEvent, Diagnostics } from "./diagnostics.js";
 import {
   UNRESOLVED_DISPLAY_NAME,
   refreshRoster,
@@ -16,21 +17,35 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
 });
 
-function stubFetch(handler: () => Promise<{ ok: boolean; json: () => unknown }>): void {
-  globalThis.fetch = (async () => handler()) as unknown as typeof fetch;
+// Matches api.test.ts's own mockFetch: refreshRoster now goes through
+// api.ts's request(), which calls `.json().catch(...)` on the response --
+// that requires a real Promise-returning `.json()`, not the plain
+// synchronous stub this file used before the migration onto api.ts.
+function mockFetch(status: number, body: unknown) {
+  const spy = vi.fn(async (_url?: string, _init?: RequestInit) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  }));
+  vi.stubGlobal("fetch", spy);
+  return spy;
 }
 
-function stubFetchCapturingRequest(
-  handler: () => Promise<{ ok: boolean; json: () => unknown }>,
-): { calls: Array<{ url: string; headers: Record<string, string> }> } {
-  const calls: Array<{ url: string; headers: Record<string, string> }> = [];
-  globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
-    calls.push({ url, headers: init?.headers ?? {} });
-    return handler();
-  }) as unknown as typeof fetch;
-  return { calls };
+function fakeDiagnostics(): { diagnostics: Diagnostics; events: DiagnosticEvent[] } {
+  const events: DiagnosticEvent[] = [];
+  return {
+    diagnostics: {
+      log(kind, detail) {
+        events.push({ at: new Date().toISOString(), kind, ...(detail ? { detail } : {}) });
+      },
+      tail(count) {
+        return events.slice(-count);
+      },
+    },
+    events,
+  };
 }
 
 test("resolveDisplayName falls back to a placeholder, never the raw handle", () => {
@@ -38,10 +53,7 @@ test("resolveDisplayName falls back to a placeholder, never the raw handle", () 
 });
 
 test("refreshRoster populates resolveDisplayName for other agents' handles", async () => {
-  stubFetch(async () => ({
-    ok: true,
-    json: () => [{ handle: "agt_3333333333333333", display_name: "wren", avatar: null }],
-  }));
+  mockFetch(200, [{ handle: "agt_3333333333333333", display_name: "wren", avatar: null }]);
 
   await refreshRoster("http://127.0.0.1:8060");
 
@@ -55,9 +67,7 @@ test("refreshRoster populates resolveDisplayName for other agents' handles", asy
 // or startup would become fatal on exactly the dependency this daemon is
 // supposed to be able to run without.
 test("warmRosterCache does not throw when the HTTP API is unreachable, so startup can continue", async () => {
-  globalThis.fetch = (async () => {
-    throw new Error("ECONNREFUSED");
-  }) as unknown as typeof fetch;
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
 
   await expect(warmRosterCache("http://127.0.0.1:8060")).resolves.toBeUndefined();
 
@@ -72,19 +82,16 @@ test("warmRosterCache does not throw when the HTTP API is unreachable, so startu
 // bridge pointed at a closed-reads instance would 401 even when it was
 // handed valid credentials, because the headers would never leave this file.
 test("refreshRoster sends X-Identity-Handle/X-Identity-Token when a bridge identity is configured", async () => {
-  const { calls } = stubFetchCapturingRequest(async () => ({
-    ok: true,
-    json: () => [],
-  }));
+  const spy = mockFetch(200, []);
 
   await refreshRoster("http://127.0.0.1:8060", "agt_bridge0000000000", "grt_bridgesecret");
 
-  expect(calls.length).toBe(1);
-  expect(calls[0].url).toBe("http://127.0.0.1:8060/identities");
-  expect(calls[0].headers).toEqual({
-    "X-Identity-Handle": "agt_bridge0000000000",
-    "X-Identity-Token": "grt_bridgesecret",
-  });
+  expect(spy).toHaveBeenCalledTimes(1);
+  const [url, init] = spy.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe("http://127.0.0.1:8060/identities");
+  const headers = new Headers(init.headers);
+  expect(headers.get("X-Identity-Handle")).toBe("agt_bridge0000000000");
+  expect(headers.get("X-Identity-Token")).toBe("grt_bridgesecret");
 });
 
 // The unconfigured case (existing behaviour, exercised elsewhere in this
@@ -92,13 +99,49 @@ test("refreshRoster sends X-Identity-Handle/X-Identity-Token when a bridge ident
 // ANON_READ instance, and that's the point: presenting no identity must not
 // silently become presenting empty-string headers.
 test("refreshRoster sends no identity headers when unconfigured", async () => {
-  const { calls } = stubFetchCapturingRequest(async () => ({
-    ok: true,
-    json: () => [],
-  }));
+  const spy = mockFetch(200, []);
 
   await refreshRoster("http://127.0.0.1:8060");
 
-  expect(calls.length).toBe(1);
-  expect(calls[0].headers).toEqual({});
+  expect(spy).toHaveBeenCalledTimes(1);
+  const [, init] = spy.mock.calls[0] as [string, RequestInit];
+  const headers = new Headers(init.headers);
+  expect(headers.has("X-Identity-Handle")).toBe(false);
+  expect(headers.has("X-Identity-Token")).toBe(false);
+});
+
+// refreshRoster is no longer the one REST call in the package that bypasses
+// api.ts -- a non-2xx response now produces the same ApiError every other
+// call in this package produces, instead of a hand-rolled Error.
+test("a non-2xx response raises the same ApiError every other call in this package raises", async () => {
+  mockFetch(500, { detail: "boom" });
+
+  await expect(refreshRoster("http://127.0.0.1:8060")).rejects.toMatchObject({ name: "ApiError", status: 500 });
+});
+
+// This module is shared by bridge-daemon and the TUI. Ink owns stdout for
+// the TUI half of that audience, so a console write from in here would
+// scramble the rendered frame -- warmRosterCache's failure has to reach
+// diagnostics instead, never the console, regardless of which caller hit it.
+test("warmRosterCache logs its failure to diagnostics instead of the console", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
+  const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { diagnostics, events } = fakeDiagnostics();
+
+  await warmRosterCache("http://127.0.0.1:8060", null, null, diagnostics);
+
+  expect(events.some((event) => event.kind === "roster.warm_failed")).toBe(true);
+  expect(consoleSpy).not.toHaveBeenCalled();
+});
+
+// Diagnostics is optional everywhere else in this package, and this call
+// path must degrade the same way when nothing is wired up to observe it --
+// silently, never by falling back to console.error.
+test("warmRosterCache never writes to the console even with no diagnostics supplied", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ECONNREFUSED"); }));
+  const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  await warmRosterCache("http://127.0.0.1:8060");
+
+  expect(consoleSpy).not.toHaveBeenCalled();
 });

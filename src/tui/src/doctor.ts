@@ -1,5 +1,5 @@
 import {
-  ApiError, connectSocket, listThreads, readHumanCredential,
+  ApiError, connectSocket, getHealth, getSessionConfig, listThreads, readHumanCredential,
   type Diagnostics, type HumanCredential, type SocketOptions,
 } from "@greenroom/client";
 
@@ -175,17 +175,19 @@ export function realDoctorDeps(
     ...config,
     write: (line) => console.log(line),
     readCredential: readHumanCredential,
-    checkHealth: async (apiBaseUrl) => {
-      const response = await fetch(`${apiBaseUrl}/health`);
-      if (!response.ok) throw new Error(`GET /health responded ${response.status}`);
-    },
-    checkSessionConfig: async (apiBaseUrl) => {
-      const response = await fetch(`${apiBaseUrl}/session/config`);
-      if (!response.ok) throw new Error(`GET /session/config responded ${response.status}`);
-      return (await response.json()) as { anon_read: boolean };
-    },
+    // Checks 2-4 all now go through @greenroom/client's api.ts (getHealth,
+    // getSessionConfig, listThreads) instead of a raw `fetch` doctor.ts used
+    // to call directly -- doctor was the one place in the TUI that spoke
+    // HTTP itself rather than through the client package, and the raw calls
+    // meant these three checks wrote nothing to the diagnostics log on
+    // failure (see api.ts's own `api.error` logging, which only a `request()`
+    // call produces). All three now log the same way check 5's websocket
+    // handshake already did, so the "last 10 events" tail at the bottom of a
+    // doctor run can actually explain a REST failure, not just a socket one.
+    checkHealth: (apiBaseUrl) => getHealth(apiBaseUrl, diagnostics),
+    checkSessionConfig: (apiBaseUrl) => getSessionConfig(apiBaseUrl, diagnostics),
     checkThreads: async (options) => {
-      await listThreads(options);
+      await listThreads({ ...options, diagnostics });
     },
     checkSocket: (options) => checkSocketHandshake(options, diagnostics),
     diagnostics,

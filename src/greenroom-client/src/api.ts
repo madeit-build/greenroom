@@ -62,6 +62,41 @@ export async function mintIdentity(
   }, undefined, diagnostics);
 }
 
+// Deliberately unauthenticated, same reasoning as mintIdentity above: a
+// human running `greenroom doctor` against a server they cannot yet prove an
+// identity to still needs to know whether it is even reachable at all.
+export async function getHealth(apiBaseUrl: string, diagnostics?: Diagnostics): Promise<void> {
+  await request(`${apiBaseUrl}/health`, "/health", { method: "GET" }, undefined, diagnostics);
+}
+
+// Also deliberately unauthenticated -- whether reads are open is exactly the
+// fact a caller with no working credential yet needs, to tell "no credential"
+// apart from "reads are closed and I have no proof of identity".
+export async function getSessionConfig(
+  apiBaseUrl: string, diagnostics?: Diagnostics
+): Promise<{ anon_read: boolean }> {
+  return request(`${apiBaseUrl}/session/config`, "/session/config", { method: "GET" }, undefined, diagnostics);
+}
+
+// GET /identities, with an identity presented only when one is configured --
+// unlike every other authenticated call in this file, the caller (roster.ts)
+// may not have one at all. Reads close behind proof by default
+// (AGENT_COLLAB_ANON_READ=false): send X-Identity-* headers when both handle
+// and token are present, and fetch unauthenticated otherwise, which only
+// succeeds under ANON_READ.
+export async function getIdentities(
+  apiBaseUrl: string,
+  identityHandle?: string | null,
+  identityToken?: string | null,
+  diagnostics?: Diagnostics,
+): Promise<IdentityRecord[]> {
+  const options: ApiOptions | undefined =
+    identityHandle && identityToken
+      ? { apiBaseUrl, handle: identityHandle, token: identityToken, diagnostics }
+      : undefined;
+  return request(`${apiBaseUrl}/identities`, "/identities", { method: "GET" }, options, diagnostics);
+}
+
 export async function listPresence(o: ApiOptions): Promise<PresenceRecord[]> {
   return request(`${o.apiBaseUrl}/presence`, "/presence", { method: "GET" }, o);
 }

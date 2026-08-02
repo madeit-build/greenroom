@@ -26,6 +26,9 @@
 // identity roster, falling back to a placeholder - never the handle -
 // while the roster is stale or unreachable.
 
+import { getIdentities } from "./api.js";
+import type { Diagnostics } from "./diagnostics.js";
+
 interface RosterEntry {
   handle: string;
   display_name: string;
@@ -44,23 +47,18 @@ export function resetRosterForTests(): void {
   roster = new Map();
 }
 
+// Routes through api.ts's request() (getIdentities), like every other REST
+// call in this package, instead of hand-rolling its own fetch -- so a
+// failure here produces the same ApiError and the same api.error diagnostics
+// event as any other call, rather than being the one call site that opts out
+// of both.
 export async function refreshRoster(
   apiBaseUrl: string,
   identityHandle?: string | null,
   identityToken?: string | null,
+  diagnostics?: Diagnostics,
 ): Promise<RosterEntry[]> {
-  // Reads close behind proof by default (AGENT_COLLAB_ANON_READ=false):
-  // send the configured identity's headers when there is one, and fetch
-  // unauthenticated otherwise (which only succeeds under ANON_READ).
-  const headers: Record<string, string> =
-    identityHandle && identityToken
-      ? { "X-Identity-Handle": identityHandle, "X-Identity-Token": identityToken }
-      : {};
-  const rosterResponse = await fetch(`${apiBaseUrl}/identities`, { headers });
-  if (!rosterResponse.ok) {
-    throw new Error(`Could not read the identity roster: ${rosterResponse.status}`);
-  }
-  const entries = (await rosterResponse.json()) as RosterEntry[];
+  const entries = await getIdentities(apiBaseUrl, identityHandle, identityToken, diagnostics);
   roster = new Map(entries.map((entry) => [entry.handle, entry.display_name]));
   return entries;
 }
@@ -71,14 +69,31 @@ export async function refreshRoster(
 // connect blocked by a down/unreachable (or, on a closed-reads instance with
 // no identity configured, unauthorized) HTTP API (degraded to the
 // "unresolved agent" placeholder until the roster becomes reachable).
+//
+// This module is consumed by both bridge-daemon and the TUI. A console
+// write from inside a shared package is never safe for the TUI half of that
+// audience: Ink owns stdout, and a stray write here would scramble the
+// rendered frame the instant a caller reaches this path. Only bridge-daemon
+// calls warmRosterCache today (the TUI's room.ts calls refreshRoster
+// directly instead), but that is an accident of which method each caller
+// happens to use, not a guarantee -- this file has no way to know who its
+// next caller will be. The failure still has to reach *somewhere* other than
+// the void, per this package's own "no failure without a diagnostics event"
+// rule, so it goes to `diagnostics` when the caller supplied one, and is
+// otherwise dropped -- the same silent-degrade choice every other
+// best-effort path in this file already makes when nothing is wired up to
+// observe it.
 export async function warmRosterCache(
   apiBaseUrl: string,
   identityHandle?: string | null,
   identityToken?: string | null,
+  diagnostics?: Diagnostics,
 ): Promise<void> {
   try {
-    await refreshRoster(apiBaseUrl, identityHandle, identityToken);
+    await refreshRoster(apiBaseUrl, identityHandle, identityToken, diagnostics);
   } catch (error) {
-    console.error("[bridge] failed to warm identity roster at startup; continuing offline", error);
+    diagnostics?.log("roster.warm_failed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
 }
