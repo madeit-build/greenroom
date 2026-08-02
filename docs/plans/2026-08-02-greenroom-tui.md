@@ -1493,21 +1493,38 @@ export async function runLogin(deps: LoginDeps, options: { force: boolean }): Pr
     return 1;
   }
 
+  // Two try blocks, not one. Task 3 made writeHumanCredential throw so this
+  // command could tell a human the credential was not saved; folding both
+  // calls into one catch would report a corrupt identities.json as "could not
+  // reach the server", which is wrong and gives them nothing to act on.
+  let minted: { handle: string; credential: string };
   try {
-    const minted = await deps.mint(deps.apiBaseUrl, name);
-    writeHumanCredential(deps.identityFilePath, deps.apiBaseUrl, {
-      handle: minted.handle,
-      secret: minted.credential,
-    });
-    // The handle, and only the handle. The credential is already on disk at
-    // 0600; printing it would put it in scrollback and in any screen
-    // recording of this terminal.
-    deps.write(`Logged in as ${name} (${minted.handle}).`);
-    return 0;
+    minted = await deps.mint(deps.apiBaseUrl, name);
   } catch (error) {
     deps.write(error instanceof ApiError ? String(error.detail) : `Could not reach ${deps.apiBaseUrl}.`);
     return 1;
   }
+
+  try {
+    writeHumanCredential(deps.identityFilePath, deps.apiBaseUrl, {
+      handle: minted.handle,
+      secret: minted.credential,
+    });
+  } catch (error) {
+    // Names the handle so the identity is not orphaned silently, and names
+    // the failure so the human knows to fix the file. Never the credential.
+    deps.write(
+      `Minted ${minted.handle}, but could not save the credential: ` +
+      `${error instanceof Error ? error.message : String(error)}`
+    );
+    return 1;
+  }
+
+  // The handle, and only the handle. The credential is already on disk at
+  // 0600; printing it would put it in scrollback and in any screen recording
+  // of this terminal.
+  deps.write(`Logged in as ${name} (${minted.handle}).`);
+  return 0;
 }
 
 export function realLoginDeps(config: { apiBaseUrl: string; identityFilePath: string }): LoginDeps {
@@ -1566,7 +1583,7 @@ Confirm: it prompts, prints a handle, prints no `grt_` string, and the file is 0
 
 - [ ] **Step 8: Add `greenroom doctor`**
 
-Create `src/tui/src/doctor.ts` and `src/tui/src/doctor.test.ts`. `runDoctor(deps): Promise<number>` checks, **in the order these things are most likely to be wrong**, printing pass or fail per line and returning 1 on the first failure:
+Create `src/tui/src/doctor.ts` and `src/tui/src/doctor.test.ts`. `runDoctor(deps): Promise<number>` runs **every** check, **in the order these things are most likely to be wrong**, printing pass or fail per line and returning 1 if any failed. It does not stop at the first failure: a human with a broken setup should learn everything that is broken in one pass, not peel it one run at a time. Checks that depend on a credential skip rather than fail when there is none, so check 1's finding is reported once:
 
 1. A credential exists for this server. Failure: `not logged in - run 'greenroom login'`.
 2. `GET /health` answers. Failure: `cannot reach <apiBaseUrl> - is the server up?`
