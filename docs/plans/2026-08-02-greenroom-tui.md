@@ -20,6 +20,7 @@ Design spec: `docs/specs/2026-08-02-greenroom-tui-design.md`.
 - **Observability ships in phase 1, not as a hardening pass.** Task 2 lands before any feature, and every task after it logs its state transitions and failures. "Why did that not happen" must be answerable from `greenroom doctor` and the event log, without adding code.
 - **Diagnostics never break the thing they observe.** An unwritable log path disables the sink; it never throws.
 - **Committed artifacts use repo-relative paths only.** No absolute paths in code, comments, or docs.
+- **Every new package's `dist/` is gitignored the moment the package is created.** `.gitignore` already covers `src/frontend/dist/` and `src/mcp-server/dist/`; `src/greenroom-client/dist/` and `src/tui/dist/` must join them. Compiled output in version control goes stale and swamps review diffs. `src/bridge-daemon/dist/` was tracked historically and is untracked by Task 6.
 - **Conventional commits.** `feat(tui):`, `feat(client):`, `refactor(bridge):`, `test(client):`, `docs(tui):`.
 - **Tests never touch** a real `~/.agent-collab/`, the repo's `data/`, or a live server. Temp directories and injected fakes only.
 - **Existing package names stay as they are** (`agent-collab-mcp-server`, `agent-collab-bridge-daemon`). Renaming them is out of scope for this plan.
