@@ -129,27 +129,8 @@ jobs:
         run: npm run build -w @greenroom/tui
       - name: Build bridge-daemon
         run: npm run build -w src/bridge-daemon
-      # TEMPORARY DIAGNOSTIC. This suite runs in under a second on macOS/Node
-      # 26 and hangs indefinitely here on Linux/Node 22, and vitest's own
-      # testTimeout does not fire, so whatever stalls is outside a test body.
-      # Running each file under its own timeout makes the log name the file.
-      # Revert to `npm test -w @greenroom/client` once identified.
-      - name: Test @greenroom/client (per-file, bounded)
-        working-directory: src/greenroom-client
-        run: |
-          status=0
-          for f in src/*.test.ts; do
-            echo "::group::$f"
-            if timeout 60 npx vitest run "$f" --reporter=verbose --reporter=hanging-process; then
-              echo "OK $f"
-            else
-              code=$?
-              echo "NOT OK $f (exit $code$([ $code -eq 124 ] && echo ' = TIMED OUT'))"
-              status=1
-            fi
-            echo "::endgroup::"
-          done
-          exit $status
+      - name: Test @greenroom/client
+        run: npm test -w @greenroom/client
       - name: Test @greenroom/tui
         run: npm test -w @greenroom/tui
       - name: Test bridge-daemon

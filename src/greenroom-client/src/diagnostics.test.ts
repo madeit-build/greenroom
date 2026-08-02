@@ -53,7 +53,13 @@ test("tail returns the most recent events, newest last", () => {
 });
 
 test("an unwritable path degrades to a no-op instead of throwing", () => {
-  const diagnostics = createDiagnostics("/proc/definitely/not/writable/events.jsonl");
+  // A regular file standing where a parent directory should be. mkdir then
+  // fails ENOTDIR on every platform and for root too, unlike a real system
+  // path such as /proc, which behaves differently per OS and hung CI for ten
+  // minutes on Linux while passing instantly on macOS.
+  const blocker = join(mkdtempSync(join(tmpdir(), "greenroom-blocked-")), "not-a-directory");
+  writeFileSync(blocker, "");
+  const diagnostics = createDiagnostics(join(blocker, "events.jsonl"));
   expect(() => diagnostics.log("socket.status")).not.toThrow();
   expect(diagnostics.tail(5)).toEqual([]);
 });
