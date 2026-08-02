@@ -219,16 +219,25 @@ async function handleEvent(payload: BridgeEvent): Promise<void> {
 // credential no longer reconnects forever against a server that will never
 // accept it (the live defect connectSocket's own tests were written
 // against -- see src/greenroom-client/src/socket.ts). diagnostics is wired
-// here because it is the *only* place a raw transport error (a DNS failure,
-// an aborted handshake, ECONNREFUSED) becomes visible at all once
-// connectSocket owns the retry loop: onStatus only ever receives a generic
-// "disconnected", never the error that caused it (see socket.ts's own
-// "logs a transport error instead of discarding it silently" test) -- so
-// without this, the specific reason a reconnect loop never succeeds would
-// vanish, which the pre-migration code never did (it console.error'd the
-// raw error on every attempt). bridge-daemon's own bridge-events.jsonl
-// (event-log.ts) is a different, business-level log -- signal/reason/poke
-// outcome per handled event -- and is unaffected either way.
+// here so a raw transport error (a DNS failure, an aborted handshake,
+// ECONNREFUSED) is visible in the diagnostics log even when the onStatus
+// callback below doesn't get a chance to run before the process exits --
+// bridge-daemon's own bridge-events.jsonl (event-log.ts) is a different,
+// business-level log -- signal/reason/poke outcome per handled event -- and
+// is unaffected either way.
+//
+// The onStatus mapping below restores behaviour the pre-migration code had
+// and the first migration onto connectSocket silently dropped: pre-migration,
+// a transport error wrote `{status:"error", error:<message>}` straight into
+// the state file this daemon exposes to the browser's bridge-status API
+// (src/agent_collab/bridge_runtime.py reads both `status` and `error` off
+// it). connectSocket now carries that same message as `detail` on a
+// "disconnected" status (see socket.ts's `lastErrorDetail`) instead of
+// silently discarding it, and the two lines below are what turn a
+// detail-bearing disconnect back into the "error" status the API and the
+// browser already know how to render -- a plain "disconnected" with no
+// error is left alone, since that is a normal, silent retry with nothing yet
+// to report.
 function connectAuthenticated(config: ReturnType<typeof loadConfig>, identityHandle: string, identityToken: string): void {
   const diagnostics = createDiagnostics(config.diagnosticsPath);
   void writeBridgeState(config, { status: "connecting" });
@@ -245,10 +254,15 @@ function connectAuthenticated(config: ReturnType<typeof loadConfig>, identityHan
       onEvent: (event) => { void handleEvent(event); },
       onStatus: (status, detail) => {
         console.log(`[bridge] websocket ${status}${detail ? `: ${detail}` : ""}`);
-        void writeBridgeState(loadConfig(), {
-          status: status === "unauthorized" ? "error" : status,
-          error: status === "unauthorized" ? (detail ?? "unauthorized") : null,
-        });
+        if (status === "unauthorized") {
+          void writeBridgeState(loadConfig(), { status: "error", error: detail ?? "unauthorized" });
+          return;
+        }
+        if (status === "disconnected" && detail) {
+          void writeBridgeState(loadConfig(), { status: "error", error: detail });
+          return;
+        }
+        void writeBridgeState(loadConfig(), { status, error: null });
       },
     }
   );

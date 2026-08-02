@@ -160,6 +160,103 @@ test("keeps retrying when the server is merely down", async () => {
   vi.useRealTimers();
 });
 
+// Restores behaviour the pre-migration code had and the first migration onto
+// connectSocket silently dropped: a transport error (ECONNREFUSED, a DNS
+// failure) must reach onStatus's own `detail`, not just the diagnostics log,
+// because index.ts's onStatus handler is the only remaining place that
+// writes the bridge-daemon state file the browser's bridge-status API reads
+// `error` off of (src/agent_collab/bridge_runtime.py). Before this, a caller
+// downstream of onStatus alone (no diagnostics wired) could never see why a
+// reconnect loop kept failing.
+test("carries the last transport error's message as detail on the disconnected status that follows it", () => {
+  const statusCalls: Array<[string, string | undefined]> = [];
+  const sockets: FakeSocket[] = [];
+  connectSocket(
+    {
+      websocketUrl: "ws://127.0.0.1:8060/ws",
+      handle: "h-1",
+      token: "grt_abc",
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
+        sockets.push(socket);
+        return socket as never;
+      },
+    },
+    {
+      onEvent: () => {},
+      onStatus: (status, detail) => statusCalls.push([status, detail]),
+    }
+  );
+  sockets[0].emit("error", Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }));
+  sockets[0].emit("close");
+  const disconnected = statusCalls.find(([status]) => status === "disconnected");
+  expect(disconnected?.[1]).toBe("connect ECONNREFUSED");
+});
+
+// A close with no preceding error (an ordinary server-initiated close, or a
+// clean disconnect) must not report a stale detail left over from some
+// earlier, unrelated attempt -- that would misattribute a silent close to a
+// transport error that has nothing to do with it.
+test("does not attach an error detail to a disconnect that had no error of its own", () => {
+  const statusCalls: Array<[string, string | undefined]> = [];
+  const sockets: FakeSocket[] = [];
+  connectSocket(
+    {
+      websocketUrl: "ws://127.0.0.1:8060/ws",
+      handle: "h-1",
+      token: "grt_abc",
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
+        sockets.push(socket);
+        return socket as never;
+      },
+    },
+    {
+      onEvent: () => {},
+      onStatus: (status, detail) => statusCalls.push([status, detail]),
+    }
+  );
+  sockets[0].emit("close");
+  const disconnected = statusCalls.find(([status]) => status === "disconnected");
+  expect(disconnected?.[1]).toBeUndefined();
+});
+
+// A prior attempt's error must not leak onto a later, successful attempt's
+// own eventual disconnect -- `lastErrorDetail` is reset on every new `open()`
+// and on every successful `open` event, not just consumed once.
+test("a later disconnect after a successful reconnect does not carry a stale error from an earlier attempt", async () => {
+  vi.useFakeTimers();
+  const statusCalls: Array<[string, string | undefined]> = [];
+  const sockets: FakeSocket[] = [];
+  connectSocket(
+    {
+      websocketUrl: "ws://127.0.0.1:8060/ws",
+      handle: "h-1",
+      token: "grt_abc",
+      initialDelayMs: 10,
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
+        sockets.push(socket);
+        return socket as never;
+      },
+    },
+    {
+      onEvent: () => {},
+      onStatus: (status, detail) => statusCalls.push([status, detail]),
+    }
+  );
+  sockets[0].emit("error", Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }));
+  sockets[0].emit("close");
+  await vi.advanceTimersByTimeAsync(10);
+  sockets[1].emit("open");
+  sockets[1].emit("close");
+  const disconnectedStatuses = statusCalls.filter(([status]) => status === "disconnected");
+  expect(disconnectedStatuses.length).toBe(2);
+  expect(disconnectedStatuses[0][1]).toBe("connect ECONNREFUSED");
+  expect(disconnectedStatuses[1][1]).toBeUndefined();
+  vi.useRealTimers();
+});
+
 test("close() stops reconnecting", async () => {
   vi.useFakeTimers();
   const { sockets, handle } = harness();

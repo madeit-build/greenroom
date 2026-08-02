@@ -38,6 +38,15 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
   let stopped = false;
   let timer: NodeJS.Timeout | null = null;
   let socket: WebSocket | null = null;
+  // The message from the most recent `error` event on the attempt currently
+  // in flight, if any -- carried onto the "disconnected" status that follows
+  // it (see scheduleReconnect below) so a caller downstream of onStatus can
+  // recover *why*, not just *that*, the connection dropped. Reset at the top
+  // of every new attempt and on a successful open, so a stale message from a
+  // previous failed attempt can never attach itself to an unrelated later
+  // disconnect that had no error of its own (e.g. an ordinary server-closed
+  // frame).
+  let lastErrorDetail: string | undefined;
 
   function reportStatus(status: SocketStatus, detail?: string): void {
     handlers.onStatus(status, detail);
@@ -46,7 +55,8 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
 
   function scheduleReconnect(): void {
     if (stopped) return;
-    reportStatus("disconnected");
+    reportStatus("disconnected", lastErrorDetail);
+    lastErrorDetail = undefined;
     timer = setTimeout(open, delayMs);
     delayMs = Math.min(delayMs * 2, maxDelayMs);
   }
@@ -54,6 +64,7 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
   function open(): void {
     if (stopped) return;
     timer = null;
+    lastErrorDetail = undefined;
     reportStatus("connecting");
     const url = `${options.websocketUrl}?handle=${encodeURIComponent(options.handle)}`;
     const next = create(url, [WS_AUTH_SUBPROTOCOL, options.token]);
@@ -61,6 +72,7 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
 
     next.on("open", () => {
       delayMs = initialDelayMs;
+      lastErrorDetail = undefined;
       reportStatus("connected");
       next.send("ready");
     });
@@ -108,7 +120,16 @@ export function connectSocket(options: SocketOptions, handlers: SocketHandlers):
       // `close` handler below; scheduling it here too would double it. But
       // discarding the error outright, as the previous version of this code
       // did, means a reconnect loop that never succeeds leaves no trace of
-      // why -- so it still gets logged.
+      // why -- so it still gets logged. It is also remembered here (not just
+      // logged) so the "disconnected" status the close handler below reports
+      // next can carry it as `detail` -- pre-migration, a transport error
+      // like ECONNREFUSED reached a caller's status callback with its
+      // message attached; post-migration, onStatus only ever received a bare
+      // "disconnected" until this, which silently dropped that detail on the
+      // floor for every caller downstream of onStatus (see index.ts's own
+      // onStatus handler and its module comment for why that regression
+      // mattered enough to fix).
+      lastErrorDetail = error.message;
       options.diagnostics?.log("socket.error", {
         message: error.message,
         code: (error as NodeJS.ErrnoException).code,
