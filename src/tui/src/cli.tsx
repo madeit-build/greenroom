@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { render } from "ink";
 import { createDiagnostics, readHumanCredential } from "@greenroom/client";
@@ -65,7 +66,21 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 // the `greenroom` bin), not when a test imports it to call `main()` directly.
 // Without this guard, importing this module for testing would immediately
 // execute the whole CLI and terminate the test runner via `process.exit()`.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+//
+// `realpathSync(process.argv[1])`, not `process.argv[1]` verbatim: npm's own
+// `bin` mechanism installs `greenroom` as a symlink (`node_modules/.bin/
+// greenroom -> ../@greenroom/tui/dist/cli.js`, itself one more hop through
+// the workspace symlink at `node_modules/@greenroom/tui`), and Node resolves
+// symlinks when it turns the loaded module's path into `import.meta.url` but
+// does NOT resolve them in `process.argv[1]`, which stays exactly the path
+// invoked on the command line. Comparing the two directly, as this guard did
+// before this fix, means they can never be equal for a symlinked entry point
+// -- confirmed live: `node node_modules/.bin/greenroom doctor` (the exact
+// invocation QUICKSTART.md documents) loaded this module, matched neither
+// branch, and exited 0 having done nothing, no output, no error. `tsx
+// src/cli.tsx` and `node dist/cli.js` (no symlink hop) never showed the bug,
+// which is how it shipped past every earlier task's own verification.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const exitCode = await main();
   process.exit(exitCode);
 }
