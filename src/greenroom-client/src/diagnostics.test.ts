@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -70,6 +70,18 @@ test("tail survives a corrupt line", () => {
   writeFileSync(path, `${readFileSync(path, "utf8")}{ not json\n`);
   diagnostics.log("tick", { i: 2 });
   expect(diagnostics.tail(5)).toHaveLength(2);
+});
+
+test("redacts the kind argument, not just the detail", () => {
+  createDiagnostics(path).log("socket refused with grt_leakedInKind");
+  expect(readFileSync(path, "utf8")).not.toContain("grt_leakedInKind");
+  expect(readFileSync(path, "utf8")).toContain("grt_***");
+});
+
+test("tightens permissions on a log file that already exists too loose", () => {
+  writeFileSync(path, "", { mode: 0o644 });
+  createDiagnostics(path).log("tick");
+  expect(statSync(path).mode & 0o777).toBe(0o600);
 });
 
 test("redact is exported and pure", () => {
