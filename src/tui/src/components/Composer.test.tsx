@@ -180,6 +180,32 @@ test("busy renders a pending marker and swallows ^s", async () => {
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
+// Task 11's busy ruling, locked in with a regression test: while a reply is
+// actually in flight (real network latency, not a local-only UI flag),
+// Escape is swallowed along with everything else -- kept from Task 10's
+// original wide lockout rather than loosened. There is no cancel/abort on
+// the request this is wired to (App.tsx's handleSubmit), so letting Escape
+// "work" mid-flight would only hide the composer while the send it looked
+// like it cancelled might still land: an undefined "did it cancel or did it
+// send" state that a human can't tell apart from the outside. A brief,
+// bounded lockout for the span of one local round trip is the better
+// tradeoff. Once busy is false, Escape has an unambiguous, real meaning
+// again (see App.test.tsx's "Escape (when not busy) discards the draft").
+test("busy also swallows Escape (no cancel while a send is in flight)", async () => {
+  const onCancel = vi.fn();
+  const { lastFrame, stdin } = render(
+    <Composer fields={ONE_FIELD} {...baseProps()} onCancel={onCancel} busy />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame.toLowerCase()).toMatch(/sending|pending/);
+  stdin.write("\x1b"); // Escape
+  // Same rationale as the Ctrl-S case above: busy locks the whole form, so
+  // there is no other observable side effect to wait on besides a real,
+  // short delay.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(onCancel).not.toHaveBeenCalled();
+});
+
 test("error renders and the typed values survive", async () => {
   const { lastFrame, rerender, stdin } = render(<Composer fields={ONE_FIELD} {...baseProps()} error={null} />);
   stdin.write("draft that should not vanish");

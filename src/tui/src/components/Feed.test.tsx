@@ -100,6 +100,36 @@ test("renders something sensible, never the literal word null, when both summary
   expect(frame.trim().length).toBeGreaterThan(0);
 });
 
+// Deferred from Task 9's own review: Feed already renders action_requested
+// (MessageRow's `action` line) but had no test asserting it, on the
+// grounds that Task 11 (this task) is what actually starts sending
+// messages with an action attached. Two things worth pinning down: the
+// text renders when present, and it stays absent -- no stray "action
+// requested:" label -- when it isn't.
+test("renders action_requested as its own line when present, and omits the line entirely when absent", () => {
+  const withAction = render(
+    <Feed
+      messages={[message({ details: "found the bug", action_requested: "revert the migration" })]}
+      height={10}
+      resolveName={identity}
+    />
+  );
+  const withActionFrame = withAction.lastFrame() ?? "";
+  expect(withActionFrame).toContain("found the bug");
+  expect(withActionFrame).toContain("action requested: revert the migration");
+
+  const withoutAction = render(
+    <Feed
+      messages={[message({ details: "found the bug", action_requested: null })]}
+      height={10}
+      resolveName={identity}
+    />
+  );
+  const withoutActionFrame = withoutAction.lastFrame() ?? "";
+  expect(withoutActionFrame).toContain("found the bug");
+  expect(withoutActionFrame).not.toContain("action requested");
+});
+
 // Not from the brief -- following Header.test.tsx's own precedent (see its
 // comment on FixedWidthStdout): ink-testing-library's `render` hardcodes a
 // 100-column fake stdout with no override, so a width- or height-constrained

@@ -1,9 +1,9 @@
 import {
-  connectSocket, listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence,
-  listThreads as apiListThreads, refreshRoster,
-  type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageRecord, type PresenceRecord,
-  type SocketHandle, type SocketHandlers, type SocketOptions, type SocketStatus, type ThreadMessagesAfterResponse,
-  type ThreadRecord,
+  ApiError, connectSocket, listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence,
+  listThreads as apiListThreads, postMessage as apiPostMessage, refreshRoster,
+  type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageIntent, type MessageRecord,
+  type PresenceRecord, type SocketHandle, type SocketHandlers, type SocketOptions, type SocketStatus,
+  type ThreadMessagesAfterResponse, type ThreadRecord,
 } from "@greenroom/client";
 
 // Matches the `limit` ceiling FastAPI enforces on GET /threads/{id}/messages
@@ -36,6 +36,11 @@ export interface RoomState {
   // Extends the brief's literal RoomState -- see room.ts's module comment
   // below for why this earns its place instead of living outside the store.
   identities: RosterEntry[];
+  // True for exactly the span of one in-flight reply() call. Composer's
+  // `busy` prop is wired straight to this (see App.tsx) -- it is real
+  // network latency, not a local UI-only flag, which is why it lives on
+  // RoomState next to `error` rather than as component state.
+  pending: boolean;
 }
 
 export interface RoomDeps {
@@ -47,6 +52,12 @@ export interface RoomDeps {
     options: ApiOptions, threadId: string, after?: string | null
   ): Promise<ThreadMessagesAfterResponse>;
   connect(options: SocketOptions, handlers: SocketHandlers): SocketHandle;
+  // Not optional, unlike listIdentities below: reply() is core to this task
+  // ("the human can finally talk"), not a nice-to-have that degrades to a
+  // raw handle. Every room.test.ts fixture from here on supplies one.
+  postMessage(
+    options: ApiOptions, threadId: string, body: { details: string; intent: MessageIntent }
+  ): Promise<MessageRecord>;
   // Optional: the room.test.ts fixture (the plan's own fixed test, Task
   // 8 Step 2) never supplies this or `diagnostics`, so both must degrade to
   // "do nothing" rather than throw when absent.
@@ -64,6 +75,13 @@ export interface Room {
   // openThread is part of the surface starting now, and later tasks should
   // keep extending this Room interface rather than inventing a parallel one.
   openThread(threadId: string): void;
+  // Posts to the active thread and never sends `summary` -- the server
+  // derives the delivery headline itself (derive_delivery_summary,
+  // src/agent_collab/summaries.py) precisely so it is never authored twice.
+  // Per the write-throws convention (Task 3), a failed reply rejects after
+  // updating `state.error`/`state.pending` itself, so a caller that only
+  // cares about rendering the resulting state doesn't have to also catch.
+  reply(details: string, intent: MessageIntent): Promise<void>;
   close(): void;
 }
 
@@ -80,7 +98,31 @@ function initialState(): RoomState {
     messages: [],
     error: null,
     identities: [],
+    pending: false,
   };
+}
+
+// A 409 on POST /threads/{id}/messages carries an OBJECT detail (`{message,
+// decision_message_id}`, main.py:716-722), not a string -- ApiError
+// (greenroom-client/src/api.ts) preserves whatever shape the server sent
+// verbatim in `.detail`, so this is the one place that has to know both
+// possible shapes. A 422 (the @all/@here handoff refusal, main.py:730-736)
+// carries a plain string, used as-is so the human sees the server's exact
+// wording. Any other ApiError falls back to its own message
+// ("Greenroom API responded {status}") rather than risking `[object
+// Object]`; a non-ApiError (a network throw, a DNS failure, fetch itself
+// rejecting) falls back to the same `errorMessage` helper every other
+// failure path in this file already uses.
+function replyErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const detail = error.detail;
+    if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && "message" in detail && typeof (detail as { message: unknown }).message === "string") {
+      return (detail as { message: string }).message;
+    }
+    return error.message;
+  }
+  return errorMessage(error);
 }
 
 // A plain observable store: all state and every side effect (fetches, the
@@ -156,8 +198,23 @@ export function createRoom(deps: RoomDeps): Room {
       // while this was in flight; a stale response must never land on top
       // of whatever the user has since switched to.
       if (closed || state.activeThreadId !== threadId) return;
+      // `after === null` is the initial-open fetch, kicked off by
+      // openThread() the instant it clears `state.messages` to `[]` -- but
+      // Composer renders (and can post) the moment activeThreadId is set,
+      // before this fetch resolves. A reply's own POST response, or a
+      // message.created broadcast for a third party's message in this same
+      // thread, can land via appendMessageIfNew() while this request is
+      // still in flight. Read `state.messages` now (after the await, not
+      // the `[]` it was when this call started) and keep whatever is
+      // present that the fetch itself doesn't already know about, appended
+      // after the fetched page since anything appended locally during this
+      // window necessarily happened after the server's snapshot. A wholesale
+      // `response.messages` replace here would silently erase exactly the
+      // message reply() just optimistically added.
       const merged = after === null
-        ? response.messages
+        ? [...response.messages, ...state.messages.filter(
+          (existing) => !response.messages.some((fetched) => fetched.id === existing.id)
+        )]
         : [...state.messages, ...response.messages.filter(
           (message) => !state.messages.some((existing) => existing.id === message.id)
         )];
@@ -168,6 +225,43 @@ export function createRoom(deps: RoomDeps): Room {
       if (closed || state.activeThreadId !== threadId) return;
       deps.diagnostics?.log("room.messages.load_failed", { threadId, message: errorMessage(error) });
       setState({ error: `could not load messages for this thread` });
+    }
+  }
+
+  // Posts to whichever thread is active when the call is made. No
+  // `summary` in the body, ever: the server derives the delivery headline
+  // itself from `details` (derive_delivery_summary, summaries.py) and its
+  // own module comment explains why -- a client-authored summary written
+  // back would render as a caption above the identical first line of
+  // `details` (see Feed.tsx's `bodyFor`), the exact redundancy that
+  // function exists to remove. `pending` is set for the span of the
+  // request only; on failure `state.error`/`state.pending` are updated
+  // before the rejection is rethrown (writes throw -- Task 3's
+  // convention), so a caller that only renders RoomState doesn't have to
+  // also catch, but one that wants to (e.g. a future retry) still can.
+  async function reply(details: string, intent: MessageIntent): Promise<void> {
+    const threadId = state.activeThreadId;
+    if (!threadId) {
+      throw new Error("no active thread to reply in");
+    }
+    setState({ pending: true });
+    try {
+      const message = await deps.postMessage(apiOptions, threadId, { details, intent });
+      // Order-independent: if the message.created broadcast for this same
+      // message already landed while this POST was in flight,
+      // appendMessageIfNew's id check makes this a no-op rather than a
+      // second row.
+      appendMessageIfNew(threadId, message);
+      setState({ pending: false, error: null });
+    } catch (error) {
+      // Never the message body, never the token -- only enough to diagnose
+      // *that* a reply failed and against which thread/status, matching the
+      // no-body convention api.ts's own `api.error` log already follows.
+      deps.diagnostics?.log("room.reply.failed", {
+        threadId, status: error instanceof ApiError ? error.status : undefined,
+      });
+      setState({ pending: false, error: replyErrorMessage(error) });
+      throw error;
     }
   }
 
@@ -211,17 +305,31 @@ export function createRoom(deps: RoomDeps): Room {
     }
   }
 
+  // The one function that ever appends to `state.messages`, shared by two
+  // callers that can both see the exact same message: the `message.created`
+  // broadcast every subscriber (including the sender's own socket) receives,
+  // and reply()'s own POST response. The server does not guarantee which
+  // arrives first -- confirmed nothing in main.py's add_message orders the
+  // broadcast relative to the HTTP response, and a slow render loop or a
+  // fast local socket can plausibly deliver the broadcast before this
+  // process's own `await fetch(...)` resolves. Whichever call lands first
+  // wins the append; the id check makes the second one a no-op instead of a
+  // duplicate row in the feed.
+  function appendMessageIfNew(threadId: string, message: MessageRecord): void {
+    if (closed || state.activeThreadId !== threadId) return;
+    if (state.messages.some((existing) => existing.id === message.id)) return;
+    const messages = [...state.messages, message].slice(-MAX_FEED_MESSAGES);
+    lastMessageId = message.id;
+    setState({ messages });
+  }
+
   function handleEvent(event: GreenroomEvent): void {
     switch (event.type) {
       case "message.created": {
         // The thread payload on this event is the six-field
         // ThreadEventSummary the server hand-builds (main.py:148-162), not a
         // full ThreadRecord -- only `.id` is read here, on purpose.
-        if (event.thread.id !== state.activeThreadId) return;
-        if (state.messages.some((message) => message.id === event.message.id)) return;
-        const messages = [...state.messages, event.message].slice(-MAX_FEED_MESSAGES);
-        lastMessageId = event.message.id;
-        setState({ messages });
+        appendMessageIfNew(event.thread.id, event.message);
         return;
       }
       case "thread.changed": {
@@ -303,6 +411,7 @@ export function createRoom(deps: RoomDeps): Room {
       deps.diagnostics?.log("room.thread.opened", { threadId });
       void loadMessages(threadId, null);
     },
+    reply,
     close() {
       closed = true;
       socketHandle.close();
@@ -321,6 +430,7 @@ export function realRoomDeps(
     listPresence: apiListPresence,
     listThreads: apiListThreads,
     listMessagesAfter: apiListMessagesAfter,
+    postMessage: apiPostMessage,
     connect: connectSocket,
     listIdentities: (options) => refreshRoster(options.apiBaseUrl, options.handle, options.token),
     diagnostics,

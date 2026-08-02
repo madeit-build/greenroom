@@ -1,7 +1,7 @@
 import { render } from "ink-testing-library";
 import { expect, test, vi } from "vitest";
 import type { RoomState } from "./room.js";
-import type { ThreadRecord, MessageRecord } from "@greenroom/client";
+import { ApiError, type ThreadRecord, type MessageRecord } from "@greenroom/client";
 import { App, RoomView } from "./App.js";
 
 function state(overrides: Partial<RoomState> = {}): RoomState {
@@ -13,8 +13,28 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     messages: [],
     error: null,
     identities: [],
+    pending: false,
     ...overrides,
   };
+}
+
+// Every RoomView test below that doesn't care about the reply flow itself
+// still has to pass a well-typed onReply -- it is a required prop now that
+// Task 11 wires a real one through from App.
+const noopReply = async () => {};
+
+async function waitForFrame(lastFrame: () => string | undefined, needle: string): Promise<void> {
+  await vi.waitFor(() => {
+    expect(lastFrame() ?? "").toContain(needle);
+  });
+}
+
+// Same rationale as Composer.test.tsx's own `press` helper: real keystrokes
+// arrive as separate event-loop turns, and firing writes back-to-back with
+// no yield between them can outrun a state update mid-batch.
+async function press(stdin: { write(data: string): void }, data: string): Promise<void> {
+  stdin.write(data);
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function thread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
@@ -39,12 +59,12 @@ function message(overrides: Partial<MessageRecord> = {}): MessageRecord {
 }
 
 test("always renders the header, regardless of RoomState", () => {
-  const { lastFrame } = render(<RoomView state={state()} you="h-me" />);
+  const { lastFrame } = render(<RoomView state={state()} you="h-me" onReply={noopReply} />);
   expect(lastFrame()).toContain("Greenroom");
 });
 
 test("with no active thread and no threads, shows the empty-threads fallback and not the feed or composer", () => {
-  const { lastFrame } = render(<RoomView state={state()} you="h-me" />);
+  const { lastFrame } = render(<RoomView state={state()} you="h-me" onReply={noopReply} />);
   const frame = lastFrame() ?? "";
   expect(frame).toContain("No threads yet.");
   expect(frame).not.toContain("No messages yet."); // Feed's own empty state, must not also be mounted
@@ -61,6 +81,7 @@ test("with no active thread but open threads, lists them and still shows neither
         ],
       })}
       you="h-me"
+      onReply={noopReply}
     />
   );
   const frame = lastFrame() ?? "";
@@ -82,6 +103,7 @@ test("with an active thread, renders the feed and the reply composer instead of 
         messages: [message({ details: "the deploy queue is stuck" })],
       })}
       you="h-me"
+      onReply={noopReply}
     />
   );
   const frame = lastFrame() ?? "";
@@ -91,13 +113,33 @@ test("with an active thread, renders the feed and the reply composer instead of 
 });
 
 test("surfaces state.error regardless of which branch is active", () => {
-  const withoutError = render(<RoomView state={state({ error: null })} you="h-me" />);
+  const withoutError = render(<RoomView state={state({ error: null })} you="h-me" onReply={noopReply} />);
   expect(withoutError.lastFrame() ?? "").not.toMatch(/could not/);
 
   const withError = render(
-    <RoomView state={state({ error: "could not load messages for this thread" })} you="h-me" />
+    <RoomView state={state({ error: "could not load messages for this thread" })} you="h-me" onReply={noopReply} />
   );
   expect(withError.lastFrame() ?? "").toContain("could not load messages for this thread");
+});
+
+// With an active thread, state.error renders once, inside the Composer
+// (right next to whatever draft it applies to) -- not duplicated at the
+// bottom banner used for the no-composer-on-screen branches above.
+test("with an active thread, state.error renders inside the composer and not as a separate bottom line", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread({ id: "t-1" })],
+        error: "A handoff cannot be sent to @all or @here. Name one agent.",
+      })}
+      you="h-me"
+      onReply={noopReply}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  const occurrences = frame.split("Name one agent.").length - 1;
+  expect(occurrences).toBe(1);
 });
 
 // The one test that goes through the real `App`, not `RoomView` directly --
@@ -114,6 +156,7 @@ test("App wires a live room through to RoomView", async () => {
     listPresence: async () => [],
     listThreads: async () => [thread({ id: "t-1", topic: "the actual room's thread" })],
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
+    postMessage: async () => message(),
     connect: () => ({ close: () => {} }),
   } as never;
 
@@ -121,4 +164,112 @@ test("App wires a live room through to RoomView", async () => {
   await vi.waitFor(() => {
     expect(lastFrame() ?? "").toContain("the actual room's thread");
   });
+});
+
+// Task 11: wiring the composer to a real reply, through RoomView (the
+// live App still can't reach the activeThreadId-set branch -- see the
+// comment above; Task 12 is what makes that reachable).
+
+test("submitting a reply calls onReply with the typed details and current intent, and clears the draft on success", async () => {
+  const onReply = vi.fn(async () => {});
+  const { lastFrame, stdin } = render(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={onReply}
+    />
+  );
+  await press(stdin, "the deploy queue is stuck");
+  await waitForFrame(lastFrame, "the deploy queue is stuck");
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => {
+    expect(onReply).toHaveBeenCalledWith("the deploy queue is stuck", "fyi");
+  });
+  // Success clears the draft (Composer remounts) -- the placeholder is back,
+  // the typed text is gone.
+  await waitForFrame(lastFrame, "type a reply");
+  expect(lastFrame() ?? "").not.toContain("the deploy queue is stuck");
+});
+
+// The "draft is sacred" guarantee, exercised through the real submit path
+// (typed text -> Ctrl-S -> a rejected onReply), not just asserted about
+// Composer's own internal state in isolation. Mirrors how App actually
+// drives this: onReply rejects (room.reply() already put the reason on
+// state.error before rethrowing), and the caller re-renders RoomView with
+// that updated state -- exactly what App's subscription to room does.
+test("a failed reply leaves the typed draft on screen and surfaces the error inside the composer", async () => {
+  const onReply = vi.fn(async () => {
+    throw new ApiError(422, "A handoff cannot be sent to @all or @here. Name one agent.");
+  });
+  const activeState = state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] });
+  const { lastFrame, stdin, rerender } = render(
+    <RoomView state={activeState} you="h-me" onReply={onReply} />
+  );
+  await press(stdin, "@all please take a look");
+  await waitForFrame(lastFrame, "@all please take a look");
+  stdin.write("\x13"); // Ctrl-S
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+
+  rerender(
+    <RoomView
+      state={{ ...activeState, error: "A handoff cannot be sent to @all or @here. Name one agent." }}
+      you="h-me"
+      onReply={onReply}
+    />
+  );
+  await waitForFrame(lastFrame, "Name one agent.");
+  // The draft that triggered the 422 is still right there, untouched.
+  expect(lastFrame() ?? "").toContain("@all please take a look");
+});
+
+// Same guarantee again, for a network throw rather than either of the two
+// named refusals -- the brief calls this out explicitly as a path that must
+// also leave the draft recoverable, not just the 422/409 cases.
+test("a failed reply from a network throw also leaves the typed draft on screen", async () => {
+  const onReply = vi.fn(async () => {
+    throw new TypeError("fetch failed");
+  });
+  const activeState = state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] });
+  const { lastFrame, stdin, rerender } = render(
+    <RoomView state={activeState} you="h-me" onReply={onReply} />
+  );
+  await press(stdin, "a network blip should not eat this");
+  await waitForFrame(lastFrame, "a network blip should not eat this");
+  stdin.write("\x13");
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+
+  rerender(<RoomView state={{ ...activeState, error: "fetch failed" }} you="h-me" onReply={onReply} />);
+  await waitForFrame(lastFrame, "fetch failed");
+  expect(lastFrame() ?? "").toContain("a network blip should not eat this");
+});
+
+test("state.pending renders the composer as busy", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })], pending: true })}
+      you="h-me"
+      onReply={noopReply}
+    />
+  );
+  expect((lastFrame() ?? "").toLowerCase()).toMatch(/sending|pending/);
+});
+
+// Escape's ruling, at the wiring level (Composer.test.tsx covers the
+// swallow-while-busy behaviour itself): once a send is NOT in flight,
+// Escape has a real, unambiguous meaning here -- discard the draft.
+test("Escape (when not busy) discards the draft via onCancel", async () => {
+  const { lastFrame, stdin } = render(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread({ id: "t-1" })] })}
+      you="h-me"
+      onReply={noopReply}
+    />
+  );
+  await press(stdin, "second-guessing this one");
+  await waitForFrame(lastFrame, "second-guessing this one");
+  stdin.write("\x1b"); // Escape
+  await vi.waitFor(() => {
+    expect(lastFrame() ?? "").not.toContain("second-guessing this one");
+  });
+  expect(lastFrame() ?? "").toContain("type a reply");
 });

@@ -1,5 +1,14 @@
+import { ApiError } from "@greenroom/client";
 import { expect, test, vi } from "vitest";
 import { createRoom } from "./room.js";
+
+function message(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "m-99", thread_id: "t-1", author: "h-me", author_avatar: null, summary: null,
+    details: "hi", action_requested: null, artifacts: [], intent: "fyi", created_at: "2026-08-02T00:00:00Z",
+    ...overrides,
+  };
+}
 
 function deps(overrides = {}) {
   return {
@@ -8,9 +17,21 @@ function deps(overrides = {}) {
     listPresence: async () => [{ agent_handle: "h-wren", client_type: "agent" }],
     listThreads: async () => [{ id: "t-1", topic: "port conflict" }],
     listMessagesAfter: async () => ({ thread_id: "t-1", after: null, messages: [] }),
+    postMessage: async () => message(),
     connect: () => ({ close: () => {} }),
     ...overrides,
   } as never;
+}
+
+// Shared by several reply() tests below: gets a room past its initial
+// presence/threads load and into "t-1" open, so `reply()` has an active
+// thread to post to.
+async function openedRoom(overrides: Record<string, unknown> = {}) {
+  const room = createRoom(deps(overrides));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().activeThreadId).toBe("t-1"));
+  return room;
 }
 
 test("starts empty and connecting", () => {
@@ -148,5 +169,159 @@ test("reconnecting after a drop refetches presence and threads, and catches up m
   await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(2));
   expect(listMessagesAfter.mock.calls[1]?.[2]).toBe("m-1");
   expect(room.getState().messages.map((message) => message.id)).toEqual(["m-1", "m-2"]);
+  room.close();
+});
+
+// Task 11: reply()
+
+test("reply posts {details, intent} with no summary, to the active thread", async () => {
+  const postMessage = vi.fn(async () => message());
+  const room = await openedRoom({ postMessage });
+  await room.reply("the deploy queue is stuck", "question");
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  const [, threadId, body] = postMessage.mock.calls[0] as [unknown, string, Record<string, unknown>];
+  expect(threadId).toBe("t-1");
+  expect(body).toEqual({ details: "the deploy queue is stuck", intent: "question" });
+  expect(Object.hasOwn(body, "summary")).toBe(false);
+  room.close();
+});
+
+test("a 422 (handoff to @all/@here) puts the exact server detail on state.error and leaves pending false", async () => {
+  const detail = "A handoff cannot be sent to @all or @here. Name one agent.";
+  const postMessage = vi.fn(async () => { throw new ApiError(422, detail); });
+  const room = await openedRoom({ postMessage });
+  await expect(room.reply("@all take a look", "handoff")).rejects.toThrow();
+  expect(room.getState().error).toBe(detail);
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+test("a 409 (thread already decided) sets an error naming the thread as decided, not '[object Object]'", async () => {
+  const postMessage = vi.fn(async () => {
+    throw new ApiError(409, {
+      message: "Thread is decided. Split a new thread from the decision to supersede it.",
+      decision_message_id: "m-5",
+    });
+  });
+  const room = await openedRoom({ postMessage });
+  await expect(room.reply("one more thing", "fyi")).rejects.toThrow();
+  expect(room.getState().error).toBe("Thread is decided. Split a new thread from the decision to supersede it.");
+  expect(room.getState().error).toMatch(/decided/i);
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+test("a network throw (not an ApiError) also sets an error, leaves pending false, and rejects", async () => {
+  const postMessage = vi.fn(async () => { throw new TypeError("fetch failed"); });
+  const room = await openedRoom({ postMessage });
+  await expect(room.reply("hello", "fyi")).rejects.toThrow("fetch failed");
+  expect(room.getState().error).toBe("fetch failed");
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+test("a successful reply clears a prior error", async () => {
+  const postMessage = vi.fn()
+    .mockRejectedValueOnce(new ApiError(422, "nope, name one agent"))
+    .mockResolvedValueOnce(message({ id: "m-100" }));
+  const room = await openedRoom({ postMessage });
+  await expect(room.reply("@all go", "handoff")).rejects.toThrow();
+  expect(room.getState().error).toBe("nope, name one agent");
+  await room.reply("just wren then", "handoff");
+  expect(room.getState().error).toBeNull();
+  room.close();
+});
+
+test("pending is true only for the span of the request", async () => {
+  let resolvePost: (value: unknown) => void = () => {};
+  const postMessage = vi.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
+  const room = await openedRoom({ postMessage });
+  expect(room.getState().pending).toBe(false);
+  const replyPromise = room.reply("hi", "fyi");
+  expect(room.getState().pending).toBe(true);
+  resolvePost(message());
+  await replyPromise;
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+test("reply rejects when there is no active thread", async () => {
+  const room = createRoom(deps());
+  await expect(room.reply("hi", "fyi")).rejects.toThrow();
+  room.close();
+});
+
+// The brief's hardest assertion: the server broadcasts message.created to
+// every subscriber including the sender's own socket, so the message this
+// reply posts arrives back over the websocket too. Both possible arrival
+// orders are exercised -- getting only one right is exactly the kind of bug
+// that "passes in a unit test, doubles messages in the field under real
+// latency" (see the brief).
+
+test("dedupe order A: the POST response lands, then the message.created broadcast for the same message arrives", async () => {
+  const sent = message({ id: "m-201" });
+  const postMessage = vi.fn(async () => sent);
+  let emit: (event: unknown) => void = () => {};
+  const room = await openedRoom({
+    postMessage,
+    connect: (_o: unknown, h: { onEvent: (e: unknown) => void }) => { emit = h.onEvent; return { close: () => {} }; },
+  });
+  await room.reply("hi", "fyi");
+  expect(room.getState().messages).toHaveLength(1);
+  emit({ type: "message.created", thread: { id: "t-1" }, message: sent });
+  expect(room.getState().messages).toHaveLength(1);
+  expect(room.getState().messages[0]).toMatchObject({ id: "m-201" });
+  room.close();
+});
+
+test("dedupe order B: the message.created broadcast arrives BEFORE the POST's own response resolves", async () => {
+  const sent = message({ id: "m-202" });
+  let resolvePost: (value: unknown) => void = () => {};
+  const postMessage = vi.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
+  let emit: (event: unknown) => void = () => {};
+  const room = await openedRoom({
+    postMessage,
+    connect: (_o: unknown, h: { onEvent: (e: unknown) => void }) => { emit = h.onEvent; return { close: () => {} }; },
+  });
+
+  const replyPromise = room.reply("hi", "fyi");
+  // The broadcast for this exact message wins the race and arrives first.
+  emit({ type: "message.created", thread: { id: "t-1" }, message: sent });
+  expect(room.getState().messages).toHaveLength(1);
+  expect(room.getState().pending).toBe(true); // the POST itself hasn't settled yet
+
+  resolvePost(sent);
+  await replyPromise;
+  expect(room.getState().messages).toHaveLength(1);
+  expect(room.getState().messages[0]).toMatchObject({ id: "m-202" });
+  expect(room.getState().pending).toBe(false);
+  room.close();
+});
+
+// A third, related race this task's own reply() makes newly reachable: the
+// initial history fetch openThread() kicks off (`after: null`) is still in
+// flight the instant Composer can post, because activeThreadId is set (and
+// Composer rendered) synchronously, before that fetch resolves. Confirms
+// the wholesale-replace in loadMessages' `after === null` branch doesn't
+// erase a message reply() (or a broadcast) added while the fetch was still
+// outstanding.
+test("a reply posted while the initial history fetch is still in flight survives that fetch resolving", async () => {
+  let resolveHistory: (value: unknown) => void = () => {};
+  const listMessagesAfter = vi.fn(() => new Promise((resolve) => { resolveHistory = resolve; }));
+  const sent = message({ id: "m-303" });
+  const postMessage = vi.fn(async () => sent);
+  const room = createRoom(deps({ listMessagesAfter, postMessage }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+
+  room.openThread("t-1"); // kicks off the (still-pending) initial history fetch
+  await room.reply("hi", "fyi"); // lands while that fetch is still outstanding
+  expect(room.getState().messages).toHaveLength(1);
+
+  resolveHistory({ thread_id: "t-1", after: null, messages: [] }); // the stale, now-resolving fetch
+  await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 0)); // let its setState land
+
+  expect(room.getState().messages).toHaveLength(1);
+  expect(room.getState().messages[0]).toMatchObject({ id: "m-303" });
   room.close();
 });
