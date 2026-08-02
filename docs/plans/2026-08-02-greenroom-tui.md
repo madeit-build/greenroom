@@ -1866,7 +1866,7 @@ git commit -m "feat(tui): a feed that windows to the pane"
 
 - [ ] **Step 1: Write the failing tests**
 
-Assert, using `ink-testing-library`'s `stdin.write`: typing appends to the focused field; `Tab` moves focus to the next field and wraps at the end; `^i` cycles intent `fyi → question → handoff → fyi`; `^s` calls `onSubmit` with every field value keyed by `field.key` and the current intent; `^s` with the last field empty does not submit; `Esc` calls `onCancel`; `busy` renders a pending marker and swallows `^s`; `error` renders and the typed values survive; **rendering with two fields shows both, focused on the first** (the Task 15 guarantee, asserted now).
+Assert, using `ink-testing-library`'s `stdin.write`: typing appends to the focused field; `Tab` moves focus to the next field and wraps at the end; `^t` cycles intent `fyi → question → handoff → fyi` (**not `^i`** — terminals transmit Ctrl-I and Tab as the same byte, so Ink's parseKeypress reports both as `{name:"tab"}` and the two bindings could never be told apart); `^s` calls `onSubmit` with every field value keyed by `field.key` and the current intent; `^s` with the last field empty does not submit; `Esc` calls `onCancel`; `busy` renders a pending marker and swallows `^s`; `error` renders and the typed values survive; **rendering with two fields shows both, focused on the first** (the Task 15 guarantee, asserted now).
 
 - [ ] **Step 2: Run and watch them fail**
 
