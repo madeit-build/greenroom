@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { registerClaimTools } from "./register-claim-tools.js";
 import { registerCoreTools } from "./register-core-tools.js";
 import { registerHostDeliveryTools } from "./register-host-delivery-tools.js";
 import { registerIdentityTools } from "./register-identity-tools.js";
@@ -22,6 +23,7 @@ async function listAllTools() {
   const server = new McpServer({ name: "t", version: "0.1.0" }, { capabilities: {} });
   registerCoreTools(server);
   registerThreadTools(server);
+  registerClaimTools(server);
   registerPresenceTools(server);
   registerInboxTools(server);
   registerHostDeliveryTools(server);

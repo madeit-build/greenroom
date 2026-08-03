@@ -8,12 +8,16 @@ from psycopg.rows import dict_row
 
 from agent_collab import credentials
 from agent_collab.constants import (
+    CLAIM_STATUS_CLAIMED,
     DELIVERY_STATUS_PENDING,
     HOST_STATUS_OFFLINE,
     HOST_STATUS_ONLINE,
     THREAD_STATUS_OPEN,
 )
 from agent_collab.models import (
+    ClaimCreateRequest,
+    ClaimRecord,
+    ClaimStatus,
     AgentAttentionRecord,
     AgentDeliveryRecord,
     HostHeartbeatRequest,
@@ -145,6 +149,25 @@ class PostgresCollaborationStore:
                         created_at TIMESTAMPTZ NOT NULL
                     )
                     """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS claims (
+                        id TEXT PRIMARY KEY,
+                        thread_id TEXT NOT NULL REFERENCES threads(id),
+                        holder_handle TEXT NOT NULL,
+                        holder_display_name TEXT NOT NULL,
+                        label TEXT NOT NULL,
+                        source_message_id TEXT,
+                        status TEXT NOT NULL DEFAULT 'claimed',
+                        note TEXT,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cursor.execute(
+                    "CREATE INDEX IF NOT EXISTS claims_thread_idx ON claims(thread_id, status)"
                 )
                 cursor.execute(
                     """
@@ -2099,3 +2122,105 @@ class PostgresCollaborationStore:
                 row = cursor.fetchone()
             connection.commit()
         return self._row_to_identity(row)
+
+    # --- work claims ---------------------------------------------------
+    #
+    # Deliberately identical in logic to CollaborationStore's, differing only
+    # in placeholder style and timestamp handling. An authz rule that differs
+    # by backend is an authz hole, so the PermissionError and ValueError
+    # branches below must stay byte-for-byte equivalent to the sqlite ones.
+
+    def create_claim(
+        self, thread_id: str, request: ClaimCreateRequest, *, holder_handle: str
+    ) -> ClaimRecord | None:
+        identity = self.get_identity(holder_handle)
+        if identity is None:
+            raise LookupError(f"Unknown identity handle: {holder_handle!r}")
+        now = datetime.now(UTC)
+        claim = ClaimRecord(
+            id=str(uuid4()),
+            thread_id=thread_id,
+            holder_handle=holder_handle,
+            holder_display_name=identity.display_name,
+            label=request.label.strip(),
+            source_message_id=request.source_message_id,
+            created_at=now,
+            updated_at=now,
+        )
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM threads WHERE id = %s", (thread_id,))
+                if cursor.fetchone() is None:
+                    return None
+                cursor.execute(
+                    """
+                    INSERT INTO claims (
+                        id, thread_id, holder_handle, holder_display_name, label,
+                        source_message_id, status, note, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        claim.id, claim.thread_id, claim.holder_handle,
+                        claim.holder_display_name, claim.label, claim.source_message_id,
+                        claim.status, claim.note, claim.created_at, claim.updated_at,
+                    ),
+                )
+            connection.commit()
+        return claim
+
+    def get_claim(self, claim_id: str) -> ClaimRecord | None:
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM claims WHERE id = %s", (claim_id,))
+                row = cursor.fetchone()
+        return self._row_to_claim(row) if row is not None else None
+
+    def terminate_claim(
+        self, claim_id: str, *, holder_handle: str, status: ClaimStatus, note: str | None
+    ) -> ClaimRecord | None:
+        claim = self.get_claim(claim_id)
+        if claim is None:
+            return None
+        if claim.holder_handle != holder_handle:
+            raise PermissionError("Only the holder may terminate a claim.")
+        if claim.status != CLAIM_STATUS_CLAIMED:
+            raise ValueError(f"Claim is already {claim.status}.")
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE claims SET status = %s, note = %s, updated_at = %s WHERE id = %s",
+                    (status, note, now, claim_id),
+                )
+            connection.commit()
+        return claim.model_copy(update={"status": status, "note": note, "updated_at": now})
+
+    def list_claims(
+        self, thread_id: str, *, status: ClaimStatus | None = None
+    ) -> list[ClaimRecord]:
+        query = "SELECT * FROM claims WHERE thread_id = %s"
+        params: list[Any] = [thread_id]
+        if status is not None:
+            query += " AND status = %s"
+            params.append(status)
+        query += " ORDER BY created_at ASC"
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(query, tuple(params))
+                rows = cursor.fetchall()
+        return [self._row_to_claim(row) for row in rows]
+
+    @staticmethod
+    def _row_to_claim(row: dict[str, Any]) -> ClaimRecord:
+        return ClaimRecord(
+            id=row["id"],
+            thread_id=row["thread_id"],
+            holder_handle=row["holder_handle"],
+            holder_display_name=row["holder_display_name"],
+            label=row["label"],
+            source_message_id=row["source_message_id"],
+            status=row["status"],
+            note=row["note"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )

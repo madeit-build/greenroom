@@ -9,12 +9,16 @@ from uuid import uuid4
 
 from agent_collab import credentials
 from agent_collab.constants import (
+    CLAIM_STATUS_CLAIMED,
     DELIVERY_STATUS_PENDING,
     HOST_STATUS_OFFLINE,
     HOST_STATUS_ONLINE,
     THREAD_STATUS_OPEN,
 )
 from agent_collab.models import (
+    ClaimCreateRequest,
+    ClaimRecord,
+    ClaimStatus,
     AgentAttentionRecord,
     AgentDeliveryRecord,
     HostHeartbeatRequest,
@@ -171,6 +175,16 @@ class CollaborationStoreProtocol(Protocol):
         author_handle: str,
     ) -> MessageRecord | None: ...
     def resolve_thread(self, thread_id: str, request: ResolveThreadRequest) -> ThreadRecord | None: ...
+    def create_claim(
+        self, thread_id: str, request: ClaimCreateRequest, *, holder_handle: str
+    ) -> ClaimRecord | None: ...
+    def get_claim(self, claim_id: str) -> ClaimRecord | None: ...
+    def terminate_claim(
+        self, claim_id: str, *, holder_handle: str, status: ClaimStatus, note: str | None
+    ) -> ClaimRecord | None: ...
+    def list_claims(
+        self, thread_id: str, *, status: ClaimStatus | None = None
+    ) -> list[ClaimRecord]: ...
     def decide_thread(
         self,
         thread_id: str,
@@ -342,6 +356,22 @@ class CollaborationStore:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(thread_id) REFERENCES threads(id)
                 );
+
+                CREATE TABLE IF NOT EXISTS claims (
+                    id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    holder_handle TEXT NOT NULL,
+                    holder_display_name TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    source_message_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'claimed',
+                    note TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(thread_id) REFERENCES threads(id)
+                );
+
+                CREATE INDEX IF NOT EXISTS claims_thread_idx ON claims(thread_id, status);
 
                 CREATE TABLE IF NOT EXISTS thread_read_cursors (
                     thread_id TEXT NOT NULL,
@@ -2484,3 +2514,107 @@ class CollaborationStore:
                 "SELECT * FROM identities WHERE handle = ?", (handle,)
             ).fetchone()
         return self._row_to_identity(row)
+
+    # --- work claims ---------------------------------------------------
+    #
+    # Advisory by design: create_claim never refuses, whatever is already held.
+    # A forged or duplicate claim only wastes work, which is bounded, visible
+    # and recoverable by talking. Terminating is holder-only, because that
+    # rewrites the record of who did what and talking cannot recover it.
+
+    def create_claim(
+        self, thread_id: str, request: ClaimCreateRequest, *, holder_handle: str
+    ) -> ClaimRecord | None:
+        identity = self.get_identity(holder_handle)
+        if identity is None:
+            # Every HTTP path resolves the handle first, so reaching this is a
+            # caller bug rather than a case to paper over.
+            raise LookupError(f"Unknown identity handle: {holder_handle!r}")
+        now = datetime.now(UTC)
+        claim = ClaimRecord(
+            id=str(uuid4()),
+            thread_id=thread_id,
+            holder_handle=holder_handle,
+            holder_display_name=identity.display_name,
+            label=request.label.strip(),
+            source_message_id=request.source_message_id,
+            created_at=now,
+            updated_at=now,
+        )
+        with self._connect() as connection:
+            if connection.execute(
+                "SELECT id FROM threads WHERE id = ?", (thread_id,)
+            ).fetchone() is None:
+                return None
+            connection.execute(
+                """
+                INSERT INTO claims (
+                    id, thread_id, holder_handle, holder_display_name, label,
+                    source_message_id, status, note, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    claim.id, claim.thread_id, claim.holder_handle,
+                    claim.holder_display_name, claim.label, claim.source_message_id,
+                    claim.status, claim.note,
+                    claim.created_at.isoformat(), claim.updated_at.isoformat(),
+                ),
+            )
+            connection.commit()
+        return claim
+
+    def get_claim(self, claim_id: str) -> ClaimRecord | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM claims WHERE id = ?", (claim_id,)
+            ).fetchone()
+        return self._row_to_claim(row) if row is not None else None
+
+    def terminate_claim(
+        self, claim_id: str, *, holder_handle: str, status: ClaimStatus, note: str | None
+    ) -> ClaimRecord | None:
+        claim = self.get_claim(claim_id)
+        if claim is None:
+            return None
+        if claim.holder_handle != holder_handle:
+            raise PermissionError("Only the holder may terminate a claim.")
+        if claim.status != CLAIM_STATUS_CLAIMED:
+            # Reported rather than silently repeated, so a double-complete is
+            # visible to whoever sent it.
+            raise ValueError(f"Claim is already {claim.status}.")
+        now = datetime.now(UTC)
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE claims SET status = ?, note = ?, updated_at = ? WHERE id = ?",
+                (status, note, now.isoformat(), claim_id),
+            )
+            connection.commit()
+        return claim.model_copy(update={"status": status, "note": note, "updated_at": now})
+
+    def list_claims(
+        self, thread_id: str, *, status: ClaimStatus | None = None
+    ) -> list[ClaimRecord]:
+        query = "SELECT * FROM claims WHERE thread_id = ?"
+        params: list[str] = [thread_id]
+        if status is not None:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY created_at ASC"
+        with self._connect() as connection:
+            rows = connection.execute(query, tuple(params)).fetchall()
+        return [self._row_to_claim(row) for row in rows]
+
+    @staticmethod
+    def _row_to_claim(row: sqlite3.Row) -> ClaimRecord:
+        return ClaimRecord(
+            id=row["id"],
+            thread_id=row["thread_id"],
+            holder_handle=row["holder_handle"],
+            holder_display_name=row["holder_display_name"],
+            label=row["label"],
+            source_message_id=row["source_message_id"],
+            status=row["status"],
+            note=row["note"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+        )
