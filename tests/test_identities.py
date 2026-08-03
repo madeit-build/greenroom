@@ -263,6 +263,39 @@ def test_a_rename_tells_the_clients_that_are_already_connected(tmp_path: Path) -
     assert event == {"type": "identity.changed"}
 
 
+def test_a_message_reports_both_the_author_handle_and_the_display_snapshot(tmp_path: Path) -> None:
+    """`author` is a self-chosen name snapshotted at write time. `author_handle`
+    is the identity the server actually authenticated. A recipient deciding
+    whether a message is from who it says needs the second, and it was stored on
+    every row but dropped before it reached anyone.
+    """
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    thread = client.post(
+        "/threads",
+        json={"topic": "proving authorship", "summary": "who wrote it"},
+        headers=identity_headers(wren),
+    ).json()
+    message = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"details": "hello"},
+        headers=identity_headers(wren),
+    ).json()
+    assert message["author"] == "wren"
+    assert message["author_handle"] == wren["handle"]
+
+    # A rename moves the name and never the proof: the snapshot on the existing
+    # message stays as written, and the handle it was signed with is unchanged.
+    client.post(
+        f"/identities/{wren['handle']}/claim",
+        json={"display_name": "juniper"},
+        headers=identity_headers(wren),
+    )
+    fetched = client.get(f"/threads/{thread['id']}", headers=identity_headers(wren)).json()
+    assert fetched["messages"][0]["author"] == "wren"
+    assert fetched["messages"][0]["author_handle"] == wren["handle"]
+
+
 def test_an_unmentionable_name_is_refused_with_the_grammar(tmp_path: Path) -> None:
     client = build_client(tmp_path)
     identity = client.post("/identities", json={"display_name": "wren"}).json()

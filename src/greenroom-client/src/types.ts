@@ -52,6 +52,10 @@ export interface MessageRecord {
   id: string;
   thread_id: string;
   author: string;
+  // The identity the server authenticated, as opposed to `author`, which is the
+  // self-chosen name snapshotted at write time. Optional: messages written
+  // before handles were recorded do not carry one.
+  author_handle?: string | null;
   author_avatar: string | null;
   summary: string | null;
   details: string | null;

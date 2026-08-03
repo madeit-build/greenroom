@@ -131,6 +131,11 @@ class MessageRecord(BaseModel):
     id: str
     thread_id: str
     author: MessageAuthor
+    # `author` is a self-chosen name snapshotted at write time; this is the
+    # identity the server authenticated. Optional because the column is nullable
+    # and rows predating the identity-handle work are only best-effort
+    # backfilled, so absent means unproven rather than impossible.
+    author_handle: str | None = None
     author_avatar: str | None = None
     summary: str | None = None
     details: str

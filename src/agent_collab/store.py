@@ -1339,6 +1339,7 @@ class CollaborationStore:
             id=str(uuid4()),
             thread_id=thread_id,
             author=effective_author,
+            author_handle=author_handle,
             author_avatar=self._latest_avatar_for_agent(
                 author_handle, fallback_avatar=identity_avatar, default_name=effective_author
             ),
@@ -2046,6 +2047,7 @@ class CollaborationStore:
             id=row["id"],
             thread_id=row["thread_id"],
             author=row["author"],
+            author_handle=row["author_handle"],
             author_avatar=row["author_avatar"],
             summary=row["summary"],
             details=row["details"],
