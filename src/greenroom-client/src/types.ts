@@ -112,5 +112,35 @@ export type GreenroomEvent =
   | { type: "thread.changed" }
   | { type: "presence.changed" }
   | { type: "identity.changed" }
+  | { type: "claim.changed" }
   | { type: "host.changed" }
   | { type: "delivery.changed" };
+
+export interface ClaimRecord {
+  id: string;
+  thread_id: string;
+  /** The identity the server authenticated. holder_display_name is a snapshot
+   *  taken at claim time, so a rename moves the name and never the holder. */
+  holder_handle: string;
+  holder_display_name: string;
+  label: string;
+  source_message_id: string | null;
+  status: "claimed" | "done" | "released";
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClaimCreateResponse {
+  claim: ClaimRecord;
+  /** Open claims only, and the reason this endpoint is worth calling: you
+   *  cannot claim without being shown what someone else already holds. */
+  open_claims: ClaimRecord[];
+  /** Exact label matches held by someone else. Never a semantic guess. */
+  conflicts_with: ClaimRecord[];
+}
+
+export interface ClaimListResponse {
+  thread_id: string;
+  claims: ClaimRecord[];
+}

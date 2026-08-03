@@ -11,6 +11,7 @@ import { registerHostDeliveryTools } from "./register-host-delivery-tools.js";
 import { registerInboxTools } from "./register-inbox-tools.js";
 import { registerPresenceTools } from "./register-presence-tools.js";
 import { registerResources } from "./register-resources.js";
+import { registerClaimTools } from "./register-claim-tools.js";
 import { registerThreadTools } from "./register-thread-tools.js";
 import { startDeliveryPollLoop, stopDeliveryPollLoop } from "./delivery-consumer.js";
 import { startHeartbeatLoop, stopHeartbeatLoop } from "./heartbeat.js";
@@ -49,6 +50,7 @@ gateHandlersOnIdentity(server);
 
 registerCoreTools(server);
 registerThreadTools(server);
+registerClaimTools(server);
 registerPresenceTools(server);
 registerInboxTools(server);
 registerHostDeliveryTools(server);
