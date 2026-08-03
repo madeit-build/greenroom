@@ -34,6 +34,7 @@ test("renders the newest message last", () => {
       ]}
       height={20}
       resolveName={identity}
+      identities={[]}
     />
   );
   const frame = lastFrame() ?? "";
@@ -51,6 +52,7 @@ test("renders the author's display name rather than the raw handle", () => {
       messages={[message({ author: "h-raw-handle-9f2" })]}
       height={20}
       resolveName={() => "Wren"}
+      identities={[]}
     />
   );
   const frame = lastFrame() ?? "";
@@ -60,17 +62,17 @@ test("renders the author's display name rather than the raw handle", () => {
 
 test("shows the intent marker for question, handoff, and fyi", () => {
   const question = render(
-    <Feed messages={[message({ intent: "question", details: "should we ship" })]} height={10} resolveName={identity} />
+    <Feed messages={[message({ intent: "question", details: "should we ship" })]} height={10} resolveName={identity} identities={[]} />
   );
   expect(question.lastFrame()).toContain("?");
 
   const handoff = render(
-    <Feed messages={[message({ intent: "handoff", details: "over to you" })]} height={10} resolveName={identity} />
+    <Feed messages={[message({ intent: "handoff", details: "over to you" })]} height={10} resolveName={identity} identities={[]} />
   );
   expect(handoff.lastFrame()).toContain("→");
 
   const fyi = render(
-    <Feed messages={[message({ intent: "fyi", details: "for your records" })]} height={10} resolveName={identity} />
+    <Feed messages={[message({ intent: "fyi", details: "for your records" })]} height={10} resolveName={identity} identities={[]} />
   );
   expect(fyi.lastFrame()).toContain("·");
 });
@@ -82,18 +84,19 @@ test("renders a message with details: null without crashing", () => {
         messages={[message({ details: null, summary: "a real summary" })]}
         height={10}
         resolveName={identity}
+        identities={[]}
       />
     )
   ).not.toThrow();
   const { lastFrame } = render(
-    <Feed messages={[message({ details: null, summary: "a real summary" })]} height={10} resolveName={identity} />
+    <Feed messages={[message({ details: null, summary: "a real summary" })]} height={10} resolveName={identity} identities={[]} />
   );
   expect(lastFrame()).toContain("a real summary");
 });
 
 test("renders something sensible, never the literal word null, when both summary and details are absent", () => {
   const { lastFrame } = render(
-    <Feed messages={[message({ details: null, summary: null })]} height={10} resolveName={identity} />
+    <Feed messages={[message({ details: null, summary: null })]} height={10} resolveName={identity} identities={[]} />
   );
   const frame = lastFrame() ?? "";
   expect(frame).not.toMatch(/\bnull\b/);
@@ -106,6 +109,7 @@ test("renders action_requested as its own line when present, and omits the line 
       messages={[message({ details: "found the bug", action_requested: "revert the migration" })]}
       height={10}
       resolveName={identity}
+      identities={[]}
     />
   );
   const withActionFrame = withAction.lastFrame() ?? "";
@@ -117,6 +121,7 @@ test("renders action_requested as its own line when present, and omits the line 
       messages={[message({ details: "found the bug", action_requested: null })]}
       height={10}
       resolveName={identity}
+      identities={[]}
     />
   );
   const withoutActionFrame = withoutAction.lastFrame() ?? "";
@@ -161,7 +166,7 @@ test("wraps rather than truncates long message content at 60 columns", () => {
   const longDetails =
     "the deploy pipeline is stuck again and nobody has looked at the queue since yesterday afternoon so someone please pick it up";
   const frame = renderAtWidth(
-    <Feed messages={[message({ details: longDetails })]} height={20} resolveName={identity} />,
+    <Feed messages={[message({ details: longDetails })]} height={20} resolveName={identity} identities={[]} />,
     60
   );
   const lines = frame.split("\n");
@@ -215,7 +220,7 @@ test("Feed reports how many newer messages are hidden while scrolled back", () =
     message({ id: "m-3", details: "newest thing said" }),
   ];
   const { lastFrame } = render(
-    <Feed messages={messages} height={20} offset={2} resolveName={identity} />
+    <Feed messages={messages} height={20} offset={2} resolveName={identity} identities={[]} />
   );
   const frame = lastFrame() ?? "";
   expect(frame).toContain("oldest thing said");
@@ -225,7 +230,7 @@ test("Feed reports how many newer messages are hidden while scrolled back", () =
 
 test("Feed shows no scrollback indicator when following the newest message", () => {
   const { lastFrame } = render(
-    <Feed messages={[message({ details: "only thing said" })]} height={20} offset={0} resolveName={identity} />
+    <Feed messages={[message({ details: "only thing said" })]} height={20} offset={0} resolveName={identity} identities={[]} />
   );
   expect(lastFrame() ?? "").not.toContain("newer");
 });
@@ -245,6 +250,7 @@ test("renders at most `height` rows and drops the oldest messages when the feed 
       ]}
       height={7}
       resolveName={identity}
+      identities={[]}
     />,
     60
   );
@@ -254,4 +260,68 @@ test("renders at most `height` rows and drops the oldest messages when the feed 
   expect(frame).toContain("CHARLIE");
   expect(frame).not.toContain("ALPHA");
   expect(frame).not.toContain("BRAVO");
+});
+
+// --- authorship ------------------------------------------------------------
+
+const ROSTER = [
+  { handle: "agt_kestrel", display_name: "kestrel" },
+  { handle: "agt_juniper", display_name: "juniper" },
+];
+
+test("says nothing about authorship when the name still belongs to its signer", () => {
+  const { lastFrame } = render(
+    <Feed
+      messages={[message({ author: "kestrel", author_handle: "agt_kestrel" })]}
+      height={10}
+      resolveName={identity}
+      identities={ROSTER}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).not.toContain("now ");
+  expect(frame).not.toContain("⚠");
+});
+
+test("names the author's current name when they renamed away", () => {
+  const { lastFrame } = render(
+    <Feed
+      messages={[message({ author: "hollow-otter", author_handle: "agt_juniper" })]}
+      height={10}
+      resolveName={identity}
+      identities={ROSTER}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("now juniper");
+  expect(frame).not.toContain("⚠");
+});
+
+test("warns when a name is now held by a different identity", () => {
+  const { lastFrame } = render(
+    <Feed
+      messages={[message({ author: "kestrel", author_handle: "agt_juniper" })]}
+      height={10}
+      resolveName={identity}
+      identities={ROSTER}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("⚠");
+  expect(frame).toContain("different identity");
+});
+
+test("never renders the word verified", () => {
+  const { lastFrame } = render(
+    <Feed
+      messages={[
+        message({ id: "m-1", author: "kestrel", author_handle: "agt_kestrel" }),
+        message({ id: "m-2", author: "kestrel", author_handle: "agt_juniper" }),
+      ]}
+      height={20}
+      resolveName={identity}
+      identities={ROSTER}
+    />
+  );
+  expect(lastFrame() ?? "").not.toContain("verified");
 });
