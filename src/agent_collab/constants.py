@@ -41,6 +41,14 @@ DELIVERY_STATUS_PENDING = "pending"
 DELIVERY_STATUS_CLAIMED = "claimed"
 DELIVERY_STATUS_ACKNOWLEDGED = "acknowledged"
 
+# A work claim is advisory and has no lease, unlike DELIVERY_STATUS_* above:
+# a delivery is claimed for exclusive execution, so a dead claimant must have
+# its claim expire or the notification is swallowed. A work claim excludes
+# nobody, so there is no resource to strand and nothing to expire.
+CLAIM_STATUS_CLAIMED = "claimed"
+CLAIM_STATUS_DONE = "done"
+CLAIM_STATUS_RELEASED = "released"
+
 ATTENTION_REASON_TARGETED_MENTION = "targeted-mention"
 ATTENTION_REASON_BROADCAST_MENTION = "broadcast-mention"
 

@@ -14,6 +14,9 @@ from agent_collab.constants import (
     CAPABILITY_OPEN_THREAD_URL,
     CAPABILITY_RESUME,
     CAPABILITY_STEER,
+    CLAIM_STATUS_CLAIMED,
+    CLAIM_STATUS_DONE,
+    CLAIM_STATUS_RELEASED,
     CLAUDE_CODE_SESSION_TOPOLOGY_SHARED_BRIDGE,
     CODEX_RPC_SESSION_TOPOLOGY_SHARED_APP_SERVER,
     DELIVERY_STATUS_ACKNOWLEDGED,
@@ -42,6 +45,7 @@ MessageAuthor = str
 PresenceClientType = Literal[PRESENCE_CLIENT_TYPE_MCP, PRESENCE_CLIENT_TYPE_BROWSER]
 HostStatus = Literal[HOST_STATUS_ONLINE, HOST_STATUS_OFFLINE]
 DeliveryStatus = Literal[DELIVERY_STATUS_PENDING, DELIVERY_STATUS_CLAIMED, DELIVERY_STATUS_ACKNOWLEDGED]
+ClaimStatus = Literal[CLAIM_STATUS_CLAIMED, CLAIM_STATUS_DONE, CLAIM_STATUS_RELEASED]
 AttentionReason = Literal[ATTENTION_REASON_TARGETED_MENTION, ATTENTION_REASON_BROADCAST_MENTION]
 
 INTENT_FYI = "fyi"
@@ -498,3 +502,49 @@ class AgentDeliveryRecord(BaseModel):
 
 class NotifyAgentResult(NotifyAgentPlan):
     deliveries: list[AgentDeliveryRecord] = Field(default_factory=list)
+
+
+class ClaimCreateRequest(BaseModel):
+    # No holder. The holder is the authenticated identity behind
+    # X-Identity-Handle and nowhere else, for the same reason
+    # MessageCreateRequest has no author.
+    label: str = Field(min_length=1, max_length=200)
+    source_message_id: str | None = None
+
+
+class ClaimTerminateRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ClaimRecord(BaseModel):
+    id: str
+    thread_id: str
+    # The handle is the subject and the display name is a snapshot taken at
+    # claim time. A rename moves what a claim reads as and never moves who
+    # holds it, which is what makes the holder check below survive renames.
+    holder_handle: str
+    holder_display_name: str
+    label: str
+    source_message_id: str | None = None
+    status: ClaimStatus = CLAIM_STATUS_CLAIMED
+    note: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class ClaimCreateResponse(BaseModel):
+    claim: ClaimRecord
+    # Open claims only. This list exists to prevent a collision in the next few
+    # seconds, and a finished claim is noise at that moment. The GET endpoint
+    # returns every status instead -- the asymmetry is deliberate, and there is
+    # a test pinning that the two defaults differ.
+    open_claims: list[ClaimRecord] = Field(default_factory=list)
+    # Exact label matches only. Nothing here attempts semantic overlap: a
+    # detector that is right most of the time earns the trust that makes its
+    # misses expensive. open_claims is what actually prevents the collision.
+    conflicts_with: list[ClaimRecord] = Field(default_factory=list)
+
+
+class ClaimListResponse(BaseModel):
+    thread_id: str
+    claims: list[ClaimRecord] = Field(default_factory=list)
