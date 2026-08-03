@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 
 import type { RoomState } from "../room.js";
+import { availableChords } from "../keymap.js";
 
 export interface HeaderProps {
   state: RoomState;
@@ -33,6 +34,7 @@ const PRESENCE_STATUS_OFFLINE = "offline";
 export function Header({ state, you }: HeaderProps) {
   const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
   const label = statusLabel(state.status);
+  const chords = availableChords(state);
 
   return (
     <Box flexDirection="column" borderStyle="round" paddingX={1}>
@@ -59,6 +61,20 @@ export function Header({ state, you }: HeaderProps) {
           })
         )}
       </Box>
+      {/* Wraps like the roster above rather than truncating: at 60 columns a
+          fixed-width keymap would either clip a chord or force the pane wider. */}
+      {chords.length > 0 ? (
+        <Box flexWrap="wrap">
+          {chords.map((chord) => (
+            <Text key={chord.key} dimColor>
+              {chord.key}
+              {" "}
+              {chord.label}
+              {"  "}
+            </Text>
+          ))}
+        </Box>
+      ) : null}
     </Box>
   );
 }
