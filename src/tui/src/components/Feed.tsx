@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 
 import type { MessageRecord } from "@greenroom/client";
 
+import { authorshipNote, type AuthorshipNote } from "../authorship.js";
 import { intentMarker } from "../intent.js";
 import { clampOffset } from "../scrollback.js";
 
@@ -12,6 +13,12 @@ export interface FeedProps {
   // Omitted or 0 follows the live tail.
   offset?: number;
   resolveName: (handle: string) => string;
+  // The roster itself rather than a resolver: `resolveName` falls back to
+  // returning its input when a handle is unknown, which makes "resolved" and
+  // "not in the roster" indistinguishable. Telling those apart is the whole
+  // job here. Required rather than defaulted, so a caller that forgets it
+  // fails to compile instead of silently losing the warning.
+  identities: ReadonlyArray<{ handle: string; display_name: string }>;
 }
 
 
@@ -74,19 +81,36 @@ export function windowToHeight(messages: MessageRecord[], height: number, offset
   return windowed;
 }
 
+function authorshipText(note: AuthorshipNote): string {
+  if (note.kind === "renamed") return ` · now ${note.currentName}`;
+  return note.currentName
+    ? ` ⚠ different identity — now ${note.currentName}`
+    : " ⚠ different identity";
+}
+
 interface MessageRowProps {
   message: MessageRecord;
   resolveName: (handle: string) => string;
+  identities: ReadonlyArray<{ handle: string; display_name: string }>;
 }
 
-function MessageRow({ message, resolveName }: MessageRowProps) {
+function MessageRow({ message, resolveName, identities }: MessageRowProps) {
   const { caption, body } = bodyFor(message);
   const action = (message.action_requested ?? "").trim();
+  const note = authorshipNote(message.author, message.author_handle, identities);
   return (
     <Box flexDirection="column">
       <Text>
         <Text color={markerColor(message.intent)}>{intentMarker(message.intent)} </Text>
         <Text bold>{resolveName(message.author)}</Text>
+        {note ? (
+          <Text
+            dimColor={note.kind === "renamed"}
+            color={note.kind === "reused" ? "yellow" : undefined}
+          >
+            {authorshipText(note)}
+          </Text>
+        ) : null}
       </Text>
       {caption ? <Text dimColor>{caption}</Text> : null}
       <Text>{body}</Text>
@@ -99,7 +123,7 @@ function MessageRow({ message, resolveName }: MessageRowProps) {
 // so clipping alone would cut off the newest messages instead of the
 // oldest. The clip here is just a backstop for `windowToHeight`
 // under-counting by a line or two, not the thing that decides what's shown.
-export function Feed({ messages, height, offset = 0, resolveName }: FeedProps) {
+export function Feed({ messages, height, offset = 0, resolveName, identities }: FeedProps) {
   const hiddenNewer = clampOffset(offset, messages.length);
   // The indicator costs a row, so it comes out of the window's budget rather
   // than pushing the oldest visible message off the bottom of the pane.
@@ -111,7 +135,12 @@ export function Feed({ messages, height, offset = 0, resolveName }: FeedProps) {
         <Text dimColor>No messages yet.</Text>
       ) : (
         windowed.map((message) => (
-          <MessageRow key={message.id} message={message} resolveName={resolveName} />
+          <MessageRow
+            key={message.id}
+            message={message}
+            resolveName={resolveName}
+            identities={identities}
+          />
         ))
       )}
       {hiddenNewer > 0 ? (

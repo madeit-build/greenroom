@@ -221,6 +221,7 @@ export function RoomView({
               height={feedHeight()}
               offset={state.scrollOffset}
               resolveName={resolveName}
+              identities={state.identities}
             />
             {isDecided && activeThread ? (
               // Composer is unmounted here rather than left up to fail on submit, so nothing

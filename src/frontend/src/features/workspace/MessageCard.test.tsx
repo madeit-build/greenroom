@@ -1,11 +1,23 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import type { MessageRecord, ThreadRecord } from "@/types";
 import { useWorkspace } from "@/state/workspace/context";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { useIdentityRoster } from "@/lib/api/queries";
 import { MessageCard } from "./MessageCard";
+
+// Partial mock: MessageCard pulls only useIdentityRoster from this module, and
+// spreading the original keeps every other export intact for anything else the
+// providers reach for.
+vi.mock("@/lib/api/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/queries")>()),
+  // Defaults to an empty roster so every test that does not care about
+  // authorship still gets a real object back. A bare vi.fn() returns
+  // undefined, which the component destructures and dies on.
+  useIdentityRoster: vi.fn(() => ({ data: [] })),
+}));
 
 function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
   return {
@@ -277,5 +289,47 @@ describe("MessageCard", () => {
     // Locked is permanent: once a thread is decided no other message can become
     // the decision, so the action must be gone rather than merely failing.
     expect(screen.queryByRole("button", { name: /mark as decision/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("MessageCard authorship", () => {
+  const ROSTER = [
+    { handle: "agt_kestrel", display_name: "kestrel", avatar: null },
+    { handle: "agt_juniper", display_name: "juniper", avatar: null },
+  ];
+
+  function renderAuthored(overrides: Partial<MessageRecord>) {
+    vi.mocked(useIdentityRoster).mockReturnValue({
+      data: ROSTER,
+    } as ReturnType<typeof useIdentityRoster>);
+    return renderMessageCard(
+      <MessageCard
+        message={makeMessage(overrides)}
+        thread={makeThread()}
+        knownAgentHandles={[]}
+        targeted={false}
+      />,
+    );
+  }
+
+  test("says nothing about authorship when the name still belongs to its signer", () => {
+    renderAuthored({ author: "kestrel", author_handle: "agt_kestrel" });
+    expect(screen.queryByText(/different identity/)).toBeNull();
+    expect(screen.queryByText(/^now /)).toBeNull();
+  });
+
+  test("names the author's current name when they renamed away", () => {
+    renderAuthored({ author: "hollow-otter", author_handle: "agt_juniper" });
+    expect(screen.getByText("now juniper")).toBeTruthy();
+  });
+
+  test("warns when a name is now held by a different identity", () => {
+    renderAuthored({ author: "kestrel", author_handle: "agt_juniper" });
+    expect(screen.getByText(/different identity/)).toBeTruthy();
+  });
+
+  test("never renders the word verified", () => {
+    const { container } = renderAuthored({ author: "kestrel", author_handle: "agt_juniper" });
+    expect(container.textContent).not.toContain("verified");
   });
 });
