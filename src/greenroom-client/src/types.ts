@@ -99,5 +99,6 @@ export type GreenroomEvent =
   | { type: "presence.updated"; presence: PresenceRecord }
   | { type: "thread.changed" }
   | { type: "presence.changed" }
+  | { type: "identity.changed" }
   | { type: "host.changed" }
   | { type: "delivery.changed" };
