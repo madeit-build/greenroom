@@ -3,6 +3,8 @@ import { Box, Text, useInput } from "ink";
 
 import type { ThreadRecord } from "@greenroom/client";
 
+import { unreadCount } from "../unread.js";
+
 export interface ThreadOverlayProps {
   threads: ThreadRecord[];
   activeThreadId: string | null;
@@ -11,16 +13,21 @@ export interface ThreadOverlayProps {
   onDismiss(): void;
 }
 
-function isUnread(thread: ThreadRecord, activeThreadId: string | null, readCounts: Record<string, number>): boolean {
-  if (thread.id === activeThreadId) return false;
-  return thread.message_count > (readCounts[thread.id] ?? 0);
+function unreadFor(thread: ThreadRecord, activeThreadId: string | null, readCounts: Record<string, number>): number {
+  // The thread on screen is never unread by definition, whatever the counts say.
+  if (thread.id === activeThreadId) return 0;
+  return unreadCount(thread, readCounts);
 }
 
 // Ink has no z-index, so opening this overlay unmounts Feed and Composer
-// instead of layering on top of them. That remount is why plain useState
-// here already resets to the first thread on every open.
+// instead of layering on top of them. That remount is what makes plain useState
+// re-run the initializer below on every open, so the selection starts on the
+// thread you are actually in rather than wherever it was left.
 export function ThreadOverlay({ threads, activeThreadId, readCounts, onPick, onDismiss }: ThreadOverlayProps) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(() => {
+    const activeIndex = threads.findIndex((thread) => thread.id === activeThreadId);
+    return activeIndex === -1 ? 0 : activeIndex;
+  });
   const boundedIndex = threads.length === 0 ? 0 : Math.min(selectedIndex, threads.length - 1);
 
   useInput((_input, key) => {
@@ -52,13 +59,15 @@ export function ThreadOverlay({ threads, activeThreadId, readCounts, onPick, onD
       ) : (
         threads.map((thread, index) => {
           const focused = index === boundedIndex;
-          const unread = isUnread(thread, activeThreadId, readCounts);
+          const unread = unreadFor(thread, activeThreadId, readCounts);
           return (
             <Box key={thread.id}>
               <Text color={focused ? "cyan" : undefined}>{focused ? "> " : "  "}</Text>
               <Text>{thread.status === "resolved" ? "✔ " : "○ "}</Text>
-              <Text color={unread ? "green" : undefined} bold={unread || focused}>
-                {unread ? "● " : "  "}
+              <Text color={unread > 0 ? "green" : undefined} bold={unread > 0 || focused}>
+                {/* The count, not just a dot: "something happened" does not tell you
+                    whether it is worth switching to, and "● 14" does. */}
+                {unread > 0 ? `● ${unread} ` : "  "}
                 {thread.topic}
               </Text>
               {thread.id === activeThreadId ? <Text dimColor> (current)</Text> : null}

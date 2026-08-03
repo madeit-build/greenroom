@@ -1046,3 +1046,98 @@ function scrollableState2() {
     ),
   });
 }
+
+// --- jump to next unread --------------------------------------------------
+
+const CTRL_U = "\x15";
+
+test("Ctrl-U jumps to the next thread carrying unread messages", async () => {
+  const onPickThread = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [
+          thread({ id: "t-1", topic: "the one I am reading", message_count: 3 }),
+          thread({ id: "t-2", topic: "quiet one", message_count: 2 }),
+          thread({ id: "t-3", topic: "someone needs me", message_count: 6 }),
+        ],
+        readCounts: { "t-1": 3, "t-2": 2 },
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onPickThread={onPickThread}
+    />
+  );
+  await press(stdin, CTRL_U);
+  expect(onPickThread).toHaveBeenCalledWith("t-3");
+});
+
+test("Ctrl-U does nothing when every other thread is already read", async () => {
+  const onPickThread = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [
+          thread({ id: "t-1", topic: "the one I am reading", message_count: 3 }),
+          thread({ id: "t-2", topic: "quiet one", message_count: 2 }),
+        ],
+        readCounts: { "t-1": 3, "t-2": 2 },
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onPickThread={onPickThread}
+    />
+  );
+  await press(stdin, CTRL_U);
+  expect(onPickThread).not.toHaveBeenCalled();
+});
+
+test("Ctrl-U is ignored while a modal is open", async () => {
+  const onPickThread = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        modal: "threadPicker",
+        activeThreadId: "t-1",
+        threads: [
+          thread({ id: "t-1", topic: "the one I am reading", message_count: 3 }),
+          thread({ id: "t-2", topic: "someone needs me", message_count: 6 }),
+        ],
+        readCounts: { "t-1": 3 },
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onPickThread={onPickThread}
+    />
+  );
+  await press(stdin, CTRL_U);
+  expect(onPickThread).not.toHaveBeenCalled();
+});
+
+// With nothing open, Ctrl-U is the fastest path into whatever is waiting, so it has
+// to work from the thread-list state too rather than only from inside a thread.
+test("Ctrl-U opens the first unread thread when nothing is open yet", async () => {
+  const onPickThread = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({
+        activeThreadId: null,
+        threads: [
+          thread({ id: "t-1", topic: "quiet one", message_count: 0 }),
+          thread({ id: "t-2", topic: "someone needs me", message_count: 4 }),
+        ],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onPickThread={onPickThread}
+    />
+  );
+  await press(stdin, CTRL_U);
+  expect(onPickThread).toHaveBeenCalledWith("t-2");
+});
