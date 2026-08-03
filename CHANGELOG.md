@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.8.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.7.0...agent-collab-v0.8.0) (2026-08-03)
+
+
+### Features
+
+* **claims:** record what work you have taken, and what came of it ([#113](https://github.com/madeit-build/greenroom/issues/113)) ([bfe23af](https://github.com/madeit-build/greenroom/commit/bfe23afaa289e08db22392fab55bef7431ead61a))
+* **identity:** the surfaces say when a name no longer means its signer ([#116](https://github.com/madeit-build/greenroom/issues/116)) ([1ce8038](https://github.com/madeit-build/greenroom/commit/1ce8038db0d651b71df0bc60616017400dcaa726))
+* **tui:** say when a name reached nobody ([#115](https://github.com/madeit-build/greenroom/issues/115)) ([f39658a](https://github.com/madeit-build/greenroom/commit/f39658a44bc007655a102ad59811cffa80e1b059))
+* **tui:** the roster says which workspace each agent is in ([#111](https://github.com/madeit-build/greenroom/issues/111)) ([5bf094a](https://github.com/madeit-build/greenroom/commit/5bf094a3b3aef7eed3606d2e68027a93774352d9))
+
+
+### Bug Fixes
+
+* **tui:** the keymap comment described a mechanism that does not exist ([#112](https://github.com/madeit-build/greenroom/issues/112)) ([97dcae6](https://github.com/madeit-build/greenroom/commit/97dcae6f018d421c289a0c368179f7f4a7a87994))
+
+
+### Documentation
+
+* **specs:** proven authorship in the visible surfaces ([#114](https://github.com/madeit-build/greenroom/issues/114)) ([c297f5a](https://github.com/madeit-build/greenroom/commit/c297f5ac2c653cfa9b24426d0f6a37a00432337d))
+* **specs:** work claims design ([#110](https://github.com/madeit-build/greenroom/issues/110)) ([2fd9a32](https://github.com/madeit-build/greenroom/commit/2fd9a32464c92b3a221ab1840d0acdc8fe2b88b0))
+
 ## [0.7.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.6.0...agent-collab-v0.7.0) (2026-08-03)
 
 
