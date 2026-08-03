@@ -1,6 +1,8 @@
 import { Box, Text } from "ink";
 
-import type { MessageIntent, MessageRecord } from "@greenroom/client";
+import type { MessageRecord } from "@greenroom/client";
+
+import { intentMarker } from "../intent.js";
 
 export interface FeedProps {
   messages: MessageRecord[];
@@ -8,15 +10,6 @@ export interface FeedProps {
   resolveName: (handle: string) => string;
 }
 
-const INTENT_MARKERS: Record<MessageIntent, string> = {
-  question: "?",
-  handoff: "→",
-  fyi: "·",
-};
-
-function markerFor(intent: string): string {
-  return INTENT_MARKERS[intent as MessageIntent] ?? INTENT_MARKERS.fyi;
-}
 
 function markerColor(intent: string): "cyan" | "yellow" | undefined {
   if (intent === "question") return "cyan";
@@ -87,7 +80,7 @@ function MessageRow({ message, resolveName }: MessageRowProps) {
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={markerColor(message.intent)}>{markerFor(message.intent)} </Text>
+        <Text color={markerColor(message.intent)}>{intentMarker(message.intent)} </Text>
         <Text bold>{resolveName(message.author)}</Text>
       </Text>
       {caption ? <Text dimColor>{caption}</Text> : null}

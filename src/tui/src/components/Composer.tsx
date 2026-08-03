@@ -3,6 +3,8 @@ import { Box, Text, useInput } from "ink";
 
 import type { MessageIntent } from "@greenroom/client";
 
+import { intentMarker, nextIntent } from "../intent.js";
+
 export interface ComposerField {
   key: string;
   label: string;
@@ -19,22 +21,12 @@ export interface ComposerProps {
   onCancel(): void;
 }
 
-const INTENT_ORDER: MessageIntent[] = ["fyi", "question", "handoff"];
-const INTENT_MARKERS: Record<MessageIntent, string> = {
-  fyi: "·",
-  question: "?",
-  handoff: "→",
-};
 const INTENT_COLORS: Record<MessageIntent, "cyan" | "yellow" | undefined> = {
   fyi: undefined,
   question: "cyan",
   handoff: "yellow",
 };
 
-function nextIntent(intent: MessageIntent): MessageIntent {
-  const index = INTENT_ORDER.indexOf(intent);
-  return INTENT_ORDER[(index + 1) % INTENT_ORDER.length];
-}
 
 function emptyValues(fields: ComposerField[]): Record<string, string> {
   return Object.fromEntries(fields.map((field) => [field.key, ""]));
@@ -135,7 +127,7 @@ export function Composer({ fields, intent: initialIntent, busy, error, onSubmit,
         <Text>
           {"intent: "}
           <Text color={INTENT_COLORS[intent]}>
-            {INTENT_MARKERS[intent]} {intent}
+            {intentMarker(intent)} {intent}
           </Text>
         </Text>
         {busy ? (
