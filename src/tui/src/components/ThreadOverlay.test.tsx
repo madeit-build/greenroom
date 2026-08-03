@@ -230,3 +230,53 @@ test("stays within 60 columns even with a long topic", () => {
   expect(frame).toContain("pipeline");
   expect(frame).toContain("afternoon");
 });
+
+// --- opening position and unread detail -----------------------------------
+
+function lineWith(frame: string, needle: string): string {
+  return frame.split("\n").find((line) => line.includes(needle)) ?? "";
+}
+
+// Opening the picker from inside a thread and landing on some unrelated thread at
+// the top of the list means every switch starts by navigating back to where you
+// already were.
+test("opens with the active thread selected rather than the first", () => {
+  const threads = [
+    thread({ id: "t-1", topic: "first thread" }),
+    thread({ id: "t-2", topic: "second thread" }),
+    thread({ id: "t-3", topic: "third thread" }),
+  ];
+  const { lastFrame } = render(
+    <ThreadOverlay threads={threads} {...baseProps()} activeThreadId="t-3" />
+  );
+  const frame = lastFrame() ?? "";
+  expect(lineWith(frame, "third thread")).toContain(">");
+  expect(lineWith(frame, "first thread")).not.toContain(">");
+});
+
+test("still selects the first thread when none is active", () => {
+  const threads = [
+    thread({ id: "t-1", topic: "first thread" }),
+    thread({ id: "t-2", topic: "second thread" }),
+  ];
+  const { lastFrame } = render(<ThreadOverlay threads={threads} {...baseProps()} />);
+  const frame = lastFrame() ?? "";
+  expect(lineWith(frame, "first thread")).toContain(">");
+});
+
+// A dot says "something happened". A count says whether it is worth switching to.
+test("shows how many messages are unread, not just that some are", () => {
+  const threads = [thread({ id: "t-1", topic: "busy thread", message_count: 7 })];
+  const { lastFrame } = render(
+    <ThreadOverlay threads={threads} {...baseProps()} readCounts={{ "t-1": 2 }} />
+  );
+  expect(lastFrame() ?? "").toContain("5");
+});
+
+test("shows no unread count for a thread that is fully read", () => {
+  const threads = [thread({ id: "t-1", topic: "quiet thread", message_count: 4 })];
+  const { lastFrame } = render(
+    <ThreadOverlay threads={threads} {...baseProps()} readCounts={{ "t-1": 4 }} />
+  );
+  expect(lineWith(lastFrame() ?? "", "quiet thread")).not.toMatch(/●/);
+});

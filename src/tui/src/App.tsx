@@ -8,6 +8,7 @@ import { Composer, type ComposerField } from "./components/Composer.js";
 import { ThreadOverlay } from "./components/ThreadOverlay.js";
 import { ConfirmDecision } from "./components/ConfirmDecision.js";
 import { createRoom, type RoomDeps, type RoomState } from "./room.js";
+import { nextUnreadThreadId } from "./unread.js";
 
 export interface AppProps {
   deps: RoomDeps;
@@ -112,6 +113,15 @@ export function RoomView({
     }
     if (key.ctrl && input === "n" && state.modal === "none" && !state.pending) {
       onOpenNewThread();
+      return;
+    }
+
+    // Deliberately not gated on state.activeThreadId, unlike the scroll keys
+    // below: with nothing open this is the fastest path into whatever is
+    // waiting, which is exactly when you most want it.
+    if (key.ctrl && input === "u" && state.modal === "none") {
+      const target = nextUnreadThreadId(state.threads, state.activeThreadId, state.readCounts);
+      if (target) onPickThread(target);
       return;
     }
 
