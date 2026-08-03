@@ -89,8 +89,10 @@ export function Header({ state, you }: HeaderProps) {
           })
         )}
       </Box>
-      {/* Wraps like the roster above rather than truncating: at 60 columns a
-          fixed-width keymap would either clip a chord or force the pane wider. */}
+      {/* flexWrap keeps the trailing separator between chords. Without it Ink
+          still wraps and still keeps each label intact, but the gaps collapse and
+          the row renders as "^K threads^N new^U unread". Not a width guard: Ink
+          holds the pane to its columns either way. */}
       {chords.length > 0 ? (
         <Box flexWrap="wrap">
           {chords.map((chord) => (

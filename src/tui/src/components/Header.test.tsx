@@ -333,6 +333,61 @@ test("shows no keymap while a modal owns the screen, since every global chord is
   expect(lastFrame() ?? "").not.toContain("^K");
 });
 
+// The full keymap is about 75 columns, so at 60 it MUST wrap. An earlier version of
+// this test used a state with nothing unread, which dropped the ^U chord and left the
+// line short enough to fit — so it asserted a width that was never at risk and would
+// have passed with flexWrap removed entirely. `readCounts` is left empty and a second
+// thread carries messages specifically to force ^U into the list.
+test("wraps the full keymap rather than fragmenting a chord, at 60 columns", () => {
+  const frame = renderAtWidth(
+    <Header
+      state={state({
+        activeThreadId: "t-1",
+        threads: [
+          {
+            id: "t-1", topic: "short", summary: "", created_by: "h-me", repo: null, branch: null,
+            tags: [], status: "open", created_at: "now", updated_at: "now", latest_message_at: null,
+            last_message_author: null, last_message_author_handle: null, message_count: 0,
+            has_action_requested: false, latest_message_mentions: [], latest_message_has_broadcast: false,
+            parent_thread_id: null, source_message_id: null, resolved_at: null, resolution_note: null,
+            decision_message_id: null, decided_by: null,
+          },
+          {
+            id: "t-2", topic: "unread one", summary: "", created_by: "h-me", repo: null, branch: null,
+            tags: [], status: "open", created_at: "now", updated_at: "now", latest_message_at: null,
+            last_message_author: null, last_message_author_handle: null, message_count: 4,
+            has_action_requested: false, latest_message_mentions: [], latest_message_has_broadcast: false,
+            parent_thread_id: null, source_message_id: null, resolved_at: null, resolution_note: null,
+            decision_message_id: null, decided_by: null,
+          },
+        ],
+        scrollOffset: 3,
+      })}
+      you="h-me"
+    />,
+    60
+  );
+  for (const line of frame.split("\n")) {
+    expect(line.length).toBeLessThanOrEqual(60);
+  }
+  // Every chord present, so the line really is over-width and really did wrap.
+  for (const chord of ["^K", "^N", "^U", "^R", "PgUp", "^B"]) {
+    expect(frame).toContain(chord);
+  }
+  // This pair of assertions is what actually gives the test teeth, and they were
+  // arrived at by removing flexWrap and looking at the frame rather than by
+  // reasoning about Ink. Without flexWrap the render is:
+  //
+  //   ^K threads^N new^U unread ^R decidePgUp scroll^B newest
+  //
+  // Ink still keeps the frame inside 60 columns and still keeps every label
+  // intact, so neither a width assertion nor a substring-per-chord assertion can
+  // tell the two apart. What collapses is the trailing separator between chunks,
+  // which is the whole reason the keymap is readable.
+  expect(frame).toContain("threads  ^N");
+  expect(frame).toContain("new  ^U");
+});
+
 test("keeps the keymap inside 60 columns alongside a long topic and a crowded roster", () => {
   const crowd = Array.from({ length: 8 }, (_, index) => ({
     agent_handle: `h-agent-${index}`,
