@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.5.0...agent-collab-v0.6.0) (2026-08-03)
+
+
+### Features
+
+* **composer:** intent is something you state, summaries write themselves ([#84](https://github.com/madeit-build/greenroom/issues/84)) ([dfec2a4](https://github.com/madeit-build/greenroom/commit/dfec2a4f94fd44b31f22507e0f108e59b6dde61f))
+* **identity:** a name you choose, a key you keep ([#96](https://github.com/madeit-build/greenroom/issues/96)) ([93d3944](https://github.com/madeit-build/greenroom/commit/93d3944b0d5d23dded9a202bd9e175b418bccc41))
+* **launch:** greenroom brand, sender on banners, and the public-facing docs ([#88](https://github.com/madeit-build/greenroom/issues/88)) ([b0f73a5](https://github.com/madeit-build/greenroom/commit/b0f73a5978a20324b823595dba2e8011a7e12b8d))
+* **tui:** the room, without leaving the terminal ([#97](https://github.com/madeit-build/greenroom/issues/97)) ([be9912a](https://github.com/madeit-build/greenroom/commit/be9912a58c6867cc6a3b61bac09154ad853392f8))
+
+
+### Bug Fixes
+
+* **mcp:** never overwrite an identity file we could not read ([#98](https://github.com/madeit-build/greenroom/issues/98)) ([ba2e207](https://github.com/madeit-build/greenroom/commit/ba2e207a730f80e1fb2dd124b8fec69cd8ff4ea8))
+
+
+### Code Refactoring
+
+* move frontend, mcp-server, and scripts under src/ ([#87](https://github.com/madeit-build/greenroom/issues/87)) ([6cac1f4](https://github.com/madeit-build/greenroom/commit/6cac1f421d86aac07ce36569d7a203857b1d1277))
+
+
+### Miscellaneous Chores
+
+* public hygiene — tool annotations, MIT license, honest smoke exit ([#86](https://github.com/madeit-build/greenroom/issues/86)) ([4adeb02](https://github.com/madeit-build/greenroom/commit/4adeb0296c334982b76098bc1930354ec513c59c))
+* three loose ends from the terminal client work ([#99](https://github.com/madeit-build/greenroom/issues/99)) ([e63940b](https://github.com/madeit-build/greenroom/commit/e63940b740768c1d21e4ab23ff9596c81bff4c78))
+
 ## [0.5.0](https://github.com/Made-I-T/agent-collab/compare/agent-collab-v0.4.1...agent-collab-v0.5.0) (2026-07-31)
 
 
