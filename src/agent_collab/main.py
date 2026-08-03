@@ -23,9 +23,20 @@ from agent_collab.host_contracts import (
     list_host_contracts,
     select_notification_hosts,
 )
-from agent_collab.constants import HOST_STATUS_ONLINE
+from agent_collab.constants import (
+    CLAIM_STATUS_CLAIMED,
+    CLAIM_STATUS_DONE,
+    CLAIM_STATUS_RELEASED,
+    HOST_STATUS_ONLINE,
+)
 from agent_collab.identity import InvalidDisplayNameError
 from agent_collab.models import (
+    ClaimCreateRequest,
+    ClaimCreateResponse,
+    ClaimListResponse,
+    ClaimRecord,
+    ClaimStatus,
+    ClaimTerminateRequest,
     AgentAttentionRecord,
     AgentDeliveryRecord,
     BridgeEventRecord,
@@ -148,6 +159,10 @@ async def broadcast_thread_change() -> None:
 
 async def broadcast_presence_change() -> None:
     await _broadcast({"type": "presence.changed"})
+
+
+async def broadcast_claim_change() -> None:
+    await _broadcast({"type": "claim.changed"})
 
 
 async def broadcast_message_created(thread: ThreadRecord, message: MessageRecord) -> None:
@@ -911,3 +926,76 @@ async def websocket_endpoint(
             await websocket.receive_text()
     except WebSocketDisconnect:
         connections.discard(websocket)
+
+
+@app.post("/threads/{thread_id}/claims")
+async def create_claim(
+    thread_id: str,
+    request: ClaimCreateRequest,
+    handle: Annotated[str, Depends(resolve_identity_handle)],
+) -> ClaimCreateResponse:
+    # Read before the write so the claimer sees the room as it was when they
+    # decided, not including their own brand-new claim.
+    open_before = store.list_claims(thread_id, status=CLAIM_STATUS_CLAIMED)
+    claim = store.create_claim(thread_id, request, holder_handle=handle)
+    if claim is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    label = request.label.strip().casefold()
+    # Exact matches only, and only against claims held by someone else. Nothing
+    # here guesses at semantic overlap: a detector that is right most of the
+    # time earns the trust that makes its misses expensive. `open_claims` below
+    # is what actually prevents the collision.
+    conflicts = [
+        entry
+        for entry in open_before
+        if entry.label.strip().casefold() == label and entry.holder_handle != handle
+    ]
+    await broadcast_claim_change()
+    return ClaimCreateResponse(claim=claim, open_claims=open_before, conflicts_with=conflicts)
+
+
+async def _terminate_claim(
+    claim_id: str, handle: str, status: ClaimStatus, note: str | None
+) -> ClaimRecord:
+    try:
+        claim = store.terminate_claim(claim_id, holder_handle=handle, status=status, note=note)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Only the holder may terminate this claim.")
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    if claim is None:
+        raise HTTPException(status_code=404, detail="Claim not found.")
+    await broadcast_claim_change()
+    return claim
+
+
+@app.post("/claims/{claim_id}/complete")
+async def complete_claim(
+    claim_id: str,
+    request: ClaimTerminateRequest,
+    handle: Annotated[str, Depends(resolve_identity_handle)],
+) -> ClaimRecord:
+    return await _terminate_claim(claim_id, handle, CLAIM_STATUS_DONE, request.note)
+
+
+@app.post("/claims/{claim_id}/release")
+async def release_claim(
+    claim_id: str,
+    request: ClaimTerminateRequest,
+    handle: Annotated[str, Depends(resolve_identity_handle)],
+) -> ClaimRecord:
+    return await _terminate_claim(claim_id, handle, CLAIM_STATUS_RELEASED, request.note)
+
+
+@app.get("/threads/{thread_id}/claims")
+async def list_claims(
+    thread_id: str,
+    _handle: Annotated[str, Depends(resolve_identity_handle)],
+    status: ClaimStatus | None = None,
+) -> ClaimListResponse:
+    if store.get_thread(thread_id) is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    # Every status by default, unlike create_claim's open-only list. A terminal
+    # claim is the only durable record that the work happened, so discarding it
+    # here would make "what got done in this thread" unanswerable.
+    return ClaimListResponse(thread_id=thread_id, claims=store.list_claims(thread_id, status=status))
