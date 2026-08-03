@@ -13,6 +13,14 @@ import {
 // unrelated server-enforced limit on the cursor catch-up endpoint.
 export const MAX_FEED_MESSAGES = 200;
 
+// Presence is the one read with no push path back to a resting state. The
+// server decides online/offline at read time against a TTL that defaults to 45
+// seconds, and presence.updated only fires on a heartbeat, which always means
+// online. An agent that stops heartbeating sends nothing, so a refetch is the
+// only way to observe it leaving. Kept well under the TTL so a departure shows
+// up within roughly one interval of the server agreeing it happened.
+export const PRESENCE_REFRESH_INTERVAL_MS = 15_000;
+
 // Trimmed to what the header renders, not the full IdentityRecord, which
 // carries fields no roster dot needs.
 export interface RosterEntry {
@@ -541,6 +549,11 @@ export function createRoom(deps: RoomDeps): Room {
   void loadThreads();
   void loadIdentities();
 
+  const presenceTimer = setInterval(() => void loadPresence(), PRESENCE_REFRESH_INTERVAL_MS);
+  // Ink owns the process lifetime; an outstanding interval would otherwise keep
+  // Node alive after the UI is gone.
+  presenceTimer.unref?.();
+
   return {
     subscribe(fn) {
       subscribers.add(fn);
@@ -583,6 +596,7 @@ export function createRoom(deps: RoomDeps): Room {
     decideWithLatest,
     close() {
       closed = true;
+      clearInterval(presenceTimer);
       socketHandle.close();
     },
   };

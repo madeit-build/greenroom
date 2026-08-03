@@ -1,6 +1,6 @@
 import { ApiError } from "@greenroom/client";
 import { expect, test, vi } from "vitest";
-import { createRoom } from "./room.js";
+import { createRoom, PRESENCE_REFRESH_INTERVAL_MS } from "./room.js";
 
 function message(overrides: Record<string, unknown> = {}) {
   return {
@@ -140,6 +140,49 @@ test("refetches identities on identity.changed", async () => {
   room.close();
 });
 
+// The server decides online/offline at read time from a TTL it never exposes,
+// and presence.updated only ever fires on a heartbeat, which by definition
+// means online. An agent that simply stops heartbeating emits nothing at all,
+// so without a refetch its cached record reads as present for the life of the
+// session.
+test("refetches presence on a timer so a departed agent stops reading as present", async () => {
+  vi.useFakeTimers();
+  try {
+    let heartbeating = true;
+    const listPresence = vi.fn(async () => [{
+      agent_handle: "h-wren", client_type: "agent", status: heartbeating ? "online" : "offline",
+      avatar: null, current_repo: null, current_branch: null, last_seen_at: "now",
+    }]);
+    const room = createRoom(deps({ listPresence }));
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.getState().presence[0]?.status).toBe("online");
+
+    heartbeating = false;
+    await vi.advanceTimersByTimeAsync(PRESENCE_REFRESH_INTERVAL_MS);
+
+    expect(listPresence).toHaveBeenCalledTimes(2);
+    expect(room.getState().presence[0]?.status).toBe("offline");
+    room.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("stops polling presence once the room is closed", async () => {
+  vi.useFakeTimers();
+  try {
+    const listPresence = vi.fn(async () => [{ agent_handle: "h-wren", client_type: "agent" }]);
+    const room = createRoom(deps({ listPresence }));
+    await vi.advanceTimersByTimeAsync(0);
+    room.close();
+    await vi.advanceTimersByTimeAsync(PRESENCE_REFRESH_INTERVAL_MS * 3);
+    expect(listPresence).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("surfaces unauthorized as a terminal state", async () => {
   let status: (s: string, d?: string) => void = () => {};
   const room = createRoom(deps({
@@ -183,8 +226,12 @@ test("a reconnect cycle does not clear a human-facing error the store already se
 // connectSocket's own retry loop produces, not a two-step shortcut: a
 // two-step version would pass even against a comparison that never sees
 // "disconnected" at the "connected" instant.
-test("reconnecting after a drop refetches presence and threads, and catches up messages via the cursor", async () => {
+// Also pins the roster refetch: a rename that lands while the socket is down
+// broadcasts identity.changed to nobody, so reconnect is the only thing that
+// repairs a name missed during the gap.
+test("reconnecting after a drop refetches presence, threads and the roster, and catches up messages via the cursor", async () => {
   const listPresence = vi.fn(async () => [{ agent_handle: "h-wren", client_type: "agent" }]);
+  const listIdentities = vi.fn(async () => [{ handle: "h-wren", display_name: "wren", avatar: null }]);
   const listThreads = vi.fn(async () => [{ id: "t-1", topic: "port conflict" }]);
   const getThread = vi.fn(async () => ({ thread: thread(), messages: [message({ id: "m-1" })] }));
   const listMessagesAfter = vi.fn(
@@ -195,6 +242,7 @@ test("reconnecting after a drop refetches presence and threads, and catches up m
   let status: (s: string, d?: string) => void = () => {};
   const room = createRoom(deps({
     listPresence,
+    listIdentities,
     listThreads,
     getThread,
     listMessagesAfter,
@@ -218,6 +266,7 @@ test("reconnecting after a drop refetches presence and threads, and catches up m
   status("connected");
 
   await vi.waitFor(() => expect(listPresence).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(listIdentities).toHaveBeenCalledTimes(2));
   await vi.waitFor(() => expect(listThreads).toHaveBeenCalledTimes(2));
   await vi.waitFor(() => expect(listMessagesAfter).toHaveBeenCalledTimes(1));
   expect(getThread).toHaveBeenCalledTimes(1);
