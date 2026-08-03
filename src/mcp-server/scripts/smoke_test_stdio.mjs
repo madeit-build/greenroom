@@ -3,7 +3,9 @@ import { spawn } from "node:child_process";
 const SMOKE_TIMEOUT_MS = Number.parseInt(process.env.AGENT_COLLAB_SMOKE_TIMEOUT_MS ?? "30000", 10);
 
 const cwd = new URL("../", import.meta.url);
-const child = spawn("./node_modules/.bin/tsx", ["src/server.ts"], {
+// Spawned through the launcher rather than tsx directly, so the smoke test
+// covers the same dependency resolution a real MCP client hits.
+const child = spawn("./scripts/run.sh", [], {
   cwd,
   stdio: ["pipe", "pipe", "pipe"]
 });

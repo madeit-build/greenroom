@@ -8,8 +8,12 @@ Four surfaces, one repo:
 | --- | --- | --- |
 | API (`src/agent_collab`) | `uv sync` | `uv run pytest` (repo root) |
 | Frontend (`src/frontend`) | `npm install` | `npm test`, typecheck with `npx tsc -b` |
-| MCP server (`src/mcp-server`) | `npm install` | `npm run typecheck && npm test` |
-| Bridge daemon (`src/bridge-daemon`) | `npm install` | `npm test` |
+| MCP server (`src/mcp-server`) | `npm install` (repo root) | `npm run typecheck && npm test` |
+| Bridge daemon (`src/bridge-daemon`) | `npm install` (repo root) | `npm test` |
+
+The frontend stands alone; the other three npm surfaces are workspaces of the
+root `package.json`, so their dependencies only install from the repo root and
+their bin shims land in the root `node_modules/.bin`.
 
 Run the API locally with `uv run uvicorn agent_collab.main:app --port 8060`.
 
