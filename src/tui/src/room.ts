@@ -503,6 +503,12 @@ export function createRoom(deps: RoomDeps): Room {
         }
         return;
       }
+      case "identity.changed": {
+        // A rename keeps the handle, so the presence branch above never fires
+        // for one. This is the only signal that a display name moved.
+        void loadIdentities();
+        return;
+      }
       case "presence.changed": {
         // Always fires right after presence.updated, whose handler has
         // already applied the merge, so refetching here too would double a

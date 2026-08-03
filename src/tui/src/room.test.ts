@@ -123,6 +123,23 @@ test("refetches threads on thread.changed", async () => {
   room.close();
 });
 
+// The presence path deliberately only refetches the roster for a handle it
+// cannot already resolve, and a rename keeps the handle. So a renamed agent who
+// is already known never triggers that branch, and this event is the only thing
+// that tells an open session a display name moved.
+test("refetches identities on identity.changed", async () => {
+  const listIdentities = vi.fn(async () => [{ handle: "h-wren", display_name: "wren", avatar: null }]);
+  let emit: (event: unknown) => void = () => {};
+  const room = createRoom(deps({
+    listIdentities,
+    connect: (_o: unknown, h: { onEvent: (e: unknown) => void }) => { emit = h.onEvent; return { close: () => {} }; },
+  }));
+  await vi.waitFor(() => expect(listIdentities).toHaveBeenCalledTimes(1));
+  emit({ type: "identity.changed" });
+  await vi.waitFor(() => expect(listIdentities).toHaveBeenCalledTimes(2));
+  room.close();
+});
+
 test("surfaces unauthorized as a terminal state", async () => {
   let status: (s: string, d?: string) => void = () => {};
   const room = createRoom(deps({
