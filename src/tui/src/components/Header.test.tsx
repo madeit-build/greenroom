@@ -205,3 +205,66 @@ test("stays within 60 columns even with a long topic and a crowded roster", () =
     expect(frame).toContain(identity.display_name);
   }
 });
+
+// --- keymap ---------------------------------------------------------------
+
+test("advertises the global chords, which are otherwise discoverable only by reading the source", () => {
+  const { lastFrame } = render(<Header state={state()} you="h-me" />);
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("^K");
+  expect(frame).toContain("threads");
+  expect(frame).toContain("^N");
+});
+
+test("omits chords that would do nothing in the current state", () => {
+  const { lastFrame } = render(<Header state={state()} you="h-me" />);
+  const frame = lastFrame() ?? "";
+  // No thread open, so neither deciding nor scrolling is available.
+  expect(frame).not.toContain("^R");
+  expect(frame).not.toContain("PgUp");
+});
+
+test("shows no keymap while a modal owns the screen, since every global chord is gated off", () => {
+  const { lastFrame } = render(
+    <Header state={state({ modal: "threadPicker" })} you="h-me" />
+  );
+  expect(lastFrame() ?? "").not.toContain("^K");
+});
+
+test("keeps the keymap inside 60 columns alongside a long topic and a crowded roster", () => {
+  const crowd = Array.from({ length: 8 }, (_, index) => ({
+    agent_handle: `h-agent-${index}`,
+    client_type: "agent",
+    status: "active",
+    avatar: null,
+    current_repo: null,
+    current_branch: null,
+    last_seen_at: "now",
+  }));
+  const frame = renderAtWidth(
+    <Header
+      state={state({
+        activeThreadId: "t-1",
+        threads: [{
+          id: "t-1",
+          topic: "the deploy pipeline is stuck again and nobody has looked at it",
+          summary: "", created_by: "h-me", repo: null, branch: null,
+          tags: [], status: "open", created_at: "now", updated_at: "now", latest_message_at: null,
+          last_message_author: null, last_message_author_handle: null, message_count: 0,
+          has_action_requested: false, latest_message_mentions: [], latest_message_has_broadcast: false,
+          parent_thread_id: null, source_message_id: null, resolved_at: null, resolution_note: null,
+          decision_message_id: null, decided_by: null,
+        }],
+        presence: crowd,
+      })}
+      you="h-me"
+    />,
+    60
+  );
+  for (const line of frame.split("\n")) {
+    expect(line.length).toBeLessThanOrEqual(60);
+  }
+  // Present, not merely fitting: a keymap that wrapped itself out of existence
+  // would pass a width assertion trivially.
+  expect(frame).toContain("^K");
+});
