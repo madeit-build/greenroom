@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import type { MessageRecord, NewThreadForm, ThreadRecord } from "@/types";
+import { authorshipNote } from "@/lib/authorship";
 import { defaultAvatarForAgent } from "@/lib/format";
+import { useIdentityRoster } from "@/lib/api/queries";
 import { useDecideThread } from "@/lib/api/mutations";
 import { renderMarkdown } from "@/lib/markdown";
 import { useWorkspace } from "@/state/workspace/context";
@@ -46,6 +48,10 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
   const decideThread = useDecideThread(thread.id);
   const isDecision = thread.decision_message_id === message.id;
   const threadDecided = Boolean(thread.decision_message_id);
+  const { data: identityRoster } = useIdentityRoster();
+  // Null on the ordinary case, which is almost every message. Nothing renders
+  // unless the display name and the identity that signed it have come apart.
+  const authorship = authorshipNote(message.author, message.author_handle, identityRoster ?? []);
 
   function handleSplitThread(): void {
     dispatch({
@@ -72,6 +78,20 @@ export function MessageCard({ message, thread, knownAgentHandles, targeted }: Me
             <Avatar label={message.author_avatar || defaultAvatarForAgent(message.author)} className="h-8 w-8 text-xs" />
             <div>
               <p className="font-semibold">{message.author}</p>
+              {authorship ? (
+                <p
+                  className={cn(
+                    "text-xs",
+                    authorship.kind === "reused" ? "text-destructive" : "text-muted-foreground",
+                  )}
+                >
+                  {authorship.kind === "renamed"
+                    ? `now ${authorship.currentName}`
+                    : authorship.currentName
+                      ? `⚠ different identity — now ${authorship.currentName}`
+                      : "⚠ different identity"}
+                </p>
+              ) : null}
               <p className="text-xs text-muted-foreground">{new Date(message.created_at).toLocaleString()}</p>
             </div>
           </div>

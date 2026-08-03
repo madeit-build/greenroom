@@ -9,7 +9,13 @@ import { useThread } from "@/lib/api/queries";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { ThreadWorkspace } from "./ThreadWorkspace";
 
-vi.mock("@/lib/api/queries", () => ({ useThread: vi.fn() }));
+// useIdentityRoster is reached through the MessageCard children this renders,
+// not by ThreadWorkspace itself. An empty roster means no authorship note
+// renders, which is what these tests want.
+vi.mock("@/lib/api/queries", () => ({
+  useThread: vi.fn(),
+  useIdentityRoster: vi.fn(() => ({ data: [] })),
+}));
 vi.mock("@/lib/api/mutations", () => ({
   useSendMessage: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
   useDecideThread: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
