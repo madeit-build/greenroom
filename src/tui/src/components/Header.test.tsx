@@ -50,6 +50,31 @@ test("renders one dot per present identity, with the human's own name marked", (
   expect((frame.match(/●/g) ?? []).length).toBe(2);
 });
 
+// The API already computes online/offline from the presence TTL; the header
+// used to render every record with the same filled dot, so a dormant agent was
+// indistinguishable from a working one.
+test("distinguishes an offline agent from a present one", () => {
+  const { lastFrame } = render(
+    <Header
+      state={state({
+        presence: [
+          { agent_handle: "h-me", client_type: "human", status: "online", avatar: null, current_repo: null, current_branch: null, last_seen_at: "now" },
+          { agent_handle: "h-ghost", client_type: "agent", status: "offline", avatar: null, current_repo: null, current_branch: null, last_seen_at: "earlier" },
+        ],
+        identities: [
+          { handle: "h-me", display_name: "Matt", avatar: null },
+          { handle: "h-ghost", display_name: "Ghost", avatar: null },
+        ],
+      })}
+      you="h-me"
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect((frame.match(/●/g) ?? []).length).toBe(1);
+  expect((frame.match(/○/g) ?? []).length).toBe(1);
+  expect(frame).toContain("Ghost");
+});
+
 test("falls back to the raw handle when the roster has no matching identity", () => {
   const { lastFrame } = render(
     <Header
