@@ -18,6 +18,7 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     pending: false,
     modal: "none",
     readCounts: {},
+    scrollOffset: 0,
     ...overrides,
   };
 }

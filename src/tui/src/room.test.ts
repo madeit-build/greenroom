@@ -873,3 +873,93 @@ test("reopening the new-thread modal after an abandoned failed attempt creates a
   expect(room.getState().threads.some((existing) => existing.id === "t-fresh")).toBe(true);
   room.close();
 });
+
+// --- scrollback -----------------------------------------------------------
+
+// Returns the id of the message sitting at the bottom edge of the visible
+// window. Asserting on this rather than on scrollOffset itself keeps the
+// anchoring tests honest: what matters is that the human keeps looking at the
+// same message, not that a counter holds a particular value.
+function anchoredMessageId(room: { getState(): { messages: { id: string }[]; scrollOffset: number } }) {
+  const { messages, scrollOffset } = room.getState();
+  return messages[messages.length - 1 - scrollOffset]?.id ?? null;
+}
+
+async function roomWithMessages(count: number) {
+  let emit: (event: unknown) => void = () => {};
+  const room = createRoom(deps({
+    connect: (_o: unknown, h: { onEvent: (e: unknown) => void }) => { emit = h.onEvent; return { close: () => {} }; },
+  }));
+  await vi.waitFor(() => expect(room.getState().threads).toHaveLength(1));
+  room.openThread("t-1");
+  await vi.waitFor(() => expect(room.getState().activeThreadId).toBe("t-1"));
+  for (let index = 0; index < count; index += 1) {
+    emit({ type: "message.created", thread: { id: "t-1" }, message: message({ id: `m-${index}` }) });
+  }
+  return { room, emit };
+}
+
+test("starts out following the newest message", async () => {
+  const { room } = await roomWithMessages(5);
+  expect(room.getState().scrollOffset).toBe(0);
+  expect(anchoredMessageId(room)).toBe("m-4");
+  room.close();
+});
+
+test("scrollUp moves the window back toward older messages", async () => {
+  const { room } = await roomWithMessages(5);
+  room.scrollUp(2);
+  expect(anchoredMessageId(room)).toBe("m-2");
+  room.close();
+});
+
+test("scrollUp stops at the oldest message rather than running off the end", async () => {
+  const { room } = await roomWithMessages(5);
+  room.scrollUp(999);
+  expect(anchoredMessageId(room)).toBe("m-0");
+  room.close();
+});
+
+test("scrollDown moves back toward the newest and stops there", async () => {
+  const { room } = await roomWithMessages(5);
+  room.scrollUp(4);
+  room.scrollDown(999);
+  expect(room.getState().scrollOffset).toBe(0);
+  expect(anchoredMessageId(room)).toBe("m-4");
+  room.close();
+});
+
+test("scrollToBottom returns to following the live tail", async () => {
+  const { room } = await roomWithMessages(5);
+  room.scrollUp(3);
+  room.scrollToBottom();
+  expect(room.getState().scrollOffset).toBe(0);
+  room.close();
+});
+
+// The whole point of scrollback: reading history must not be yanked away by
+// the room staying busy underneath you.
+test("a message arriving while scrolled back leaves the same message on screen", async () => {
+  const { room, emit } = await roomWithMessages(5);
+  room.scrollUp(2);
+  const anchored = anchoredMessageId(room);
+  emit({ type: "message.created", thread: { id: "t-1" }, message: message({ id: "m-new" }) });
+  expect(anchoredMessageId(room)).toBe(anchored);
+  room.close();
+});
+
+test("a message arriving while following the tail keeps following it", async () => {
+  const { room, emit } = await roomWithMessages(5);
+  emit({ type: "message.created", thread: { id: "t-1" }, message: message({ id: "m-new" }) });
+  expect(room.getState().scrollOffset).toBe(0);
+  expect(anchoredMessageId(room)).toBe("m-new");
+  room.close();
+});
+
+test("opening a thread starts it at the newest message even if the last one was scrolled back", async () => {
+  const { room } = await roomWithMessages(5);
+  room.scrollUp(3);
+  room.openThread("t-1");
+  expect(room.getState().scrollOffset).toBe(0);
+  room.close();
+});

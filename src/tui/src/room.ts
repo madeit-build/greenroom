@@ -8,6 +8,8 @@ import {
   type ThreadDetail, type ThreadMessagesAfterResponse, type ThreadRecord,
 } from "@greenroom/client";
 
+import { clampOffset } from "./scrollback.js";
+
 // Caps the feed client-side since GET /threads/{id} returns every message
 // for a thread, unbounded. 200 here is coincidentally the same number as the
 // unrelated server-enforced limit on the cursor catch-up endpoint.
@@ -44,6 +46,10 @@ export interface RoomState {
   // resets every restart and reads as unread for threads this session never
   // opened, even if another client already read them.
   readCounts: Record<string, number>;
+  // How many messages back from the newest the feed is pinned. 0 follows the
+  // live tail. Lives here rather than in Feed because the rule that keeps a
+  // scrolled-back view anchored has to run wherever messages are appended.
+  scrollOffset: number;
 }
 
 export interface RoomDeps {
@@ -101,6 +107,11 @@ export interface Room {
   // message this client's own view has, not necessarily the server's true
   // latest.
   decideWithLatest(): Promise<void>;
+  // `count` is a page size the view computes from how many messages actually
+  // fit on screen, since the store has no idea how tall the terminal is.
+  scrollUp(count: number): void;
+  scrollDown(count: number): void;
+  scrollToBottom(): void;
   close(): void;
 }
 
@@ -120,6 +131,7 @@ function initialState(): RoomState {
     pending: false,
     modal: "none",
     readCounts: {},
+    scrollOffset: 0,
   };
 }
 
@@ -262,12 +274,19 @@ export function createRoom(deps: RoomDeps): Room {
     try {
       const response = await deps.listMessagesAfter(apiOptions, threadId, after);
       if (closed || state.activeThreadId !== threadId) return;
-      const merged = [...state.messages, ...response.messages.filter(
+      const fresh = response.messages.filter(
         (message) => !state.messages.some((existing) => existing.id === message.id)
-      )];
+      );
+      const merged = [...state.messages, ...fresh];
       const windowed = merged.slice(-MAX_FEED_MESSAGES);
       lastMessageId = windowed.at(-1)?.id ?? lastMessageId;
-      setState({ messages: windowed, error: null });
+      // A reconnect can deliver a whole backlog at once. Same anchoring rule as
+      // a single live append, just shifted by the size of the catch-up.
+      setState({
+        messages: windowed,
+        error: null,
+        scrollOffset: offsetAfterAppending(fresh.length, windowed.length),
+      });
     } catch (error) {
       if (closed || state.activeThreadId !== threadId) return;
       deps.diagnostics?.log("room.messages.load_failed", { threadId, message: errorMessage(error) });
@@ -468,7 +487,16 @@ export function createRoom(deps: RoomDeps): Room {
     if (state.messages.some((existing) => existing.id === message.id)) return;
     const messages = [...state.messages, message].slice(-MAX_FEED_MESSAGES);
     lastMessageId = message.id;
-    setState({ messages });
+    setState({ messages, scrollOffset: offsetAfterAppending(1, messages.length) });
+  }
+
+  // Someone reading history must not have the view yanked out from under them
+  // by the room staying busy underneath. Following the tail (offset 0) stays
+  // following; anything else shifts by however many messages arrived, which
+  // holds the same message under the reader's eye.
+  function offsetAfterAppending(added: number, messageCount: number): number {
+    if (state.scrollOffset === 0) return 0;
+    return clampOffset(state.scrollOffset + added, messageCount);
   }
 
   function handleEvent(event: GreenroomEvent): void {
@@ -555,6 +583,7 @@ export function createRoom(deps: RoomDeps): Room {
         error: null,
         modal: "none",
         readCounts: { ...state.readCounts, [threadId]: knownCount },
+        scrollOffset: 0,
       });
       deps.diagnostics?.log("room.thread.opened", { threadId });
       void loadInitialMessages(threadId);
@@ -575,6 +604,17 @@ export function createRoom(deps: RoomDeps): Room {
     reply,
     startThread,
     decideWithLatest,
+    scrollUp(count) {
+      if (!Number.isFinite(count) || count <= 0) return;
+      setState({ scrollOffset: clampOffset(state.scrollOffset + count, state.messages.length) });
+    },
+    scrollDown(count) {
+      if (!Number.isFinite(count) || count <= 0) return;
+      setState({ scrollOffset: clampOffset(state.scrollOffset - count, state.messages.length) });
+    },
+    scrollToBottom() {
+      setState({ scrollOffset: 0 });
+    },
     close() {
       closed = true;
       socketHandle.close();
