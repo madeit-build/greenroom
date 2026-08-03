@@ -231,15 +231,32 @@ export function RoomView({
                 <Text color="green">{"✔ "}{decidedBannerText(activeThread, state.messages)}</Text>
               </Box>
             ) : (
-              <Composer
-                key={composerGeneration}
-                fields={REPLY_FIELDS}
-                intent="fyi"
-                busy={state.pending}
-                error={state.error}
-                onSubmit={handleSubmit}
-                onCancel={handleCancel}
-              />
+              <>
+                {/* Loud, and above the composer rather than below it, because the
+                    failure it reports is silent: a misspelled name routes to
+                    nobody and the author walks away believing they were heard.
+                    Never blocks the send — the message is already posted, and a
+                    typo should not cost you the text you wrote. */}
+                {state.unresolvedMentions.length > 0 ? (
+                  <Box borderStyle="round" borderColor="yellow" paddingX={1}>
+                    <Text color="yellow">
+                      {"⚠ "}
+                      {state.unresolvedMentions.map((name) => `@${name}`).join(", ")}
+                      {" reached nobody"}
+                      <Text dimColor>{" · check the spelling, then say it again"}</Text>
+                    </Text>
+                  </Box>
+                ) : null}
+                <Composer
+                  key={composerGeneration}
+                  fields={REPLY_FIELDS}
+                  intent="fyi"
+                  busy={state.pending}
+                  error={state.error}
+                  onSubmit={handleSubmit}
+                  onCancel={handleCancel}
+                />
+              </>
             )}
           </>
         ) : state.threads.length === 0 ? (

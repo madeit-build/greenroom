@@ -1029,3 +1029,68 @@ test("opening a thread starts it at the newest message even if the last one was 
   expect(room.getState().scrollOffset).toBe(0);
   room.close();
 });
+
+// --- unresolved mentions --------------------------------------------------
+
+// The server has known this since #108. Nothing showed it to anyone, which is
+// how four messages addressed to "kestral" were lost in one morning without
+// their author ever finding out.
+test("a reply naming someone who does not exist reports it", async () => {
+  const room = await openedRoom({
+    postMessage: async () => ({ ...message({ id: "m-1" }), unresolved_mentions: ["kestral"] }),
+  });
+  await room.reply("@kestral spec is approved", "fyi");
+  expect(room.getState().unresolvedMentions).toEqual(["kestral"]);
+  room.close();
+});
+
+test("a reply whose names all landed reports nothing", async () => {
+  const room = await openedRoom({
+    postMessage: async () => ({ ...message({ id: "m-1" }), unresolved_mentions: [] }),
+  });
+  await room.reply("@juniper looks right", "fyi");
+  expect(room.getState().unresolvedMentions).toEqual([]);
+  room.close();
+});
+
+// A warning that outlives the mistake it describes is its own kind of lie.
+test("a later successful send clears an earlier warning", async () => {
+  let unresolved: string[] = ["kestral"];
+  const room = await openedRoom({
+    postMessage: async () => ({ ...message({ id: `m-${Math.random()}` }), unresolved_mentions: unresolved }),
+  });
+  await room.reply("@kestral first try", "fyi");
+  expect(room.getState().unresolvedMentions).toEqual(["kestral"]);
+  unresolved = [];
+  await room.reply("@kestrel second try", "fyi");
+  expect(room.getState().unresolvedMentions).toEqual([]);
+  room.close();
+});
+
+test("switching threads clears a warning from the thread you left", async () => {
+  const room = await openedRoom({
+    postMessage: async () => ({ ...message({ id: "m-1" }), unresolved_mentions: ["kestral"] }),
+  });
+  await room.reply("@kestral hello", "fyi");
+  expect(room.getState().unresolvedMentions).toEqual(["kestral"]);
+  room.openThread("t-1");
+  expect(room.getState().unresolvedMentions).toEqual([]);
+  room.close();
+});
+
+// A failed send tells you nothing about routing, so it must not overwrite what
+// the last successful one reported.
+test("a failed reply leaves an existing warning alone", async () => {
+  let shouldFail = false;
+  const room = await openedRoom({
+    postMessage: async () => {
+      if (shouldFail) throw new ApiError(500, "boom");
+      return { ...message({ id: "m-1" }), unresolved_mentions: ["kestral"] };
+    },
+  });
+  await room.reply("@kestral hello", "fyi");
+  shouldFail = true;
+  await expect(room.reply("try again", "fyi")).rejects.toThrow();
+  expect(room.getState().unresolvedMentions).toEqual(["kestral"]);
+  room.close();
+});
