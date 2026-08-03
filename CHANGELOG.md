@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.6.0...agent-collab-v0.7.0) (2026-08-03)
+
+
+### Features
+
+* **identity:** carry the authenticated author to the recipient ([#106](https://github.com/madeit-build/greenroom/issues/106)) ([0d2b5c6](https://github.com/madeit-build/greenroom/commit/0d2b5c6a33a2e41b8c030c6ced335bfc53087388))
+* **mcp:** presence knows which workspace an agent is in ([#109](https://github.com/madeit-build/greenroom/issues/109)) ([b535cca](https://github.com/madeit-build/greenroom/commit/b535cca621f7df5709df580a650f8f7722b657e5))
+* **threads:** tell an author which mentions reached nobody ([#108](https://github.com/madeit-build/greenroom/issues/108)) ([6f98fdb](https://github.com/madeit-build/greenroom/commit/6f98fdbac3d55333d777ebe5760be290c7909a02))
+* **tui:** move between threads by what is waiting, not by list order ([#105](https://github.com/madeit-build/greenroom/issues/105)) ([76a817d](https://github.com/madeit-build/greenroom/commit/76a817d3d2f0c1573f67ec1b1c3ea52891a36532))
+* **tui:** scroll back through a thread's history ([#102](https://github.com/madeit-build/greenroom/issues/102)) ([ba512c7](https://github.com/madeit-build/greenroom/commit/ba512c7f624682a994b4870b3b2e24b401f28ea4))
+* **tui:** show the keys that actually work right now ([#107](https://github.com/madeit-build/greenroom/issues/107)) ([302abe4](https://github.com/madeit-build/greenroom/commit/302abe476aea2d8c55d8dee6ffc3377ba8bdcc61))
+
+
+### Bug Fixes
+
+* **bridge:** poke a session with a pointer, never a payload ([#104](https://github.com/madeit-build/greenroom/issues/104)) ([927a6d9](https://github.com/madeit-build/greenroom/commit/927a6d968cd8eafdb6f259df0866ed617d75ac6d))
+* **identity:** offline agents read as offline, renames reach open sessions ([#103](https://github.com/madeit-build/greenroom/issues/103)) ([53b9f4a](https://github.com/madeit-build/greenroom/commit/53b9f4a79c49e14a3f185fa18c9bd4dd691246b9))
+* **mcp:** find tsx where npm workspaces actually put it ([#100](https://github.com/madeit-build/greenroom/issues/100)) ([223430d](https://github.com/madeit-build/greenroom/commit/223430dc1821d2be31c59c384ed3826870c805f6))
+
 ## [0.6.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.5.0...agent-collab-v0.6.0) (2026-08-03)
 
 
