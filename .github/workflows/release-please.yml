@@ -91,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           DIGEST="$(docker buildx imagetools inspect \
-            "ghcr.io/made-i-t/agent-collab:${TAG}" --format '{{json .Manifest}}' \
+            "ghcr.io/madeit-build/agent-collab:${TAG}" --format '{{json .Manifest}}' \
             | jq -r .digest)"
           gh api "repos/${{ github.repository_owner }}/box.provisioning/dispatches" \
             -f event_type=agent-collab-release \
