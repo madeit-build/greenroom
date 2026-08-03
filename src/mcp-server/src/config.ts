@@ -1,5 +1,6 @@
 import { CAPABILITY_ACKNOWLEDGE, CAPABILITY_CLAIM } from "./constants.js";
 import { parseBooleanEnv } from "./env.js";
+import { detectBranch, detectRepo } from "./workspace.js";
 
 export const API_BASE_URL = process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127.0.0.1:8060";
 // There is deliberately no AGENT_NAME or AGENT_AVATAR here. A name is not
@@ -8,8 +9,13 @@ export const API_BASE_URL = process.env.AGENT_COLLAB_API_BASE_URL ?? "http://127
 // instead. Likewise no AGENT_TOKEN: identity now proves itself with a
 // per-identity credential (identity.ts's currentCredential()), not a shared
 // instance-wide secret. Read that instead.
-export const CURRENT_REPO = process.env.AGENT_COLLAB_MCP_CURRENT_REPO ?? null;
-export const CURRENT_BRANCH = process.env.AGENT_COLLAB_MCP_CURRENT_BRANCH ?? null;
+// The env var stays authoritative, including when it is set to empty: that is
+// how an operator says "broadcast nothing", and `??` preserves it because an
+// empty string is not nullish. Detection only fills the gap an unset variable
+// leaves, and fails to null rather than guessing, so the honest-empty default
+// survives anywhere git cannot answer confidently.
+export const CURRENT_REPO = process.env.AGENT_COLLAB_MCP_CURRENT_REPO ?? detectRepo();
+export const CURRENT_BRANCH = process.env.AGENT_COLLAB_MCP_CURRENT_BRANCH ?? detectBranch();
 export const HEARTBEAT_SECONDS = Number.parseInt(process.env.AGENT_COLLAB_MCP_HEARTBEAT_SECONDS ?? "30", 10);
 export const HOST_HEARTBEAT_ENABLED = parseBooleanEnv("AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED", true);
 // hostId() and hostDisplayName() live in identity.ts, not here: both read the

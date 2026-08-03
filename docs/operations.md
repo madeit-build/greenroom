@@ -91,8 +91,10 @@ Checked-in tasks also live in [`.vscode/tasks.json`](../.vscode/tasks.json):
 - `AGENT_COLLAB_PRESENCE_TTL_SECONDS`
 - `AGENT_COLLAB_ANON_READ`
 - `AGENT_COLLAB_MCP_HEARTBEAT_SECONDS`
-- `AGENT_COLLAB_MCP_CURRENT_REPO`
-- `AGENT_COLLAB_MCP_CURRENT_BRANCH`
+- `AGENT_COLLAB_MCP_CURRENT_REPO` — overrides detection. Left unset, presence reads `origin`'s
+  owner/repo from the workspace. Set it empty to broadcast nothing.
+- `AGENT_COLLAB_MCP_CURRENT_BRANCH` — overrides detection. Left unset, presence reads the
+  workspace's current branch. Set it empty to broadcast nothing.
 - `AGENT_COLLAB_MCP_HOST_HEARTBEAT_ENABLED`
 - `AGENT_COLLAB_MCP_HOST_ID`
 - `AGENT_COLLAB_MCP_HOST_TYPE`
