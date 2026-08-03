@@ -145,6 +145,19 @@ class MessageRecord(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class MessageCreatedResponse(MessageRecord):
+    """What the author gets back, which is the record plus what routing did with
+    it. Routing feedback is per-request rather than part of the message, so it
+    rides a response subclass and never the persisted shape. Additive by
+    construction: a caller reading this as a MessageRecord is unaffected.
+    """
+
+    # Names that reached nobody. An empty list means every name found a holder,
+    # NOT that anyone was notified: an unmentioned message names nobody and so
+    # has nothing to report.
+    unresolved_mentions: list[str] = Field(default_factory=list)
+
+
 class ThreadMessagesAfterResponse(BaseModel):
     thread_id: str
     after: str | None = None

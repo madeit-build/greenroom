@@ -67,6 +67,14 @@ export type MessageRecord = {
   created_at: string;
 };
 
+// What POSTing a message returns: the record, plus what routing did with it.
+// Per-request feedback, so it is a response shape rather than part of the
+// message. An empty list means every name found a holder, not that anyone was
+// notified - a message naming nobody has nothing to report.
+export type MessageCreatedResponse = MessageRecord & {
+  unresolved_mentions?: string[];
+};
+
 export type ThreadMessagesAfterResponse = {
   thread_id: string;
   after: string | null;

@@ -2131,3 +2131,45 @@ def test_an_ancestor_link_from_an_ordinary_message_is_a_tangent_not_a_supersessi
     lineage = client.get(f"/threads/{child['id']}/lineage", headers=identity_headers(client, "matt")).json()
     assert [entry["id"] for entry in lineage["ancestors"]] == [parent["id"]]
     assert lineage["ancestors"][0]["supersedes"] is False
+
+
+def test_a_message_reports_the_mentions_that_reached_nobody(tmp_path: Path) -> None:
+    """A mention of a name nobody holds routes to nobody, silently, and the
+    author walks away believing they were heard. This is the same value the
+    handoff/@all refusal already encodes: never tell a sender their message
+    was delivered in a way it was not.
+    """
+    client = build_client(tmp_path)
+    wren_headers = identity_headers(client, "wren")
+    identity_headers(client, "dex")
+    thread_id = client.post(
+        "/threads",
+        json={"topic": "routing", "summary": "who heard it"},
+        headers=wren_headers,
+    ).json()["id"]
+
+    posted = client.post(
+        f"/threads/{thread_id}/messages",
+        json={"details": "@dex saw this, @nobody did not"},
+        headers=wren_headers,
+    )
+    assert posted.status_code == 200
+    assert posted.json()["unresolved_mentions"] == ["nobody"]
+
+
+def test_a_message_that_reaches_everyone_it_names_reports_nothing_unresolved(tmp_path: Path) -> None:
+    client = build_client(tmp_path)
+    wren_headers = identity_headers(client, "wren")
+    identity_headers(client, "dex")
+    thread_id = client.post(
+        "/threads",
+        json={"topic": "routing", "summary": "who heard it"},
+        headers=wren_headers,
+    ).json()["id"]
+
+    posted = client.post(
+        f"/threads/{thread_id}/messages",
+        json={"details": "@dex this one lands"},
+        headers=wren_headers,
+    )
+    assert posted.json()["unresolved_mentions"] == []

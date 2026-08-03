@@ -41,6 +41,7 @@ from agent_collab.models import (
     INTENT_HANDOFF,
     MessageCreateRequest,
     MessageAuthor,
+    MessageCreatedResponse,
     MessageRecord,
     MintIdentityRequest,
     MintIdentityResponse,
@@ -58,7 +59,11 @@ from agent_collab.models import (
     ThreadReadCursorRecord,
     ThreadRecord,
 )
-from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
+from agent_collab.mentions import (
+    extract_explicit_mentions,
+    resolve_attention_targets,
+    unresolved_mentions,
+)
 from agent_collab.postgres_store import PostgresCollaborationStore
 from agent_collab.security import ISSUE_HEADER, WS_AUTH_SUBPROTOCOL, identity_is_proven_and_claimed, prove_identity
 from agent_collab.summaries import derive_delivery_summary
@@ -713,12 +718,12 @@ def get_thread_messages(
     return result
 
 
-@app.post("/threads/{thread_id}/messages", response_model=MessageRecord)
+@app.post("/threads/{thread_id}/messages", response_model=MessageCreatedResponse)
 async def add_message(
     thread_id: str,
     request: MessageCreateRequest,
     handle: Annotated[str, Depends(resolve_identity_handle)],
-) -> MessageRecord:
+) -> MessageCreatedResponse:
     thread = store.get_thread(thread_id)
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
@@ -754,11 +759,15 @@ async def add_message(
     # The author's own handle, not `message.author` (a display-name snapshot
     # taken at write time, never the routing key) -- self-exclusion from a
     # broadcast has to compare handle to handle.
+    # Read once and shared with the unresolved check below, so both answers come
+    # from the same roster snapshot and a rename landing mid-request cannot make
+    # them contradict each other.
+    roster = store.known_display_name_handles()
     targets = resolve_attention_targets(
         author_handle=handle,
         mentions=mentions,
         has_broadcast=has_broadcast,
-        handle_by_display_name=store.known_display_name_handles(),
+        handle_by_display_name=roster,
     )
     created_deliveries: list[AgentDeliveryRecord] = []
     for target_handle, reason in targets.items():
@@ -788,7 +797,10 @@ async def add_message(
     await broadcast_message_created(thread, message)
     if created_deliveries:
         await broadcast_delivery_change()
-    return message
+    return MessageCreatedResponse(
+        **message.model_dump(),
+        unresolved_mentions=unresolved_mentions(mentions=mentions, handle_by_display_name=roster),
+    )
 
 
 # Superseded by /decision, which points at the message that IS the decision
