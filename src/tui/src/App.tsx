@@ -3,7 +3,7 @@ import { Box, Text, useInput } from "ink";
 
 import { firstLine, type MessageIntent, type MessageRecord, type ThreadRecord } from "@greenroom/client";
 import { displayNameFor, Header } from "./components/Header.js";
-import { Feed } from "./components/Feed.js";
+import { Feed, windowToHeight } from "./components/Feed.js";
 import { Composer, type ComposerField } from "./components/Composer.js";
 import { ThreadOverlay } from "./components/ThreadOverlay.js";
 import { ConfirmDecision } from "./components/ConfirmDecision.js";
@@ -69,13 +69,25 @@ export interface RoomViewProps {
   onStartThread(topic: string, details: string, intent: MessageIntent): Promise<void>;
   onDismissModal(): void;
   onDecideWithLatest(): Promise<void>;
+  // Page sizes are computed here rather than in the store, which has no idea
+  // how tall the terminal is or how many messages currently fit in it.
+  onScrollUp(count: number): void;
+  onScrollDown(count: number): void;
+  onScrollToBottom(): void;
+}
+
+// One message of overlap between pages, so the message you were reading at the
+// edge is still on screen after the jump rather than skipped past.
+function pageSize(state: RoomState): number {
+  const visible = windowToHeight(state.messages, feedHeight(), state.scrollOffset).length;
+  return Math.max(1, visible - 1);
 }
 
 // Pure function of props, with no room subscription of its own, so App.test.tsx can exercise
 // every branch directly against a RoomState fixture.
 export function RoomView({
   state, you, onReply, onPickThread, onOpenOverlay, onOpenConfirmDecision, onOpenNewThread, onDismissModal,
-  onDecideWithLatest, onStartThread,
+  onDecideWithLatest, onStartThread, onScrollUp, onScrollDown, onScrollToBottom,
 }: RoomViewProps) {
   const resolveName = (handle: string) => displayNameFor(state, handle);
   const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
@@ -100,6 +112,26 @@ export function RoomView({
     }
     if (key.ctrl && input === "n" && state.modal === "none" && !state.pending) {
       onOpenNewThread();
+      return;
+    }
+
+    // Scrolling is deliberately not gated on state.pending, unlike the keys
+    // above: reading back through history while a reply is on the wire is
+    // both harmless and exactly when you want to check what you replied to.
+    // PageUp/PageDown reach here untouched because Composer ignores keys that
+    // carry no printable input, and Ctrl-B because it ignores every ctrl chord
+    // that isn't its own Ctrl-T/Ctrl-S.
+    if (state.modal !== "none" || !state.activeThreadId) return;
+    if (key.pageUp) {
+      onScrollUp(pageSize(state));
+      return;
+    }
+    if (key.pageDown) {
+      onScrollDown(pageSize(state));
+      return;
+    }
+    if (key.ctrl && input === "b") {
+      onScrollToBottom();
     }
   });
 
@@ -174,7 +206,12 @@ export function RoomView({
           />
         ) : state.activeThreadId ? (
           <>
-            <Feed messages={state.messages} height={feedHeight()} resolveName={resolveName} />
+            <Feed
+              messages={state.messages}
+              height={feedHeight()}
+              offset={state.scrollOffset}
+              resolveName={resolveName}
+            />
             {isDecided && activeThread ? (
               // Composer is unmounted here rather than left up to fail on submit, so nothing
               // invites typing into a thread that's already decided. This banner is the only
@@ -247,6 +284,9 @@ export function App({ deps, you }: AppProps) {
       onDismissModal={room.closeModal}
       onDecideWithLatest={room.decideWithLatest}
       onStartThread={room.startThread}
+      onScrollUp={room.scrollUp}
+      onScrollDown={room.scrollDown}
+      onScrollToBottom={room.scrollToBottom}
     />
   );
 }

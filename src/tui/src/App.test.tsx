@@ -16,6 +16,7 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     pending: false,
     modal: "none",
     readCounts: {},
+    scrollOffset: 0,
     ...overrides,
   };
 }
@@ -34,6 +35,9 @@ const noopThreadCallbacks = {
   onDismissModal: () => {},
   onDecideWithLatest: async () => {},
   onStartThread: async () => {},
+  onScrollUp: () => {},
+  onScrollDown: () => {},
+  onScrollToBottom: () => {},
 };
 
 async function waitForFrame(lastFrame: () => string | undefined, needle: string): Promise<void> {
@@ -918,3 +922,127 @@ test("Ctrl-N, typing a topic and body, and Ctrl-S starts a thread through a live
   expect(lastFrame() ?? "").not.toContain("what's this about");
   await vi.waitFor(() => expect(markThreadRead).toHaveBeenCalledWith(expect.anything(), "t-new", "m-1"));
 });
+
+// --- scrollback keys ------------------------------------------------------
+
+const PAGE_UP = "\x1B[5~";
+const PAGE_DOWN = "\x1B[6~";
+const CTRL_B = "\x02";
+
+function scrollableState() {
+  return state({
+    activeThreadId: "t-1",
+    threads: [thread()],
+    messages: Array.from({ length: 40 }, (_, index) =>
+      message({ id: `m-${index}`, details: `message number ${index}` })
+    ),
+  });
+}
+
+test("PageUp scrolls the feed back through history", async () => {
+  const onScrollUp = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={scrollableState()}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onScrollUp={onScrollUp}
+    />
+  );
+  await press(stdin, PAGE_UP);
+  expect(onScrollUp).toHaveBeenCalledTimes(1);
+});
+
+// The page size has to come from how many messages actually fit, not a constant:
+// a page that overshoots the visible window skips content the reader never saw.
+test("PageUp scrolls by a page sized to what is actually on screen", async () => {
+  const onScrollUp = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={scrollableState()}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onScrollUp={onScrollUp}
+    />
+  );
+  await press(stdin, PAGE_UP);
+  const [count] = onScrollUp.mock.calls[0] as [number];
+  expect(count).toBeGreaterThan(0);
+  expect(count).toBeLessThan(40);
+});
+
+test("PageDown scrolls the feed toward the newest message", async () => {
+  const onScrollDown = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={scrollableState()}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onScrollDown={onScrollDown}
+    />
+  );
+  await press(stdin, PAGE_DOWN);
+  expect(onScrollDown).toHaveBeenCalledTimes(1);
+});
+
+test("Ctrl-B jumps straight back to the newest message", async () => {
+  const onScrollToBottom = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={scrollableState()}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onScrollToBottom={onScrollToBottom}
+    />
+  );
+  await press(stdin, CTRL_B);
+  expect(onScrollToBottom).toHaveBeenCalledTimes(1);
+});
+
+// Ink's useInput has no listener exclusivity, so an unguarded scroll handler would
+// still fire while a modal owns the screen and the feed is not even mounted.
+test("scroll keys are ignored while a modal is open", async () => {
+  const onScrollUp = vi.fn();
+  const onScrollToBottom = vi.fn();
+  const { stdin } = render(
+    <RoomView
+      state={state({ activeThreadId: "t-1", threads: [thread()], modal: "threadPicker" })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+      onScrollUp={onScrollUp}
+      onScrollToBottom={onScrollToBottom}
+    />
+  );
+  await press(stdin, PAGE_UP);
+  await press(stdin, CTRL_B);
+  expect(onScrollUp).not.toHaveBeenCalled();
+  expect(onScrollToBottom).not.toHaveBeenCalled();
+});
+
+test("the feed shows how far back it is scrolled", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={scrollableState2()}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  expect(lastFrame() ?? "").toContain("5 newer");
+});
+
+function scrollableState2() {
+  return state({
+    activeThreadId: "t-1",
+    threads: [thread()],
+    scrollOffset: 5,
+    messages: Array.from({ length: 40 }, (_, index) =>
+      message({ id: `m-${index}`, details: `message number ${index}` })
+    ),
+  });
+}

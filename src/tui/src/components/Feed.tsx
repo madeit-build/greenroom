@@ -3,10 +3,14 @@ import { Box, Text } from "ink";
 import type { MessageRecord } from "@greenroom/client";
 
 import { intentMarker } from "../intent.js";
+import { clampOffset } from "../scrollback.js";
 
 export interface FeedProps {
   messages: MessageRecord[];
   height: number;
+  // How many messages back from the newest the window's bottom edge sits.
+  // Omitted or 0 follows the live tail.
+  offset?: number;
   resolveName: (handle: string) => string;
 }
 
@@ -56,10 +60,11 @@ function estimatedRows(message: MessageRecord): number {
 // since a single wrapped message can span several terminal lines. The
 // newest message always keeps a slot even if it alone exceeds the budget,
 // since dropping it would hide the most recent thing said.
-export function windowToHeight(messages: MessageRecord[], height: number): MessageRecord[] {
+export function windowToHeight(messages: MessageRecord[], height: number, offset = 0): MessageRecord[] {
+  const end = messages.length - clampOffset(offset, messages.length);
   const windowed: MessageRecord[] = [];
   let used = 0;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+  for (let index = end - 1; index >= 0; index -= 1) {
     const candidate = messages[index];
     const rows = estimatedRows(candidate);
     if (windowed.length > 0 && used + rows > height) break;
@@ -94,8 +99,12 @@ function MessageRow({ message, resolveName }: MessageRowProps) {
 // so clipping alone would cut off the newest messages instead of the
 // oldest. The clip here is just a backstop for `windowToHeight`
 // under-counting by a line or two, not the thing that decides what's shown.
-export function Feed({ messages, height, resolveName }: FeedProps) {
-  const windowed = windowToHeight(messages, height);
+export function Feed({ messages, height, offset = 0, resolveName }: FeedProps) {
+  const hiddenNewer = clampOffset(offset, messages.length);
+  // The indicator costs a row, so it comes out of the window's budget rather
+  // than pushing the oldest visible message off the bottom of the pane.
+  const budget = hiddenNewer > 0 ? Math.max(1, height - 1) : height;
+  const windowed = windowToHeight(messages, budget, hiddenNewer);
   return (
     <Box flexDirection="column" height={height} overflowY="hidden">
       {windowed.length === 0 ? (
@@ -105,6 +114,12 @@ export function Feed({ messages, height, resolveName }: FeedProps) {
           <MessageRow key={message.id} message={message} resolveName={resolveName} />
         ))
       )}
+      {hiddenNewer > 0 ? (
+        <Text color="cyan">
+          {`↓ ${hiddenNewer} newer `}
+          <Text dimColor>· PgDn/PgUp scroll · Ctrl-B newest</Text>
+        </Text>
+      ) : null}
     </Box>
   );
 }

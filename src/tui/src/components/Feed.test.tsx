@@ -4,7 +4,7 @@ import { render as inkRender } from "ink";
 import { expect, test } from "vitest";
 import type { ReactElement } from "react";
 import type { MessageRecord } from "@greenroom/client";
-import { Feed } from "./Feed.js";
+import { Feed, windowToHeight } from "./Feed.js";
 
 function message(overrides: Partial<MessageRecord> = {}): MessageRecord {
   return {
@@ -178,6 +178,56 @@ test("wraps rather than truncates long message content at 60 columns", () => {
   expect(frame).toContain("afternoon");
   expect(frame).toContain("pick");
   expect(frame).toContain("it up");
+});
+
+test("windowToHeight anchors the window to the newest message when the offset is zero", () => {
+  const messages = [
+    message({ id: "m-1", details: "one" }),
+    message({ id: "m-2", details: "two" }),
+    message({ id: "m-3", details: "three" }),
+  ];
+  expect(windowToHeight(messages, 20, 0).map((entry) => entry.id)).toEqual(["m-1", "m-2", "m-3"]);
+});
+
+test("windowToHeight drops the newest `offset` messages so older ones come into view", () => {
+  const messages = [
+    message({ id: "m-1", details: "one" }),
+    message({ id: "m-2", details: "two" }),
+    message({ id: "m-3", details: "three" }),
+    message({ id: "m-4", details: "four" }),
+    message({ id: "m-5", details: "five" }),
+  ];
+  expect(windowToHeight(messages, 20, 2).map((entry) => entry.id)).toEqual(["m-1", "m-2", "m-3"]);
+});
+
+// Guards the case where the store's clamp is wrong or absent: scrolling past the
+// oldest message must never blank the feed, since an empty window renders as
+// "No messages yet." on a thread that plainly has messages.
+test("windowToHeight keeps the oldest message visible when the offset runs past it", () => {
+  const messages = [message({ id: "m-1", details: "one" }), message({ id: "m-2", details: "two" })];
+  expect(windowToHeight(messages, 20, 99).map((entry) => entry.id)).toEqual(["m-1"]);
+});
+
+test("Feed reports how many newer messages are hidden while scrolled back", () => {
+  const messages = [
+    message({ id: "m-1", details: "oldest thing said" }),
+    message({ id: "m-2", details: "middle thing said" }),
+    message({ id: "m-3", details: "newest thing said" }),
+  ];
+  const { lastFrame } = render(
+    <Feed messages={messages} height={20} offset={2} resolveName={identity} />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("oldest thing said");
+  expect(frame).not.toContain("newest thing said");
+  expect(frame).toContain("2 newer");
+});
+
+test("Feed shows no scrollback indicator when following the newest message", () => {
+  const { lastFrame } = render(
+    <Feed messages={[message({ details: "only thing said" })]} height={20} offset={0} resolveName={identity} />
+  );
+  expect(lastFrame() ?? "").not.toContain("newer");
 });
 
 test("renders at most `height` rows and drops the oldest messages when the feed would overflow it", () => {
