@@ -3,6 +3,7 @@ import { z } from "zod";
 import { apiFetch, authHeaders } from "./api.js";
 import { MESSAGE_INTENT_DESCRIPTION, MESSAGE_INTENT_VALUES, THREAD_STATUS_VALUES } from "./constants.js";
 import type {
+  MessageCreatedResponse,
   MessageRecord,
   ThreadDetail,
   ThreadMessagesAfterResponse,
@@ -146,7 +147,7 @@ export function registerThreadTools(server: McpServer): void {
       }
     },
     async ({ threadId, summary, details, actionRequested, artifacts, intent }) => {
-      const message = await apiFetch<MessageRecord>(`/threads/${encodeURIComponent(threadId)}/messages`, {
+      const message = await apiFetch<MessageCreatedResponse>(`/threads/${encodeURIComponent(threadId)}/messages`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({

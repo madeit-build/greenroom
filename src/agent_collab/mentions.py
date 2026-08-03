@@ -20,6 +20,31 @@ def extract_explicit_mentions(*parts: str | None) -> tuple[list[str], bool]:
     return sorted(mentioned_handles), has_broadcast
 
 
+def _normalised_roster(handle_by_display_name: dict[str, str]) -> dict[str, str]:
+    return {
+        name.strip().lower(): handle
+        for name, handle in handle_by_display_name.items()
+        if name and name.strip().lower() != "system"
+    }
+
+
+def unresolved_mentions(
+    *,
+    mentions: list[str],
+    handle_by_display_name: dict[str, str],
+) -> list[str]:
+    """The mentions that name nobody at all.
+
+    Deliberately computed against the roster rather than subtracted from
+    `resolve_attention_targets`' output: a self-mention resolves to a real
+    identity and simply earns no delivery, which is not the same as naming
+    someone who does not exist. Telling an author that nobody holds their own
+    name would be a lie.
+    """
+    roster = _normalised_roster(handle_by_display_name)
+    return [mention for mention in mentions if mention not in roster]
+
+
 def resolve_attention_targets(
     *,
     author_handle: str,
@@ -34,11 +59,7 @@ def resolve_attention_targets(
     an addressee the way the old name-keyed routing did.
     """
     targets: dict[str, AttentionReason] = {}
-    roster = {
-        name.strip().lower(): handle
-        for name, handle in handle_by_display_name.items()
-        if name and name.strip().lower() != "system"
-    }
+    roster = _normalised_roster(handle_by_display_name)
     if has_broadcast:
         for handle in roster.values():
             if handle != author_handle:

@@ -2,7 +2,11 @@ from agent_collab.constants import (
     ATTENTION_REASON_BROADCAST_MENTION,
     ATTENTION_REASON_TARGETED_MENTION,
 )
-from agent_collab.mentions import extract_explicit_mentions, resolve_attention_targets
+from agent_collab.mentions import (
+    extract_explicit_mentions,
+    resolve_attention_targets,
+    unresolved_mentions,
+)
 
 ROSTER = {"wren": "agt_1111111111111111", "dex": "agt_2222222222222222"}
 
@@ -80,3 +84,30 @@ def test_a_targeted_mention_outranks_a_broadcast() -> None:
 
 def test_extraction_is_unchanged() -> None:
     assert extract_explicit_mentions("hey @wren and @all") == (["wren"], True)
+
+
+def test_a_mention_of_a_name_nobody_holds_is_reported_unresolved() -> None:
+    assert unresolved_mentions(
+        mentions=["nobody"], handle_by_display_name=ROSTER
+    ) == ["nobody"]
+
+
+def test_a_mention_that_lands_is_not_reported() -> None:
+    assert unresolved_mentions(mentions=["wren"], handle_by_display_name=ROSTER) == []
+
+
+def test_a_self_mention_is_not_reported_unresolved() -> None:
+    # Deliberately not derived from resolve_attention_targets' output. A
+    # self-mention resolves to a real identity and simply earns no delivery,
+    # which is a different thing from naming someone who does not exist, and
+    # telling an author "nobody holds that name" about their own name would be
+    # a lie.
+    assert unresolved_mentions(mentions=["wren"], handle_by_display_name={"wren": ROSTER["wren"]}) == []
+
+
+def test_a_renamed_away_name_is_reported_unresolved() -> None:
+    # The case that actually bit us: a mention composed against a name its
+    # holder has since given up routes to nobody, silently.
+    assert unresolved_mentions(
+        mentions=["hollow-otter"], handle_by_display_name={"juniper": ROSTER["wren"]}
+    ) == ["hollow-otter"]

@@ -1,6 +1,6 @@
 import type { Diagnostics } from "./diagnostics.js";
 import type {
-  IdentityRecord, MessageIntent, MessageRecord, PresenceRecord,
+  IdentityRecord, MessageCreatedResponse, MessageIntent, MessageRecord, PresenceRecord,
   ThreadDetail, ThreadMessagesAfterResponse, ThreadRecord,
 } from "./types.js";
 
@@ -113,7 +113,7 @@ export async function listMessagesAfter(
 export async function postMessage(
   o: ApiOptions, threadId: string,
   body: { details: string; summary?: string | null; intent: MessageIntent }
-): Promise<MessageRecord> {
+): Promise<MessageCreatedResponse> {
   const path = `/threads/${encodeURIComponent(threadId)}/messages`;
   return request(`${o.apiBaseUrl}${path}`, path, {
     method: "POST", body: JSON.stringify(body),
