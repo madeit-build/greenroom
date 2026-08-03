@@ -29,6 +29,7 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     modal: "none",
     readCounts: {},
     scrollOffset: 0,
+    unresolvedMentions: [],
     ...overrides,
   };
 }

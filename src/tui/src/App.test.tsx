@@ -17,6 +17,7 @@ function state(overrides: Partial<RoomState> = {}): RoomState {
     modal: "none",
     readCounts: {},
     scrollOffset: 0,
+    unresolvedMentions: [],
     ...overrides,
   };
 }
@@ -1140,4 +1141,61 @@ test("Ctrl-U opens the first unread thread when nothing is open yet", async () =
   );
   await press(stdin, CTRL_U);
   expect(onPickThread).toHaveBeenCalledWith("t-2");
+});
+
+// --- unresolved mentions --------------------------------------------------
+
+test("names that reached nobody are called out after sending", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread()],
+        messages: [message({ details: "@kestral spec is approved" })],
+        unresolvedMentions: ["kestral"],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("kestral");
+  // Says what happened, not just that something did. "reached nobody" is the
+  // fact; a bare "unresolved" would leave the author guessing.
+  expect(frame.toLowerCase()).toContain("reached nobody");
+});
+
+test("lists every name that reached nobody, not just the first", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread()],
+        unresolvedMentions: ["kestral", "junipr"],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("kestral");
+  expect(frame).toContain("junipr");
+});
+
+test("says nothing when every name landed", () => {
+  const { lastFrame } = render(
+    <RoomView
+      state={state({
+        activeThreadId: "t-1",
+        threads: [thread()],
+        unresolvedMentions: [],
+      })}
+      you="h-me"
+      onReply={noopReply}
+      {...noopThreadCallbacks}
+    />
+  );
+  expect((lastFrame() ?? "").toLowerCase()).not.toContain("reached nobody");
 });

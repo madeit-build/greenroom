@@ -3,7 +3,7 @@ import {
   firstLine, getThread as apiGetThread,
   listMessagesAfter as apiListMessagesAfter, listPresence as apiListPresence, listThreads as apiListThreads,
   markThreadRead as apiMarkThreadRead, postMessage as apiPostMessage, refreshRoster,
-  type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageIntent, type MessageRecord,
+  type ApiOptions, type Diagnostics, type GreenroomEvent, type MessageCreatedResponse, type MessageIntent, type MessageRecord,
   type PresenceRecord, type SocketHandle, type SocketHandlers, type SocketOptions, type SocketStatus,
   type ThreadDetail, type ThreadMessagesAfterResponse, type ThreadRecord,
 } from "@greenroom/client";
@@ -54,6 +54,12 @@ export interface RoomState {
   // resets every restart and reads as unread for threads this session never
   // opened, even if another client already read them.
   readCounts: Record<string, number>;
+  // Names in the last successful send that reached nobody. The server has
+  // always known this; nothing ever showed it, which is how a message
+  // addressed to a misspelled name is lost in silence. Empty means every name
+  // found a holder, NOT that anyone was notified -- a message naming nobody
+  // has nothing to report.
+  unresolvedMentions: string[];
   // How many messages back from the newest the feed is pinned. 0 follows the
   // live tail. Lives here rather than in Feed because the rule that keeps a
   // scrolled-back view anchored has to run wherever messages are appended.
@@ -77,7 +83,7 @@ export interface RoomDeps {
   connect(options: SocketOptions, handlers: SocketHandlers): SocketHandle;
   postMessage(
     options: ApiOptions, threadId: string, body: { details: string; intent: MessageIntent }
-  ): Promise<MessageRecord>;
+  ): Promise<MessageCreatedResponse>;
   markThreadRead(options: ApiOptions, threadId: string, lastReadMessageId: string | null): Promise<void>;
   // POST /threads/{id}/decision, never the deprecated /resolve, which
   // rejects mutating a thread that already has a decision.
@@ -140,6 +146,7 @@ function initialState(): RoomState {
     modal: "none",
     readCounts: {},
     scrollOffset: 0,
+    unresolvedMentions: [],
   };
 }
 
@@ -326,7 +333,7 @@ export function createRoom(deps: RoomDeps): Room {
         setState({ pending: false });
         return;
       }
-      setState({ pending: false, error: null });
+      setState({ pending: false, error: null, unresolvedMentions: message.unresolved_mentions ?? [] });
     } catch (error) {
       // Never logs the message body or token, only enough to diagnose that
       // a reply failed and against which thread. Logged and rethrown
@@ -393,7 +400,11 @@ export function createRoom(deps: RoomDeps): Room {
       // The human who just authored this thread's first message has, by
       // construction, already read up to it, so 1 is the true count, not a
       // guess.
-      setState({ pending: false, error: null, modal: "none", readCounts: { ...state.readCounts, [threadId]: 1 } });
+      setState({
+        pending: false, error: null, modal: "none",
+        readCounts: { ...state.readCounts, [threadId]: 1 },
+        unresolvedMentions: message.unresolved_mentions ?? [],
+      });
       void markRead(threadId, message.id);
     } catch (error) {
       deps.diagnostics?.log("room.startThread.post_failed", {
@@ -603,6 +614,7 @@ export function createRoom(deps: RoomDeps): Room {
         modal: "none",
         readCounts: { ...state.readCounts, [threadId]: knownCount },
         scrollOffset: 0,
+        unresolvedMentions: [],
       });
       deps.diagnostics?.log("room.thread.opened", { threadId });
       void loadInitialMessages(threadId);
