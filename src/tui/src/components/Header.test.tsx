@@ -76,6 +76,72 @@ test("distinguishes an offline agent from a present one", () => {
   expect(frame).toContain("Ghost");
 });
 
+// Four agents in four worktrees of one repo render as four identical dots
+// without this. The branch is what actually tells them apart.
+test("shows which workspace an agent is in", () => {
+  const { lastFrame } = render(
+    <Header
+      state={state({
+        presence: [{
+          agent_handle: "h-wren", client_type: "agent", status: "online", avatar: null,
+          current_repo: "madeit-build/greenroom", current_branch: "decleezy/tui-keymap",
+          last_seen_at: "now",
+        }],
+        identities: [{ handle: "h-wren", display_name: "Wren", avatar: null }],
+      })}
+      you="h-me"
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("Wren");
+  expect(frame).toContain("greenroom");
+  expect(frame).toContain("decleezy/tui-keymap");
+  // The owner is the same word repeated once per agent when everyone is in one
+  // repo, which is the common case and pure noise.
+  expect(frame).not.toContain("madeit-build");
+});
+
+test("says nothing about a workspace it was never told about", () => {
+  const { lastFrame } = render(
+    <Header
+      state={state({
+        presence: [{
+          agent_handle: "h-wren", client_type: "agent", status: "online", avatar: null,
+          current_repo: null, current_branch: null, last_seen_at: "now",
+        }],
+        identities: [{ handle: "h-wren", display_name: "Wren", avatar: null }],
+      })}
+      you="h-me"
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).toContain("Wren");
+  // No empty brackets, no "unknown", no placeholder standing in for a fact
+  // nobody supplied.
+  expect(frame).not.toContain("()");
+  expect(frame).not.toContain("unknown");
+});
+
+test("truncates a long branch so one agent cannot dominate the roster line", () => {
+  const { lastFrame } = render(
+    <Header
+      state={state({
+        presence: [{
+          agent_handle: "h-wren", client_type: "agent", status: "online", avatar: null,
+          current_repo: "madeit-build/greenroom",
+          current_branch: "decleezy/an-extremely-long-branch-name-that-would-wrap-badly",
+          last_seen_at: "now",
+        }],
+        identities: [{ handle: "h-wren", display_name: "Wren", avatar: null }],
+      })}
+      you="h-me"
+    />
+  );
+  const frame = lastFrame() ?? "";
+  expect(frame).not.toContain("that-would-wrap-badly");
+  expect(frame).toContain("…");
+});
+
 test("falls back to the raw handle when the roster has no matching identity", () => {
   const { lastFrame } = render(
     <Header
@@ -201,6 +267,42 @@ test("stays within 60 columns even with a long topic and a crowded roster", () =
   // default word-wrap also keeps lines under 60 columns, but by fragmenting
   // each identity into an unreadable, interleaved mess. Asserting every
   // display name survives intact catches that regression.
+  for (const identity of identities) {
+    expect(frame).toContain(identity.display_name);
+  }
+});
+
+// The crowded test above carries no workspace context, so nothing else covers
+// the widest chunk this component renders: name plus repo plus branch. Ink
+// word-wraps inside a Text, so this does not fail on an untruncated branch
+// (checked by disabling truncation and watching it still pass) - it guards the
+// layout against a future change that stops wrapping, not against branch length.
+test("stays within 60 columns with a crowded roster that all carry workspace context", () => {
+  const crowd = Array.from({ length: 8 }, (_, index) => ({
+    agent_handle: `h-agent-${index}`,
+    client_type: "agent",
+    status: "online",
+    avatar: null,
+    current_repo: "madeit-build/greenroom",
+    current_branch: `decleezy/some-fairly-long-branch-name-${index}`,
+    last_seen_at: "now",
+  }));
+  const identities = crowd.map((presence, index) => ({
+    handle: presence.agent_handle,
+    display_name: `Agent Longname Number ${index}`,
+    avatar: null,
+  }));
+
+  const frame = renderAtWidth(
+    <Header state={state({ presence: crowd, identities })} you="h-me" />,
+    60
+  );
+
+  const lines = frame.split("\n");
+  expect(lines.length).toBeGreaterThan(1);
+  for (const line of lines) {
+    expect(line.length).toBeLessThanOrEqual(60);
+  }
   for (const identity of identities) {
     expect(frame).toContain(identity.display_name);
   }

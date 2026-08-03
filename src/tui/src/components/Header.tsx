@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
 
+import type { PresenceRecord } from "@greenroom/client";
+
 import type { RoomState } from "../room.js";
 import { availableChords } from "../keymap.js";
 
@@ -31,6 +33,30 @@ function statusColor(status: RoomState["status"]): "red" | "yellow" {
 // present rather than silently hiding an agent who is working.
 const PRESENCE_STATUS_OFFLINE = "offline";
 
+// Readability, not layout. Ink word-wraps inside a Text, so an untruncated
+// branch stays within the pane on its own - verified by disabling this and
+// watching the 60-column test still pass. What it does not survive is being
+// scannable: a branch is the only unbounded part of an agent's chunk, and one
+// long one pushes every other agent onto later lines.
+const MAX_BRANCH_LENGTH = 20;
+
+// Only the repository's short name. Every participant is usually in one repo, so
+// the owner is the same word repeated once per agent, and the branch is what
+// actually tells two worktrees apart. The full owner/repo stays on the API for
+// anyone who needs it.
+export function workspaceLabel(presence: PresenceRecord): string | null {
+  const repo = presence.current_repo?.split("/").filter(Boolean).pop() ?? null;
+  const branch = presence.current_branch ?? null;
+  const shortBranch =
+    branch && branch.length > MAX_BRANCH_LENGTH
+      ? `${branch.slice(0, MAX_BRANCH_LENGTH - 1)}…`
+      : branch;
+  // Null rather than a placeholder: an agent whose workspace nobody detected
+  // should read as one we know nothing about, not one working somewhere called
+  // "unknown".
+  return [repo, shortBranch].filter(Boolean).join(" ") || null;
+}
+
 export function Header({ state, you }: HeaderProps) {
   const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
   const label = statusLabel(state.status);
@@ -50,11 +76,13 @@ export function Header({ state, you }: HeaderProps) {
           state.presence.map((presence) => {
             const isYou = presence.agent_handle === you;
             const isOffline = presence.status === PRESENCE_STATUS_OFFLINE;
+            const workspace = workspaceLabel(presence);
             return (
               <Text key={presence.agent_handle} dimColor={isOffline}>
                 {isOffline ? "○ " : "● "}
                 {displayNameFor(state, presence.agent_handle)}
                 {isYou ? " (you)" : ""}
+                {workspace ? <Text dimColor>{` ${workspace}`}</Text> : null}
                 {"  "}
               </Text>
             );
