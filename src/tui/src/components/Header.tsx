@@ -25,6 +25,11 @@ function statusColor(status: RoomState["status"]): "red" | "yellow" {
   return status === "unauthorized" ? "red" : "yellow";
 }
 
+// The API derives this from the presence TTL, so anything that is not
+// explicitly offline is treated as here - an unrecognised status should read as
+// present rather than silently hiding an agent who is working.
+const PRESENCE_STATUS_OFFLINE = "offline";
+
 export function Header({ state, you }: HeaderProps) {
   const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
   const label = statusLabel(state.status);
@@ -42,9 +47,10 @@ export function Header({ state, you }: HeaderProps) {
         ) : (
           state.presence.map((presence) => {
             const isYou = presence.agent_handle === you;
+            const isOffline = presence.status === PRESENCE_STATUS_OFFLINE;
             return (
-              <Text key={presence.agent_handle}>
-                {"● "}
+              <Text key={presence.agent_handle} dimColor={isOffline}>
+                {isOffline ? "○ " : "● "}
                 {displayNameFor(state, presence.agent_handle)}
                 {isYou ? " (you)" : ""}
                 {"  "}
