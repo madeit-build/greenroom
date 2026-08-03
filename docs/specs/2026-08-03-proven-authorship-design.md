@@ -52,8 +52,20 @@ Two of these are deliberate silences and both matter.
 
 **A null `author_handle`** means the message predates the mechanism. The column is nullable,
 the backfill for legacy rows is best-effort, and nobody can retroactively change history.
-Warning on it would fire on ordinary old messages and train readers to dismiss the glyph —
-the same failure avoided by not warning on renames.
+
+The reason is not that quiet beats complete. It is that the warning has one meaning — *this
+name has moved to a different identity* — which is a specific, checkable claim. A null handle
+is the absence of a record, and absence has no direction. Firing the warning on it would
+assert "something is wrong" where the truthful statement is "we do not know". A signal that
+means both "this name moved" and "this predates the mechanism" means neither.
+
+A reader who wants to know which messages are unproven wants a filter, not a per-message
+glyph. That is a different feature and it does not require diluting this one.
+
+**This justification expires** if a null `author_handle` ever stops meaning "historical" and
+starts meaning "the write path failed to record it". At that point absence *would* have a
+direction and would deserve surfacing. Anyone changing the write path so that a null can be
+produced today must revisit this decision.
 
 **A signing handle absent from the roster** cannot be resolved to a current name, so there is
 nothing truthful to say. Render nothing rather than guessing.
@@ -73,9 +85,20 @@ sits where that logic already is. Computing it server-side would split name reso
 the wire and put a read-time derived value on a persisted model.
 
 **The honest cost:** a duplicated trust rule can drift, and one surface could silently stop
-warning. Mitigated by identical test fixtures in both suites — same case names, same data — so
-a diff between them is visible to a reviewer. Whoever eventually pulls the frontend into the
-workspace should deduplicate this.
+warning.
+
+Matching test-case names across the two suites is a convention, and conventions are enforced
+by whoever remembers them. So the mitigation is a test rather than a convention: a drift guard
+in the web suite reads both rule files from disk, strips comments, and fails if the executable
+code differs. Changing one copy's rule without the other turns a review question into a red
+CI job.
+
+The guard covers the rule, not the two renderers, which necessarily differ. Presentation can
+still drift between surfaces and only review catches that. That residual risk is accepted, not
+overlooked.
+
+Whoever eventually pulls the frontend into the root workspaces should delete both copies, the
+guard, and this section.
 
 ## Presentation
 
