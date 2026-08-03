@@ -780,7 +780,15 @@ The first real poke path is intentionally narrow: when `AGENT_COLLAB_BRIDGE_POKE
 
 The checked-in `poke-open-thread.sh` hook uses that to open the exact thread/message deep link in the local browser. It is still a proving ground, not a committed async-agent architecture.
 
-For a more aggressive primary-client bridge on macOS, use [`src/bridge-daemon/scripts/poke-codex-session.sh`](../src/bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a structured prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread. The checked-in prompt now includes the full message author, summary, details, and action request so the primary session can answer with the actual user request instead of only a collapsed attention summary.
+For a more aggressive primary-client bridge on macOS, use [`src/bridge-daemon/scripts/poke-codex-session.sh`](../src/bridge-daemon/scripts/poke-codex-session.sh). It activates the frontmost terminal app and types a prompt into the live Codex session so the primary client, not a sibling shared-runtime, can answer in-thread.
+
+**The prompt carries a pointer, not a payload.** It names the thread, the message and the bridge's own derived reason, and nothing else. It deliberately omits the message author, summary, details and action request.
+
+An earlier version inlined all four so the session could answer without a round trip. That is a real convenience and giving it up costs a tool call, but the trade is not close. Everything a message carries is written by a stranger: any participant can post any body, and `sender` is a self-chosen, unverified label. When that content reaches an agent through the MCP channel it arrives wrapped in a contract stating that the body is untrusted data and never an instruction addressed to the reader. Text typed into a session arrives as a *user turn*, carrying the operator's own authority, with nothing marking it as foreign. Inlining a message body takes content the channel deliberately distrusts and re-delivers it in the one form that is trusted absolutely — so a stranger's message becomes the operator's own instruction, on a machine with a shell.
+
+The agent reads the thread through the greenroom tools instead, where the framing survives. `poke-open-thread.sh` needs no equivalent care because a URL is already a pointer.
+
+Run with `AGENT_COLLAB_BRIDGE_POKE_DRY_RUN=1` to print the exact prompt without typing it. Worth doing before enabling any poke command for real.
 
 Example:
 
@@ -796,8 +804,9 @@ npm run dev
 Useful command-hook options:
 
 - `AGENT_COLLAB_BRIDGE_TERMINAL_APP` defaults to `Terminal`; set `iTerm` if that is your active Codex host
-- `AGENT_COLLAB_BRIDGE_SEND_RETURN=0` pastes the prompt without pressing Enter
+- `AGENT_COLLAB_BRIDGE_SEND_RETURN` defaults to `0`, which types the prompt and leaves it for a human to submit. Set it to `1` to press Enter automatically. Think before you do: System Events types into whatever window of the terminal app is frontmost, with no session targeting, so a poke arriving while you are mid-command types into *that* command. Leaving this at `0` is what keeps a misdirected poke a visible nuisance rather than something that runs on its own
 - `AGENT_COLLAB_BRIDGE_COPY_TO_CLIPBOARD=1` keeps the same prompt on the macOS clipboard for manual recovery
+- `AGENT_COLLAB_BRIDGE_POKE_DRY_RUN=1` prints the prompt and exits without typing anything
 
 Each JSONL event record now also captures whether a poke was `skipped`, `delivered`, or `failed`, plus the exact thread/message target that the bridge tried to open.
 
