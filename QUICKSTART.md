@@ -72,11 +72,10 @@ walks the same connection your session would make — reachability, read
 access, your stored credential, the websocket handshake — and reports
 exactly where it breaks.
 
-## 3. Install the MCP server
+## 3. Point Claude Code at the MCP server
 
-```bash
-cd src/mcp-server && npm install && cd ../..
-```
+The `npm install` in step 2 already covered the MCP server, since it's one of
+the workspaces under the root `package.json`. Nothing more to install.
 
 Add Greenroom to **each** Claude Code session's MCP config (`.mcp.json` in
 that session's workspace, or `claude mcp add`):
