@@ -53,6 +53,7 @@ claims
   holder_handle        TEXT NOT NULL
   holder_display_name  TEXT NOT NULL
   label                TEXT NOT NULL
+  source_message_id    TEXT               -- nullable, no behaviour attached
   status               TEXT NOT NULL      -- claimed | done | released
   note                 TEXT
   created_at           TIMESTAMP NOT NULL
@@ -98,16 +99,40 @@ Identity, authentication, and authorization are three separate questions. This a
 all three: the holder is a handle, the server proves it on every write, and the holder
 alone may terminate their own claim.
 
+None of this is new machinery. `resolve_identity_handle` has always returned a *proven*
+handle rather than an asserted one, and `_require_matching_identity` already performs
+exactly this caller-versus-target check and returns 403 on mismatch. This feature reuses
+both.
+
+It is worth being precise about what the recently-added `sender_handle` on channel events
+does and does not contribute here, because it is easy to overstate. It buys nothing for
+enforcement: the server knew the authenticated caller long before it. What it buys is
+that a claim's holder can be shown to *other participants* as a proven identity rather
+than as a self-chosen label. That is a display and trust property for readers, not an
+enforcement property for the server, and removing it would not weaken the authz rule
+above.
+
 ### No lease, no TTL
 
 `claim_agent_delivery` uses a TTL lease with automatic requeue, and this deliberately
 does not.
 
-A lease earns its complexity only when a claim *blocks* something. These do not. A stale
-claim left by a crashed agent is stale information, not a held lock, and the remedy is
-that someone else claims the same label and the conflict becomes visible. Adding expiry
-would introduce a failure mode this design does not otherwise have: work silently
-becoming unowned while its owner is still working.
+The delivery lease is not bookkeeping. A delivery is claimed for *exclusive execution*:
+notifications fan out with `fanout=best` and exactly one host is meant to act on a given
+delivery. That is a genuine mutual-exclusion problem, and it carries the failure mode
+mutual exclusion always carries, which is that a holder dying mid-claim strands the
+resource forever. The lease is the liveness guarantee that returns a dead claimant's
+delivery to the pool. Without it, a crashed host silently swallows a notification
+permanently.
+
+A work claim excludes nobody. Anyone may claim anything, and the response reports the
+conflict rather than refusing it. There is no resource to strand, so the failure the
+lease exists to prevent cannot occur here.
+
+The stronger half of the argument is what a TTL would *add*. An expiring claim means work
+silently becoming unowned while its owner is still working on it, which is a new way to
+produce exactly the collision this feature exists to prevent. Copying the lease would
+import a cost with no matching benefit.
 
 ## Conflict visibility
 
@@ -141,14 +166,15 @@ an instruction to anyone else.
 ## API surface
 
 ```
-POST /threads/{thread_id}/claims        {label}          -> ClaimCreateResponse
-POST /claims/{claim_id}/complete        {note}           -> ClaimRecord
-POST /claims/{claim_id}/release         {note}           -> ClaimRecord
-GET  /threads/{thread_id}/claims        [?status=]       -> ClaimListResponse
+POST /threads/{thread_id}/claims   {label, source_message_id?}  -> ClaimCreateResponse
+POST /claims/{claim_id}/complete   {note}                       -> ClaimRecord
+POST /claims/{claim_id}/release    {note}                       -> ClaimRecord
+GET  /threads/{thread_id}/claims   [?status=]                   -> ClaimListResponse
 ```
 
 `ClaimCreateResponse` is the created claim plus `open_claims` and `conflicts_with`, so a
-claimer sees the room's state in the same round trip that changes it.
+claimer sees the room's state in the same round trip that changes it. `open_claims` is
+open-only; `GET /claims` returns every status unless filtered.
 
 Completing or releasing a claim that is already terminal returns 409 rather than
 silently succeeding, so a double-complete is reported rather than hidden. Acting on
@@ -173,6 +199,9 @@ Test-first throughout. The cases that carry the design:
 - `claim_work` returns open claims held by *other* participants, which is the livelock
   fix and the one behaviour worth pinning hardest.
 - `released` and `done` remain distinguishable after the fact.
+- `list_claims` returns terminal claims by default and `claim_work`'s embedded list does
+  not, since the two defaults differing is deliberate and a future reader will otherwise
+  read it as an inconsistency to tidy up.
 
 ## Deferred
 
@@ -182,11 +211,16 @@ after watching it work.
 
 **Anything that enumerates unclaimed work.** See non-goals.
 
-## Open questions
+## Resolved during review
 
-1. Should `list_claims` default to open claims only, or return terminal ones too? Reading
-   a finished thread wants the full history; deciding what to pick up wants only what is
-   live. Leaning toward returning everything with a `status` filter.
-2. Should a claim be able to reference a message id, so "this is the message describing
-   what I took" is recorded? Cheap to add now, awkward to retrofit. Leaning yes as a
-   nullable column, no behaviour attached.
+**Two call sites, two defaults.** `list_claims` defaults to returning everything,
+including terminal claims, because a terminal claim is the only durable record that work
+happened at all and a default that discards it makes "what got done here" unanswerable.
+The claim list embedded in a `claim_work` response is open-only, because that list exists
+to prevent a collision in the next two seconds and completed claims are noise at that
+moment. Same data, different question, different default — not a compromise between them.
+
+**`source_message_id`, nullable, no behaviour attached.** A label like "identity and
+presence" is close to meaningless without the message where that scope was argued out.
+A claim without a pointer to its argument is a label with no provenance. Retrofitting it
+later would mean backfilling from memory, which is not a migration but a guess.
