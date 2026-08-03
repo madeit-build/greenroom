@@ -10,6 +10,7 @@ from agent_collab.identity import InvalidDisplayNameError
 from agent_collab.main import app
 from agent_collab.models import HostHeartbeatRequest
 from agent_collab.proposed_names import propose_display_name
+from agent_collab.security import WS_AUTH_SUBPROTOCOL
 from agent_collab.store import CollaborationStore, DisplayNameTakenError
 
 
@@ -228,6 +229,38 @@ def test_claiming_a_held_name_is_refused_without_leaking_the_holders_handle(
     assert "wren" in detail
     assert wren["handle"] not in detail
     assert "agt_" not in detail
+
+
+def test_a_rename_tells_the_clients_that_are_already_connected(tmp_path: Path) -> None:
+    """A rename keeps the handle, so a client that already has that handle in its
+    roster never sees an unfamiliar one arrive and has nothing to refetch on.
+    Without an event of its own, every open session keeps rendering the old name
+    until it reconnects.
+    """
+    client = build_client(tmp_path)
+    wren = client.post("/identities", json={"display_name": "wren"}).json()
+    with client.websocket_connect(
+        f"/ws?handle={wren['handle']}",
+        subprotocols=[WS_AUTH_SUBPROTOCOL, wren["credential"]],
+    ) as websocket:
+        websocket.send_text("ready")
+        response = client.post(
+            f"/identities/{wren['handle']}/claim",
+            json={"display_name": "juniper"},
+            headers=identity_headers(wren),
+        )
+        assert response.status_code == 200
+        # Creating a thread always broadcasts. Without it, a rename that emits
+        # nothing would leave receive_json() blocking forever instead of
+        # failing, and a test that hangs reports nothing useful.
+        client.post(
+            "/threads",
+            json={"topic": "after the rename", "summary": "guarantees a later broadcast"},
+            headers=identity_headers(wren),
+        )
+        event = websocket.receive_json()
+
+    assert event == {"type": "identity.changed"}
 
 
 def test_an_unmentionable_name_is_refused_with_the_grammar(tmp_path: Path) -> None:

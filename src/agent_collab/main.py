@@ -187,6 +187,13 @@ async def broadcast_presence_updated(presence: PresenceRecord) -> None:
     await broadcast_presence_change()
 
 
+async def broadcast_identity_change() -> None:
+    # A rename keeps the handle, so no presence or thread event a client already
+    # listens to carries any sign that a display name moved. Without this, an
+    # open session renders the old name until it reconnects.
+    await _broadcast({"type": "identity.changed"})
+
+
 async def broadcast_host_change() -> None:
     await _broadcast({"type": "host.changed"})
 
@@ -402,7 +409,7 @@ def list_identities(
 
 
 @app.post("/identities/{handle}/claim", response_model=IdentityRecord)
-def claim_identity(
+async def claim_identity(
     handle: str,
     request: ClaimIdentityRequest,
     current_handle: Annotated[str, Depends(resolve_identity_handle)],
@@ -413,13 +420,15 @@ def claim_identity(
     # with a 401, and the check above makes `handle` the same string, so there
     # is no second existence check to do here.
     try:
-        return store.claim_display_name(
+        identity = store.claim_display_name(
             handle, display_name=request.display_name, avatar=request.avatar
         )
     except InvalidDisplayNameError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except DisplayNameTakenError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    await broadcast_identity_change()
+    return identity
 
 
 @app.post("/identities/{target_handle}/adopt", response_model=MintIdentityResponse)
