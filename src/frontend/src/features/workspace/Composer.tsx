@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { MessageForm, MessageIntent } from "@/types";
+import type { MessageCreatedResponse, MessageForm, MessageIntent } from "@/types";
 import { activeMentionQuery, mentionableHandles, parseExplicitMentions } from "@/lib/mentions";
 import { useSendMessage } from "@/lib/api/mutations";
 import { useWorkspace } from "@/state/workspace/context";
@@ -44,6 +44,18 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
   const detailsRef = useRef<HTMLTextAreaElement | null>(null);
   const [activeField, setActiveField] = useState<MessageField>("details");
   const pendingSelectionRef = useRef<{ field: MessageField; cursor: number } | null>(null);
+
+  // From the last SUCCESSFUL send only. A send that never reached the server
+  // has no opinion about routing, so a failure must not overwrite what the last
+  // success reported -- replacing a fact with an absence is worse than silence.
+  const [unresolvedMentions, setUnresolvedMentions] = useState<string[]>([]);
+  // Reset during render on a thread change rather than in an effect, so a
+  // warning earned in one thread is never briefly painted over another.
+  const [warningThreadId, setWarningThreadId] = useState(threadId);
+  if (warningThreadId !== threadId) {
+    setWarningThreadId(threadId);
+    setUnresolvedMentions([]);
+  }
 
   useEffect(() => {
     const pending = pendingSelectionRef.current;
@@ -117,7 +129,14 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
         artifacts: normalizedArtifacts(messageForm.artifacts),
         intent: effectiveIntent,
       },
-      { onSuccess: () => dispatch({ type: "RESET_MESSAGE_FORM" }) },
+      {
+        onSuccess: (created: MessageCreatedResponse) => {
+          dispatch({ type: "RESET_MESSAGE_FORM" });
+          // Absent reads the same as empty: an older server that does not
+          // report the field must not produce a warning.
+          setUnresolvedMentions(created?.unresolved_mentions ?? []);
+        },
+      },
     );
   }
 
@@ -234,6 +253,29 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
         value={messageForm.artifacts}
         onChange={(event) => updateField("artifacts", event.currentTarget.value)}
       />
+
+      {/* Deliberately loud, because the failure it reports is silent: a mention
+          of a name nobody holds routes to nobody and the author walks away
+          believing they were heard. Never blocks the send -- the message is
+          already posted by the time this renders, and a typo should not cost
+          someone the text they wrote. */}
+      {unresolvedMentions.length > 0 ? (
+        <div
+          role="status"
+          data-testid="unresolved-mentions"
+          className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <p className="font-semibold">
+            {"⚠ "}
+            {unresolvedMentions.map((name) => `@${name}`).join(", ")}
+            {" reached nobody"}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Nobody holds that name, so the message was posted but woke no one. Check the spelling
+            and say it again, or use @all to reach everyone.
+          </p>
+        </div>
+      ) : null}
 
       <div className="flex justify-end gap-2">
         <Button variant="subtle" onClick={handleClear}>

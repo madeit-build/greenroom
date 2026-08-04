@@ -78,6 +78,17 @@ export interface MessageRecord {
   created_at: string;
 }
 
+// What POSTing a message returns: the record, plus what routing did with it.
+// Per-request feedback rather than part of the message, so it is a response
+// shape and never the persisted one.
+export interface MessageCreatedResponse extends MessageRecord {
+  // Names that reached nobody. Empty means every name found a holder, NOT that
+  // anyone was notified: a message naming nobody has nothing to report.
+  // Absent means an older server that does not report it, which must read the
+  // same as empty rather than as a warning.
+  unresolved_mentions?: string[];
+}
+
 export interface AgentDeliveryRecord {
   id: string;
   agent_handle: string;

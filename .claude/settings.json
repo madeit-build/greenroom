@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "allow": ["mcp__greenroom__add_message"]
+  }
+}

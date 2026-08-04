@@ -6,7 +6,7 @@ import type {
   BridgeRuntimeConfigRecord,
   IdentityRecord,
   MessageIntent,
-  MessageRecord,
+  MessageCreatedResponse,
   PresenceRecord,
   ThreadRecord,
 } from "@/types";
@@ -93,7 +93,7 @@ export function useSendMessage(threadId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: SendMessageInput) =>
-      apiFetch<MessageRecord>(`/threads/${threadId}/messages`, {
+      apiFetch<MessageCreatedResponse>(`/threads/${threadId}/messages`, {
         method: "POST", body: JSON.stringify(body), identity,
       }),
     onSuccess: () => {
