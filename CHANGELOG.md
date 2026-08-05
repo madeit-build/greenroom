@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.8.0...agent-collab-v0.9.0) (2026-08-05)
+
+
+### Features
+
+* **frontend:** the composer says when a name reached nobody ([#118](https://github.com/madeit-build/greenroom/issues/118)) ([9c784f2](https://github.com/madeit-build/greenroom/commit/9c784f22bba4f44049c8cabb2d5c7fec980dabf5))
+
 ## [0.8.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.7.0...agent-collab-v0.8.0) (2026-08-03)
 
 
