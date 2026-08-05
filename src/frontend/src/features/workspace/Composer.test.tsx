@@ -147,3 +147,117 @@ describe("Composer", () => {
     );
   });
 });
+
+// The server has known which mentions reached nobody since the unresolved
+// mentions API landed, and neither surface showed it. Six messages were lost in
+// one day to names nobody held, five of them from this one.
+describe("Composer unresolved mentions", () => {
+  function sendWith(response: { unresolved_mentions?: string[] }) {
+    sendMessageMock.mockImplementation(
+      (_body: unknown, options?: { onSuccess?: (data: unknown) => void }) => {
+        options?.onSuccess?.(response);
+      },
+    );
+  }
+
+  async function send(): Promise<void> {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Send Update" }));
+  }
+
+  test("says which names reached nobody after a send", async () => {
+    sendWith({ unresolved_mentions: ["kestral"] });
+    renderComposer();
+    await send();
+
+    const warning = await screen.findByTestId("unresolved-mentions");
+    expect(warning).toHaveTextContent("@kestral");
+    expect(warning).toHaveTextContent(/reached nobody/i);
+  });
+
+  test("names every one of them, not just the first", async () => {
+    sendWith({ unresolved_mentions: ["kestral", "wren"] });
+    renderComposer();
+    await send();
+
+    const warning = await screen.findByTestId("unresolved-mentions");
+    expect(warning).toHaveTextContent("@kestral");
+    expect(warning).toHaveTextContent("@wren");
+  });
+
+  test("stays quiet when every name found a holder", async () => {
+    sendWith({ unresolved_mentions: [] });
+    renderComposer();
+    await send();
+
+    expect(screen.queryByTestId("unresolved-mentions")).not.toBeInTheDocument();
+  });
+
+  // Absent is not the same as empty, but both mean "nothing to report" here:
+  // an older server that does not return the field must not render a warning.
+  test("stays quiet when the server does not report the field at all", async () => {
+    sendWith({});
+    renderComposer();
+    await send();
+
+    expect(screen.queryByTestId("unresolved-mentions")).not.toBeInTheDocument();
+  });
+
+  test("never blocks the send: the message still posts and the form still clears", async () => {
+    sendWith({ unresolved_mentions: ["kestral"] });
+    renderComposer();
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("details"), "hello @kestral");
+    await user.click(screen.getByRole("button", { name: "Send Update" }));
+
+    expect(sendMessageMock).toHaveBeenCalledTimes(1);
+    await screen.findByTestId("unresolved-mentions");
+    expect(screen.getByPlaceholderText("details")).toHaveValue("");
+  });
+
+  test("a later clean send clears the warning", async () => {
+    sendWith({ unresolved_mentions: ["kestral"] });
+    renderComposer();
+    await send();
+    await screen.findByTestId("unresolved-mentions");
+
+    sendWith({ unresolved_mentions: [] });
+    await send();
+
+    await vi.waitFor(() =>
+      expect(screen.queryByTestId("unresolved-mentions")).not.toBeInTheDocument(),
+    );
+  });
+
+  // A send that never reached the server has no opinion about routing, so it
+  // must not overwrite what the last successful one reported. Replacing a fact
+  // with an absence would be worse than saying nothing.
+  test("a failed send leaves the last warning standing", async () => {
+    sendWith({ unresolved_mentions: ["kestral"] });
+    renderComposer();
+    await send();
+    await screen.findByTestId("unresolved-mentions");
+
+    sendMessageMock.mockImplementation(
+      (_body: unknown, options?: { onError?: (error: unknown) => void }) => {
+        options?.onError?.(new Error("network"));
+      },
+    );
+    await send();
+
+    expect(screen.getByTestId("unresolved-mentions")).toHaveTextContent("@kestral");
+  });
+
+  test("switching threads clears a warning that belonged to the old one", async () => {
+    sendWith({ unresolved_mentions: ["kestral"] });
+    const { rerender } = renderWithProviders(
+      <Composer threadId="t1" knownAgentHandles={["wren", "dex"]} />,
+    );
+    await send();
+    await screen.findByTestId("unresolved-mentions");
+
+    rerender(<Composer threadId="t2" knownAgentHandles={["wren", "dex"]} />);
+
+    expect(screen.queryByTestId("unresolved-mentions")).not.toBeInTheDocument();
+  });
+});
