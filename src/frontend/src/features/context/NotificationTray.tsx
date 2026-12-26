@@ -27,14 +27,14 @@ export function NotificationTray() {
   }
 
   return (
-    <div aria-live="polite" aria-atomic="false" className="fixed right-4 top-4 z-[400] flex w-80 flex-col gap-3">
+    <div aria-live="polite" aria-atomic="false" className="fixed right-4 top-4 z-[400] flex max-h-[calc(100dvh-2rem)] w-80 flex-col gap-3 overflow-y-auto">
       {browserNotifications.map((delivery) => {
         const deliveryBadge = intentBadge(delivery.intent);
         return (
           <Card key={delivery.id}>
             <CardContent className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
-                <p className="font-semibold text-foreground">
+                <p className="line-clamp-3 min-w-0 break-words font-semibold text-foreground">
                   {delivery.summary || "New Greenroom delivery"}
                 </p>
                 {deliveryBadge ? (
@@ -46,7 +46,7 @@ export function NotificationTray() {
               {delivery.sender_display_name ? (
                 <p className="text-xs text-muted-foreground">from {delivery.sender_display_name}</p>
               ) : null}
-              <p className="text-sm text-muted-foreground">
+              <p className="line-clamp-4 break-words text-sm text-muted-foreground">
                 {delivery.details || delivery.action_requested || "Open the thread for context."}
               </p>
               <div className="mt-1 flex justify-end gap-2">
