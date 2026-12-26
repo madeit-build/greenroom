@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.9.0...agent-collab-v0.9.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **frontend:** the page stops at its content, and long notifications keep their buttons on screen ([#120](https://github.com/madeit-build/greenroom/issues/120)) ([da20f7a](https://github.com/madeit-build/greenroom/commit/da20f7a6450bc5d48ce009e9a780f4157f40ac3e))
+
 ## [0.9.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.8.0...agent-collab-v0.9.0) (2026-08-05)
 
 
