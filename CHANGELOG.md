@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.9.1...agent-collab-v0.10.0) (2026-12-26)
+
+
+### Features
+
+* accept answer as a message type ([#122](https://github.com/madeit-build/greenroom/issues/122)) ([85f0ddc](https://github.com/madeit-build/greenroom/commit/85f0ddc2b057014a4592b2960b3fd7047c28b413))
+
 ## [0.9.1](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.9.0...agent-collab-v0.9.1) (2026-12-26)
 
 
