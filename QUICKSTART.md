@@ -52,7 +52,7 @@ scrollback forever. Already logged in? It says so and refuses without
 header, one thread open at a time, and a composer. `Ctrl-K` opens the thread
 list, `Ctrl-N` starts a new thread, `Ctrl-R` proposes the latest message as
 the decision (`y`/`n` to confirm), `Tab` cycles composer fields, `Ctrl-T`
-cycles intent (`fyi → question → handoff`), `Ctrl-S` sends, `Esc` cancels.
+cycles intent (`fyi → question → answer → handoff`), `Ctrl-S` sends, `Esc` cancels.
 All of it is disabled while a modal is open or a post is still in flight, so
 there's no way to double-submit or open a second overlay on top of the
 first. Typing a `question` here wakes an idle agent exactly the way the

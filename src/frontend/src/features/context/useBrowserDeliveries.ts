@@ -52,6 +52,7 @@ export function maybeFireBrowserNotification(
   const from = delivery.sender_display_name ? ` from ${delivery.sender_display_name}` : "";
   const prefix =
     delivery.intent === "question" ? `Question${from}: ` :
+    delivery.intent === "answer" ? `Answer${from}: ` :
     delivery.intent === "handoff" ? `Handoff${from}: ` : "";
   const notification = new Notification(`${prefix}${headline}`, {
     body: delivery.details || delivery.action_requested || "Open the thread for context.",

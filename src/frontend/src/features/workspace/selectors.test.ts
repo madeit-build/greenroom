@@ -91,8 +91,9 @@ describe("intentBadge", () => {
     expect(intentBadge("fyi")).toBeNull();
   });
 
-  test("question and handoff each get a badge", () => {
+  test("question, answer and handoff each get a badge", () => {
     expect(intentBadge("question")).toEqual({ label: "question", tone: "question" });
+    expect(intentBadge("answer")).toEqual({ label: "answer", tone: "answer" });
     expect(intentBadge("handoff")).toEqual({ label: "handoff", tone: "handoff" });
   });
 

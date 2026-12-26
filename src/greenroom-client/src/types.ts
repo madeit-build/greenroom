@@ -46,7 +46,7 @@ export interface ThreadRecord {
   decided_by: string | null;
 }
 
-export type MessageIntent = "fyi" | "question" | "handoff";
+export type MessageIntent = "fyi" | "question" | "answer" | "handoff";
 
 export interface MessageRecord {
   id: string;

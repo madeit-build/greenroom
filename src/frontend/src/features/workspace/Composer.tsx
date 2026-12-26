@@ -202,7 +202,7 @@ export function Composer({ threadId, knownAgentHandles, threadDecided = false }:
 
       <fieldset className="flex items-center gap-3" disabled={!intentEnabled}>
         <legend className="sr-only">Intent</legend>
-        {(["fyi", "question", "handoff"] as const).map((value) => (
+        {(["fyi", "question", "answer", "handoff"] as const).map((value) => (
           <label
             key={value}
             className={cn(

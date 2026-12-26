@@ -7,10 +7,11 @@ import type { MessageIntent } from "@greenroom/client";
 const MARKERS: Record<MessageIntent, string> = {
   fyi: "·",
   question: "?",
+  answer: "=",
   handoff: "→",
 };
 
-export const INTENT_ORDER: MessageIntent[] = ["fyi", "question", "handoff"];
+export const INTENT_ORDER: MessageIntent[] = ["fyi", "question", "answer", "handoff"];
 
 // An intent the server added but this build does not know renders as fyi
 // rather than as a blank column.

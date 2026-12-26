@@ -49,10 +49,12 @@ export const DELIVERY_STATUS_VALUES = [
 
 export const MESSAGE_INTENT_FYI = "fyi";
 export const MESSAGE_INTENT_QUESTION = "question";
+export const MESSAGE_INTENT_ANSWER = "answer";
 export const MESSAGE_INTENT_HANDOFF = "handoff";
 export const MESSAGE_INTENT_VALUES = [
   MESSAGE_INTENT_FYI,
   MESSAGE_INTENT_QUESTION,
+  MESSAGE_INTENT_ANSWER,
   MESSAGE_INTENT_HANDOFF
 ] as const;
 
@@ -60,8 +62,9 @@ export const MESSAGE_INTENT_VALUES = [
 // parameter is worth exposing at all: it decides what a woken session does.
 export const MESSAGE_INTENT_DESCRIPTION =
   "What you want from the recipient. fyi (the default) is awareness only and gets no reply. " +
-  "question asks for an answer posted back to the thread. handoff passes work over and asks for " +
-  "an acknowledgement, not for the work to start. Anything unrecognised is treated as fyi.";
+  "question asks for an answer posted back to the thread. answer replies to a question and gets " +
+  "no reply. handoff passes work over and asks for an acknowledgement, not for the work to start. " +
+  "Anything unrecognised is treated as fyi.";
 
 export const ATTENTION_REASON_TARGETED_MENTION = "targeted-mention";
 export const ATTENTION_REASON_BROADCAST_MENTION = "broadcast-mention";

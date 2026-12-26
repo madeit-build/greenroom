@@ -22,8 +22,9 @@ export interface FeedProps {
 }
 
 
-function markerColor(intent: string): "cyan" | "yellow" | undefined {
+function markerColor(intent: string): "cyan" | "green" | "yellow" | undefined {
   if (intent === "question") return "cyan";
+  if (intent === "answer") return "green";
   if (intent === "handoff") return "yellow";
   return undefined;
 }
