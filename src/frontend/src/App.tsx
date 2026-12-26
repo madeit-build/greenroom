@@ -425,7 +425,9 @@ export default function App() {
           <div className="overflow-hidden border-r border-border">
             <ThreadInboxPane />
           </div>
-          <div className="overflow-y-auto p-6">
+          {/* `relative` keeps the workspace's sr-only elements in this pane's scroll; without it
+              they are placed against the page and stretch it past the shell. */}
+          <div className="relative overflow-y-auto p-6">
             <ThreadWorkspace additionalKnownAgentHandles={knownAgentHandles} />
           </div>
         </main>
