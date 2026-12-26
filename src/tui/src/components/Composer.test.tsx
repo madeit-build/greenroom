@@ -71,11 +71,13 @@ test("Tab moves focus to the next field and wraps at the end", async () => {
 
 // Ctrl-I and Tab are the same byte (0x09) on the wire, so Ctrl-T is the
 // substitute binding for cycling intent; it produces a distinct sequence.
-test("^t cycles intent fyi -> question -> handoff -> fyi", async () => {
+test("^t cycles intent fyi -> question -> answer -> handoff -> fyi", async () => {
   const { lastFrame, stdin } = render(<Composer fields={ONE_FIELD} {...baseProps()} intent="fyi" />);
   expect(lastFrame()).toContain("fyi");
   stdin.write("\x14"); // Ctrl-T
   await waitForFrame(lastFrame, "question");
+  stdin.write("\x14");
+  await waitForFrame(lastFrame, "answer");
   stdin.write("\x14");
   await waitForFrame(lastFrame, "handoff");
   stdin.write("\x14");

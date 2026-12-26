@@ -45,6 +45,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",
@@ -203,6 +204,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",
@@ -986,6 +988,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",
@@ -1063,6 +1066,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",
@@ -1239,6 +1243,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",
@@ -1352,6 +1357,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",
@@ -1481,6 +1487,7 @@
             "enum": [
               "fyi",
               "question",
+              "answer",
               "handoff"
             ],
             "title": "Intent",

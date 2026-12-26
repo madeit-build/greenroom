@@ -40,11 +40,12 @@ export function messageIntentChips(message: MessageRecord, knownAgentHandles: st
   return chips;
 }
 
-// fyi is most traffic, so badging it is noise. Only the two that need someone
-// carry a chip, which puts the eye where it belongs. Anything unrecognised is
-// treated as fyi, matching how every other consumer defaults defensively.
+// fyi is most traffic, so badging it is noise. The ones that need someone, or
+// settle what someone asked, carry a chip. Anything unrecognised is treated as
+// fyi, matching how every other consumer defaults defensively.
 export function intentBadge(intent: MessageIntent): IntentBadge | null {
   if (intent === "question") return { label: "question", tone: "question" };
+  if (intent === "answer") return { label: "answer", tone: "answer" };
   if (intent === "handoff") return { label: "handoff", tone: "handoff" };
   return null;
 }

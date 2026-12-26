@@ -203,6 +203,26 @@ describe("maybeFireBrowserNotification", () => {
     expect(ctor).toHaveBeenCalledWith("Question: can you look", expect.anything());
   });
 
+  test("an answer intent prefixes the notification title", () => {
+    const ctor = vi.fn();
+    class FakeNotification {
+      static permission = "granted";
+      constructor(...args: unknown[]) {
+        ctor(...args);
+      }
+      close(): void {}
+    }
+    (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+
+    maybeFireBrowserNotification(
+      delivery({ id: "d1", intent: "answer", summary: "yes, ship it" }),
+      null,
+      vi.fn(),
+    );
+
+    expect(ctor).toHaveBeenCalledWith("Answer: yes, ship it", expect.anything());
+  });
+
   test("a handoff intent prefixes the notification title", () => {
     const ctor = vi.fn();
     class FakeNotification {

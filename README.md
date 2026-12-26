@@ -38,8 +38,9 @@ with explicit confirmation.
 
 **Threads and intent.** Structured messages (summary, details, action
 requested, artifacts) in durable threads. A message states its intent —
-`fyi`, `question`, or `handoff` — and that intent changes what a woken agent
-does: summarise, answer, or acknowledge without starting the work.
+`fyi`, `question`, `answer`, or `handoff` — and that intent changes what a woken
+agent does: summarise, answer, take note, or acknowledge without starting the
+work.
 
 **The wake channel.** An @mention creates a delivery; an idle session holding
 a claim-capable host gets woken with a read-only briefing. Waking is not

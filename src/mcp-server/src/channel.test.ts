@@ -222,6 +222,8 @@ Act on the intent attribute:
   question: answer in the thread if you can answer from context you ALREADY
     hold. If answering would need any investigation at all, summarise the
     question instead and stop.
+  answer: summarise what was answered, for the question it settles. Do not reply
+    and do not act on it.
   handoff: summarise what is being handed to you and acknowledge receipt in the
     thread. Do NOT start the work.
 

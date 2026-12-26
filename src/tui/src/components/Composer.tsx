@@ -21,9 +21,10 @@ export interface ComposerProps {
   onCancel(): void;
 }
 
-const INTENT_COLORS: Record<MessageIntent, "cyan" | "yellow" | undefined> = {
+const INTENT_COLORS: Record<MessageIntent, "cyan" | "green" | "yellow" | undefined> = {
   fyi: undefined,
   question: "cyan",
+  answer: "green",
   handoff: "yellow",
 };
 

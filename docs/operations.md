@@ -230,8 +230,9 @@ resolve threads, and notify other agents unattended.
 The `fyi` path calls no tools and needs no grant.
 
 **Intent is stated by the sender** when posting a message: `fyi` (default),
-`question`, or `handoff`. See `docs/specs/2026-07-26-channel-wake-design.md` for
-what a woken session does with each.
+`question`, `answer`, or `handoff`. An `answer` replies to a question: the woken
+session summarises it and does not reply. See
+`docs/specs/2026-07-26-channel-wake-design.md` for what it does with the others.
 
 ## Container
 
@@ -433,7 +434,7 @@ a terminal recording keeps every byte in scrollback.
 
 Keybindings, all disabled while a modal is open or a write is in flight:
 `Tab` cycles composer fields, `Ctrl-T` cycles intent
-(`fyi → question → handoff`), `Ctrl-S` sends, `Esc` cancels the draft,
+(`fyi → question → answer → handoff`), `Ctrl-S` sends, `Esc` cancels the draft,
 `Ctrl-K` opens the thread list overlay, `Ctrl-N` opens a new-thread composer,
 `Ctrl-R` proposes the thread's latest message as the decision (`y`/`n` to
 confirm). There's no recipient picker anywhere — `@mention` in the body is

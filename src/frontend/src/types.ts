@@ -137,7 +137,7 @@ export interface NewThreadForm {
   initialArtifacts: string;
 }
 
-export type MessageIntent = "fyi" | "question" | "handoff";
+export type MessageIntent = "fyi" | "question" | "answer" | "handoff";
 
 export interface MessageForm {
   details: string;
@@ -211,9 +211,9 @@ export interface MessageIntentChip {
 }
 
 // Distinct from MessageIntentChip above, which is about mentions and
-// action-requested. This one is the fyi/question/handoff enum that changes
+// action-requested. This one is the fyi/question/answer/handoff enum that changes
 // what a woken agent does.
-export type IntentBadgeTone = "question" | "handoff";
+export type IntentBadgeTone = "question" | "answer" | "handoff";
 
 export interface IntentBadge {
   label: string;

@@ -1811,6 +1811,19 @@ def test_unrecognised_intent_is_rejected_not_silently_kept(client):
     assert response.status_code == 422
 
 
+def test_an_answer_wakes_the_asker_as_an_answer(client):
+    wren = identity_headers(client, "wren")
+    thread = _thread(client)
+    response = client.post(
+        f"/threads/{thread['id']}/messages",
+        json={"details": "@wren yes, it is on the calendar", "intent": "answer"},
+        headers=identity_headers(client, "matt"),
+    )
+    assert response.status_code == 200, response.text
+    attention = client.get(f"/identities/{identity_handle(client, 'wren')}/inbox", headers=wren).json()
+    assert [item["intent"] for item in attention] == ["answer"]
+
+
 def test_notify_plan_echoes_requested_intent(client):
     response = client.post(
         f"/identities/{identity_handle(client, 'wren')}/notify/plan",

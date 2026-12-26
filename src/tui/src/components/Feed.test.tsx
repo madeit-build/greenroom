@@ -60,11 +60,16 @@ test("renders the author's display name rather than the raw handle", () => {
   expect(frame).not.toContain("h-raw-handle-9f2");
 });
 
-test("shows the intent marker for question, handoff, and fyi", () => {
+test("shows the intent marker for question, answer, handoff, and fyi", () => {
   const question = render(
     <Feed messages={[message({ intent: "question", details: "should we ship" })]} height={10} resolveName={identity} identities={[]} />
   );
   expect(question.lastFrame()).toContain("?");
+
+  const answer = render(
+    <Feed messages={[message({ intent: "answer", details: "yes, ship it" })]} height={10} resolveName={identity} identities={[]} />
+  );
+  expect(answer.lastFrame()).toContain("=");
 
   const handoff = render(
     <Feed messages={[message({ intent: "handoff", details: "over to you" })]} height={10} resolveName={identity} identities={[]} />

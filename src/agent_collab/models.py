@@ -50,11 +50,12 @@ AttentionReason = Literal[ATTENTION_REASON_TARGETED_MENTION, ATTENTION_REASON_BR
 
 INTENT_FYI = "fyi"
 INTENT_QUESTION = "question"
+INTENT_ANSWER = "answer"
 INTENT_HANDOFF = "handoff"
 
 # The default is deliberate and load-bearing. A sender who says nothing gets the
 # behaviour that cannot surprise them: the woken session surfaces and stops.
-MessageIntent = Literal[INTENT_FYI, INTENT_QUESTION, INTENT_HANDOFF]
+MessageIntent = Literal[INTENT_FYI, INTENT_QUESTION, INTENT_ANSWER, INTENT_HANDOFF]
 HostCapability = Literal[
     CAPABILITY_ACKNOWLEDGE,
     CAPABILITY_CLAIM,

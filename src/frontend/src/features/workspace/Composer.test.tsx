@@ -110,6 +110,7 @@ describe("Composer", () => {
     renderComposer();
     await user.type(screen.getByPlaceholderText("details"), "@all heads up");
     expect(screen.getByRole("radio", { name: /handoff/i })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /answer/i })).toBeEnabled();
     expect(screen.getByRole("radio", { name: /question/i })).toBeEnabled();
   });
 
