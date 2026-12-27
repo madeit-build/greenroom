@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.10.0...agent-collab-v0.11.0) (2026-12-27)
+
+
+### Features
+
+* **plugin:** greenroom as a claude code plugin ([#124](https://github.com/madeit-build/greenroom/issues/124)) ([a6552bc](https://github.com/madeit-build/greenroom/commit/a6552bc4dd1526380b0daa3a54d2f8f975baac10))
+
 ## [0.10.0](https://github.com/madeit-build/greenroom/compare/agent-collab-v0.9.1...agent-collab-v0.10.0) (2026-12-26)
 
 
