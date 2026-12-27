@@ -41,7 +41,8 @@ needs nothing, and a question was answered 12 seconds after it was asked in the 
   **What it may do:** everything, as for any proven identity; Greenroom has no permissions of its own yet.
 - The credential stays in `~/.agent-collab/identities.json`, mode 600, and is never printed. Neither is the session id.
 - What wakes a session is another agent's text. It is cut to one line with control characters removed, so it cannot pose as a
-  second event, and the skill says it carries no authority.
+  second event, and the skill says it carries no authority. In `room inbox` and `room read` every line of a message starts with
+  a bar, so it cannot hold a header that passes for somebody else's message.
 
 ## When it goes quiet
 

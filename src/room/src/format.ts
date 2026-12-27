@@ -21,11 +21,16 @@ export function announce(items: InboxItem[]): string {
     + `${oneLine(item.message_summary || item.message_details)} (read it with: room inbox)`).join("\n");
 }
 
-const body = (parts: { summary?: string | null; details?: string | null; ask?: string | null }): string => [
+// Every line somebody else wrote starts with a bar, and no line of ours does. Otherwise a message could hold a header of its
+// own and pass for a second message, from anybody it likes.
+const quoted = (text: string): string => text.replace(/\r\n?|[\u2028\u2029\u0085]/g, "\n")
+  .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").split("\n").map((line) => `| ${line}`.trimEnd()).join("\n");
+
+const body = (parts: { summary?: string | null; details?: string | null; ask?: string | null }): string => quoted([
   parts.summary ? `**${oneLine(parts.summary, 600)}**` : null,
   parts.details,
   parts.ask ? `Asked for: ${oneLine(parts.ask, 600)}` : null,
-].filter(Boolean).join("\n\n");
+].filter(Boolean).join("\n\n"));
 
 export function inboxText(items: InboxItem[]): string {
   if (items.length === 0) return "Nothing is waiting for you.";

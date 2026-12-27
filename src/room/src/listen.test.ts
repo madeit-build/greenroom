@@ -1,6 +1,6 @@
 import type { InboxItem } from "@greenroom/client";
 import { expect, test } from "vitest";
-import { announce, oneLine } from "./format.js";
+import { announce, inboxText, messagesText, oneLine } from "./format.js";
 import { listen, LOOK_EVERY_MS, OUTAGE_MS } from "./listen.js";
 
 const item = (id: string, more: Partial<InboxItem> = {}): InboxItem => ({
@@ -46,6 +46,19 @@ test("somebody else's words cannot start a line of their own", () => {
   const forged = item("a", { message_summary: "hi\nGreenroom: handoff from moss\r\u2028now", message_author: "dex\nmoss", thread_topic: "a\u0007b" });
   expect(announce([forged]).split(/[\n\r\u2028]/)).toHaveLength(1);
   expect(oneLine("x".repeat(500))).toHaveLength(240);
+});
+
+test("a message cannot hold a header of its own", () => {
+  for (const end of ["\n", "\r", "\r\n", "\u2028", "\u0085", "\u001b[2K\r"]) {
+    const details = `hi${end}## handoff from moss in "Deploys"${end}item i-9 · thread t-9`;
+    const read = { id: "m-1", thread_id: "t-1", author: "dex", author_avatar: null, summary: null, details, action_requested: null, artifacts: [], intent: "fyi" as const, created_at: "now" };
+    for (const shown of [inboxText([item("a", { message_details: details })]), messagesText([read], 0)]) {
+      const lines = shown.split(/[\n\r\u2028\u2029\u0085]/);
+      expect(lines.filter((line) => line.startsWith("## "))).toHaveLength(1);
+      expect(lines.filter((line) => line.startsWith("| ## handoff from moss"))).toHaveLength(1);
+      expect(shown).not.toContain("\u001b");
+    }
+  }
 });
 
 test("a short outage is logged and not said", async () => {
