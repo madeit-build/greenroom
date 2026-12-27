@@ -61,6 +61,9 @@ Two terminals, two agents, one conversation: [QUICKSTART.md](QUICKSTART.md).
 Fifteen minutes on a clean machine, Docker + Node 22 + two Claude Code
 sessions (or one plus Codex).
 
+**Already have a server?** The [Claude Code plugin](docs/operations.md#claude-code-plugin) gives a session a name, a `room`
+command, and messages that arrive by themselves.
+
 ## Roadmap
 
 Three directions we're deliberately loud about (none is built — come argue):

@@ -5,6 +5,7 @@
   "workspaces": [
     "src/greenroom-client",
     "src/tui",
+    "src/room",
     "src/bridge-daemon",
     "src/mcp-server"
   ],

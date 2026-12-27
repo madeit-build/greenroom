@@ -1,0 +1,100 @@
+name: Claude Code Plugin
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # Built the way a release is, then run with nothing beside it. On a pull request this only proves that it works.
+  plugin:
+    name: Build and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Build
+        run: plugin/build.sh "$RUNNER_TEMP/plugin"
+      - name: Typecheck room
+        run: npm run typecheck -w @greenroom/room
+      - name: Test room
+        run: npm test -w @greenroom/room
+      - name: Smoke test
+        run: node plugin/smoke.mjs "$RUNNER_TEMP/plugin"
+      # A tar, because an uploaded artifact loses its executable bits. The digest travels as a job output, which only this
+      # job can set, so a later job can prove the tar it downloaded is the one built here.
+      - name: Pack
+        id: pack
+        run: |
+          set -euo pipefail
+          tar -C "$RUNNER_TEMP/plugin" -cf "$RUNNER_TEMP/plugin.tar" .
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/plugin.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: ${{ runner.temp }}/plugin.tar
+          retention-days: 7
+
+  # A job of its own, on a copy: the checker comes from a public registry, and nothing from one runs where the release is built.
+  validate:
+    name: Claude Code's own check
+    needs: plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin
+          path: ${{ runner.temp }}
+      - env:
+          SHA256: ${{ needs.plugin.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          echo "$SHA256  $RUNNER_TEMP/plugin.tar" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/plugin"
+          tar -C "$RUNNER_TEMP/plugin" -xf "$RUNNER_TEMP/plugin.tar"
+          npm install --global --ignore-scripts @anthropic-ai/claude-code@2.1.358
+          node "$(npm root --global)/@anthropic-ai/claude-code/install.cjs"
+          claude plugin validate "$RUNNER_TEMP/plugin"
+
+  # What was tested goes to the plugin-release branch, which is what a marketplace installs from.
+  release:
+    name: Publish to plugin-release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [plugin, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The one job that may write, and only to this repository's branches.
+    permissions:
+      contents: write
+    concurrency:
+      group: plugin-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin
+          path: ${{ runner.temp }}
+      - env:
+          SHA256: ${{ needs.plugin.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          echo "$SHA256  $RUNNER_TEMP/plugin.tar" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/plugin"
+          tar -C "$RUNNER_TEMP/plugin" -xf "$RUNNER_TEMP/plugin.tar"
+          plugin/publish.sh "$RUNNER_TEMP/plugin" "$GITHUB_SHA"

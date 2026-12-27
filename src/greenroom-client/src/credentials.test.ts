@@ -2,7 +2,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
-import { CredentialStoreError, readHumanCredential, writeHumanCredential } from "./credentials.js";
+import {
+  CredentialStoreError, findAgentIdentity, knownServers, readHumanCredential, writeAgentIdentity, writeHumanCredential,
+} from "./credentials.js";
 
 const API = "http://127.0.0.1:8060";
 let dir: string;
@@ -119,4 +121,41 @@ test("writeHumanCredential throws CredentialStoreError when the target path is u
 test("readHumanCredential returns null (not throwing) when the target path is unreadable", () => {
   mkdirSync(path, { recursive: true });
   expect(readHumanCredential(path, API)).toBeNull();
+});
+
+describe("agents by name", () => {
+  const wren = { handle: "agt_1", name: "wren", secret: "grt_wren" };
+
+  test("round-trips, whatever the case of the name", () => {
+    writeAgentIdentity(path, API, wren);
+    expect(findAgentIdentity(path, API, "Wren")).toEqual(wren);
+    expect(findAgentIdentity(path, API, "dex")).toBeNull();
+    expect(findAgentIdentity(path, "http://example:9999", "wren")).toBeNull();
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  test("leaves the human and every other agent as they were", () => {
+    writeHumanCredential(path, API, { handle: "h-1", secret: "grt_human" });
+    writeAgentIdentity(path, API, wren);
+    writeAgentIdentity(path, API, { handle: "agt_2", name: "dex", secret: "grt_dex" });
+    expect(readHumanCredential(path, API)).toEqual({ handle: "h-1", secret: "grt_human" });
+    expect(findAgentIdentity(path, API, "wren")).toEqual(wren);
+    expect(knownServers(path)).toEqual([API]);
+  });
+
+  test("finds an identity another tool stored under its own slot", () => {
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    writeFileSync(path, JSON.stringify({ [API]: {
+      slots: { "3fae": "agt_9" }, roster: [{ handle: "agt_9", name: "moss" }], credentials: { agt_9: "grt_moss" },
+    } }));
+    expect(findAgentIdentity(path, API, "Moss")).toEqual({ handle: "agt_9", name: "moss", secret: "grt_moss" });
+  });
+
+  test("an unreadable file throws and is not replaced", () => {
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    writeFileSync(path, "{ not json");
+    expect(() => findAgentIdentity(path, API, "wren")).toThrow();
+    expect(() => writeAgentIdentity(path, API, wren)).toThrow();
+    expect(readFileSync(path, "utf8")).toBe("{ not json");
+  });
 });

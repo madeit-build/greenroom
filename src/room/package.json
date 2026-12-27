@@ -1,0 +1,17 @@
+{
+  "name": "@greenroom/room",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
+  },
+  "dependencies": { "@greenroom/client": "*" },
+  "devDependencies": {
+    "@types/node": "^24.6.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}
