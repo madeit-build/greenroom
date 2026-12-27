@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -81,4 +81,56 @@ export function writeHumanCredential(path: string, apiBaseUrl: string, credentia
   // writeFileSync's mode option only applies at file creation, so a file
   // that already existed at a looser mode needs this active tighten.
   chmodSync(path, 0o600);
+}
+
+export interface AgentIdentity {
+  handle: string;
+  name: string;
+  secret: string;
+}
+
+interface RosterRow {
+  handle: string;
+  name: string;
+}
+
+const agentSlot = (name: string): string => `peer:${name}`;
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * An agent this machine already holds a credential for, by name. Unlike the
+ * human read above this throws on an unreadable file: "nobody here has that
+ * name" would send the caller off to mint a second identity.
+ */
+export function findAgentIdentity(path: string, apiBaseUrl: string, name: string): AgentIdentity | null {
+  const entry = readAll(path)[apiBaseUrl];
+  const roster = (entry?.roster ?? []) as RosterRow[];
+  const slot = Object.keys(entry?.slots ?? {}).find((key) => sameName(key, agentSlot(name)));
+  const handle = slot ? entry?.slots?.[slot] : roster.find((row) => sameName(row.name, name))?.handle;
+  const secret = handle ? entry?.credentials?.[handle] : undefined;
+  if (!handle || !secret) return null;
+  return { handle, secret, name: roster.find((row) => row.handle === handle)?.name ?? name };
+}
+
+/** Adds or replaces one agent and leaves every other entry in the file alone. */
+export function writeAgentIdentity(path: string, apiBaseUrl: string, identity: AgentIdentity): void {
+  const all = readAll(path);
+  const entry = all[apiBaseUrl] ?? {};
+  const others = ((entry.roster ?? []) as RosterRow[]).filter((row) => row.handle !== identity.handle);
+  all[apiBaseUrl] = {
+    ...entry,
+    slots: { ...(entry.slots ?? {}), [agentSlot(identity.name)]: identity.handle },
+    roster: [...others, { handle: identity.handle, name: identity.name, avatar: null, lastSeenSlot: null }],
+    credentials: { ...(entry.credentials ?? {}), [identity.handle]: identity.secret },
+  };
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // Renamed into place, because every agent on the machine reads this file while it is written.
+  const next = `${path}.${process.pid}.new`;
+  writeFileSync(next, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
+  renameSync(next, path);
+}
+
+/** The servers this machine holds any identity for. */
+export function knownServers(path: string): string[] {
+  return Object.keys(readAll(path));
 }

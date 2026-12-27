@@ -1,0 +1,7 @@
+[
+  {
+    "name": "greenroom-inbox",
+    "command": "\"${CLAUDE_PLUGIN_ROOT}/lib/listen.sh\"",
+    "description": "Greenroom messages for this session"
+  }
+]

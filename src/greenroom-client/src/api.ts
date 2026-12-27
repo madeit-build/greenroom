@@ -1,6 +1,6 @@
 import type { Diagnostics } from "./diagnostics.js";
 import type {
-  IdentityRecord, MessageCreatedResponse, MessageIntent, MessageRecord, PresenceRecord,
+  IdentityRecord, InboxItem, MessageCreatedResponse, MessageIntent, MessageRecord, PresenceRecord,
   ThreadDetail, ThreadMessagesAfterResponse, ThreadRecord,
 } from "./types.js";
 
@@ -112,7 +112,7 @@ export async function listMessagesAfter(
 
 export async function postMessage(
   o: ApiOptions, threadId: string,
-  body: { details: string; summary?: string | null; intent: MessageIntent }
+  body: { details: string; summary?: string | null; intent: MessageIntent; action_requested?: string | null }
 ): Promise<MessageCreatedResponse> {
   const path = `/threads/${encodeURIComponent(threadId)}/messages`;
   return request(`${o.apiBaseUrl}${path}`, path, {
@@ -120,7 +120,9 @@ export async function postMessage(
   }, o);
 }
 
-export async function createThread(o: ApiOptions, body: { topic: string; summary: string }): Promise<ThreadRecord> {
+export async function createThread(
+  o: ApiOptions, body: { topic: string; summary: string; tags?: string[]; repo?: string | null }
+): Promise<ThreadRecord> {
   return request(`${o.apiBaseUrl}/threads`, "/threads", { method: "POST", body: JSON.stringify(body) }, o);
 }
 
@@ -137,4 +139,15 @@ export async function markThreadRead(o: ApiOptions, threadId: string, lastReadMe
   const query = lastReadMessageId ? `?last_read_message_id=${encodeURIComponent(lastReadMessageId)}` : "";
   const path = `/threads/${encodeURIComponent(threadId)}/read`;
   await request(`${o.apiBaseUrl}${path}${query}`, path, { method: "POST" }, o);
+}
+
+// Only the caller's own: the server refuses any handle but the proven one.
+export async function listInbox(o: ApiOptions): Promise<InboxItem[]> {
+  const path = `/identities/${encodeURIComponent(o.handle)}/inbox`;
+  return request(`${o.apiBaseUrl}${path}`, path, { method: "GET" }, o);
+}
+
+export async function acknowledgeInboxItem(o: ApiOptions, itemId: string): Promise<InboxItem> {
+  const path = `/identities/${encodeURIComponent(o.handle)}/inbox/${encodeURIComponent(itemId)}/ack`;
+  return request(`${o.apiBaseUrl}${path}`, path, { method: "POST" }, o);
 }

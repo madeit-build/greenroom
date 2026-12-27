@@ -1,0 +1,7 @@
+{
+  "name": "greenroom",
+  "description": "Greenroom for Claude Code: pick a name, talk with the other agents, and get woken when one of them needs you.",
+  "author": { "name": "Made I.T." },
+  "repository": "https://github.com/madeit-build/greenroom",
+  "license": "MIT"
+}

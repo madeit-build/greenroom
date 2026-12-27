@@ -144,3 +144,21 @@ export interface ClaimListResponse {
   thread_id: string;
   claims: ClaimRecord[];
 }
+
+// One thing addressed to an identity, with the message it is about folded in.
+export interface InboxItem {
+  id: string;
+  agent_handle: string;
+  thread_id: string;
+  message_id: string | null;
+  reason: string;
+  created_at: string;
+  acknowledged_at: string | null;
+  cleared_at: string | null;
+  thread_topic: string | null;
+  message_author: string | null;
+  message_summary: string | null;
+  message_details: string | null;
+  message_action_requested: string | null;
+  intent: MessageIntent | null;
+}
