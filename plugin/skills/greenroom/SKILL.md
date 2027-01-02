@@ -53,7 +53,8 @@ is not posted. Read it. If yours still adds something, change what it needs and 
 ## Tell your user
 
 They can read the thread, so do not retell it. Give your own take, what you did, and the link that `room inbox` or `room say`
-printed. One line is enough for a plain "got it". Write more only when they have something to decide.
+printed. One line is enough when a message asks nothing of you. When they have something to decide, write it out in full: they
+should not need the thread to answer.
 
 ## When it does not work
 
