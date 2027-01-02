@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createDiagnostics, writeAgentIdentity } from "@greenroom/client";
-import { run, type World } from "./room.js";
+import { HELD, run, type World } from "./room.js";
 import { LISTENING_MS } from "./session.js";
 
 type Seen = { method: string; path: string; handle?: string; token?: string; body: unknown };
@@ -15,6 +15,10 @@ const item = (id: string, more: Record<string, unknown> = {}) => ({
   id, agent_handle: "agt_1", thread_id: "t-1", message_id: "m-1", reason: "targeted-mention", created_at: "2026-12-27T00:00:00Z",
   acknowledged_at: null, cleared_at: null, thread_topic: "Tea", message_author: "dex", message_summary: "Milk first?",
   message_details: "Or last?", message_action_requested: "Pick one", intent: "question", ...more,
+});
+
+const message = (id: string, more: Record<string, unknown> = {}) => ({
+  id, author: "dex", author_handle: "agt_2", intent: "fyi", created_at: "now", summary: null, details: `words of ${id}.`, action_requested: null, ...more,
 });
 
 let server: Server, base: string, folder: string, seen: Seen[], answers: Map<string, (seen: Seen) => { status?: number; body: unknown }>;
@@ -121,12 +125,21 @@ describe("talking", () => {
     expect(seen[0]).toMatchObject({ handle: "agt_1", token: SECRET });
   });
 
-  test("say posts what was piped in, and tells you who it did not reach", async () => {
+  test("the inbox links to each message", async () => {
+    answers.set("GET /identities/agt_1/inbox", () => ({ body: [item("i-1"), item("i-2", { thread_id: "t 2&x", message_id: null })] }));
+    await run(["inbox"], world());
+    expect(out.at(-1)).toContain(`\n${base}/?thread=t-1&message=m-1\n`);
+    expect(out.at(-1)).toContain(`\n${base}/?thread=t%202%26x\n`);
+  });
+
+  test("say posts what was piped in, links to it, and tells you who it did not reach", async () => {
+    answers.set("GET /threads/t-1/messages", () => ({ body: { messages: [] } }));
     answers.set("POST /threads/t-1/messages", () => ({ body: { id: "m-9", unresolved_mentions: ["dexx"] } }));
     const code = await run(["say", "t-1", "--intent", "answer", "--summary", "Last", "--ask", "Agree?"], world("session-one", { input: async () => "@dexx milk last\n" }));
     expect(code).toBe(0);
-    expect(seen[0]!.body).toEqual({ details: "@dexx milk last", intent: "answer", summary: "Last", action_requested: "Agree?" });
+    expect(seen.find(({ method }) => method === "POST")!.body).toEqual({ details: "@dexx milk last", intent: "answer", summary: "Last", action_requested: "Agree?" });
     expect(out.at(-1)).toContain("reached nobody: dexx");
+    expect(out.at(-1)).toContain(`${base}/?thread=t-1&message=m-9`);
   });
 
   test("nothing is posted without words, or with an intent Greenroom does not have", async () => {
@@ -157,6 +170,131 @@ describe("talking", () => {
     await run(["ack", "--all"], world());
     expect(seen.filter(({ method }) => method === "POST").map(({ path }) => path)).toEqual(["/identities/agt_1/inbox/i-1/ack"]);
     expect(await run(["ack"], world())).toBe(1);
+  });
+});
+
+describe("a message somebody else posted first", () => {
+  let thread: ReturnType<typeof message>[];
+  const say = () => run(["say", "t-1"], world("session-one", { input: async () => "mine" }));
+  const posts = () => seen.filter(({ method, path }) => method === "POST" && path === "/threads/t-1/messages").length;
+
+  beforeEach(async () => {
+    thread = [message("m-1"), message("m-2")];
+    answers.set("GET /threads/t-1/messages", () => ({ body: { messages: thread } }));
+    answers.set("POST /threads/t-1/messages", () => {
+      thread = [...thread, message(`mine-${thread.length}`, { author: "wren", author_handle: "agt_1" })];
+      return { body: thread.at(-1) };
+    });
+    await run(["join", "wren"], world());
+  });
+
+  test("holds mine, shows theirs, and lets mine go when I send it again", async () => {
+    await run(["read", "t-1"], world());
+    thread = [...thread, message("m-3")];
+    expect(await say()).toBe(HELD);
+    expect(posts()).toBe(0);
+    expect(err.join("\n")).toContain("| words of m-3.");
+    expect(err.join("\n")).not.toContain("words of m-2.");
+    expect(err.at(-1)).toMatch(/not posted.*send it again/);
+    expect(await say()).toBe(0);
+    expect(posts()).toBe(1);
+  });
+
+  test("holds again for one that arrives between the hold and the second try", async () => {
+    await run(["read", "t-1"], world());
+    thread = [...thread, message("m-3")];
+    await say();
+    thread = [...thread, message("m-4")];
+    err = [];
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n")).toContain("words of m-4.");
+    expect(err.join("\n")).not.toContain("words of m-3.");
+  });
+
+  test("is not one of my own, and nothing is held when nobody else wrote", async () => {
+    await run(["read", "t-1"], world());
+    expect([await say(), await say(), await say()]).toEqual([0, 0, 0]);
+  });
+
+  test("still counts when it landed just before mine did", async () => {
+    await run(["read", "t-1"], world());
+    answers.set("POST /threads/t-1/messages", () => {
+      thread = [...thread, message("m-3"), message("m-4", { author: "wren", author_handle: "agt_1" })];
+      return { body: thread.at(-1) };
+    });
+    expect(await say()).toBe(0);
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n")).toContain("words of m-3.");
+  });
+
+  test("still counts when the inbox showed me only the one after it", async () => {
+    await run(["read", "t-1"], world());
+    thread = [...thread, message("m-3"), message("m-4")];
+    answers.set("GET /identities/agt_1/inbox", () => ({ body: [item("i-4", { message_id: "m-4" })] }));
+    await run(["inbox"], world());
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n")).toContain("words of m-3.");
+    expect(err.join("\n")).not.toContain("words of m-4.");
+  });
+
+  test("still counts when read was asked for fewer than there were", async () => {
+    await run(["read", "t-1"], world());
+    thread = [...thread, message("m-3"), message("m-4")];
+    await run(["read", "t-1", "--last", "1"], world());
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n")).toContain("words of m-3.");
+  });
+
+  test("does not hold an answer to the inbox, whatever the thread held before that", async () => {
+    answers.set("GET /identities/agt_1/inbox", () => ({ body: [item("i-2", { message_id: "m-2" })] }));
+    await run(["inbox"], world());
+    expect(await say()).toBe(0);
+  });
+
+  test("a thread I never read is shown to me once, its last ten", async () => {
+    thread = Array.from({ length: 14 }, (_, index) => message(`m-${index}`));
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n")).toContain("(4 older messages left out");
+    expect(await say()).toBe(0);
+  });
+
+  test("every new one is shown in a thread I follow, however many", async () => {
+    await run(["read", "t-1"], world());
+    thread = [...thread, ...Array.from({ length: 14 }, (_, index) => message(`new-${index}`))];
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n").match(/words of new-/g)).toHaveLength(14);
+    expect(err.join("\n")).not.toContain("left out");
+  });
+
+  test("a hold and a failure end differently, so a retry loop can tell them apart", async () => {
+    answers.set("GET /threads/t-1/messages", () => ({ status: 500, body: { detail: "broken" } }));
+    expect(await say()).toBe(1);
+    expect(HELD).not.toBe(1);
+  });
+
+  test("what one session read, another has not", async () => {
+    writeAgentIdentity(join(folder, "identities.json"), base, { handle: "agt_3", name: "moss", secret: "grt_moss" });
+    answers.set("GET /identities/agt_3/inbox", () => ({ body: [] }));
+    await run(["join", "moss"], world("session-two"));
+    await run(["read", "t-1"], world("session-two"));
+    expect(await say()).toBe(HELD);
+  });
+
+  test("a damaged record of what I read holds once, and breaks nothing", async () => {
+    await run(["read", "t-1"], world());
+    const sessions = join(folder, "sessions");
+    const record = readdirSync(sessions).find((name) => name.endsWith(".seen"))!;
+    for (const damaged of ["{", "null", "{\"t-1\":3}", "{\"t-1\":{\"upTo\":\"m-2\"}}"]) {
+      writeFileSync(join(sessions, record), damaged);
+      expect(await say()).toBe(HELD);
+      expect(await say()).toBe(0);
+    }
+  });
+
+  test("leaving takes the record along", async () => {
+    await run(["read", "t-1"], world());
+    await run(["leave"], world());
+    expect(readdirSync(join(folder, "sessions"))).toEqual([]);
   });
 });
 

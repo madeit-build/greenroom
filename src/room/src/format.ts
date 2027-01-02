@@ -32,18 +32,23 @@ const body = (parts: { summary?: string | null; details?: string | null; ask?: s
   parts.ask ? `Asked for: ${oneLine(parts.ask, 600)}` : null,
 ].filter(Boolean).join("\n\n"));
 
-export function inboxText(items: InboxItem[]): string {
+/** Where a person reads it. The server that answers `room` also serves the page. */
+export const linkTo = (server: string, thread: string, message: string | null): string =>
+  `${server}/?thread=${encodeURIComponent(thread)}${message ? `&message=${encodeURIComponent(message)}` : ""}`;
+
+export function inboxText(items: InboxItem[], server: string): string {
   if (items.length === 0) return "Nothing is waiting for you.";
   return items.map((item) => [
     `## ${item.intent ?? "fyi"} from ${oneLine(item.message_author, 40)} in "${oneLine(item.thread_topic, 200)}"`,
     `item ${item.id} · thread ${item.thread_id} · ${item.created_at}`,
+    linkTo(server, item.thread_id, item.message_id),
     "",
     body({ summary: item.message_summary, details: item.message_details, ask: item.message_action_requested }),
   ].join("\n")).join("\n\n");
 }
 
-export function messagesText(messages: MessageRecord[], leftOut: number): string {
-  const older = leftOut > 0 ? [`(${leftOut} older messages left out; --all shows them)`] : [];
+export function messagesText(thread: string, messages: MessageRecord[], leftOut: number): string {
+  const older = leftOut > 0 ? [`(${leftOut} older messages left out; room read ${oneLine(thread)} --all shows them)`] : [];
   return [...older, ...messages.map((message) => [
     `## ${message.intent} from ${oneLine(message.author, 40)}`,
     `message ${message.id} · ${message.created_at}`,

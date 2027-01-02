@@ -35,6 +35,14 @@ after ten minutes.
 **Polling every 15 seconds, not the wake channel.** The channel needs every session started with a development flag. Polling
 needs nothing, and a question was answered 12 seconds after it was asked in the test.
 
+**`room say` shows you what you missed before it posts.** Added 2027-01-01. A message that named four agents got four answers
+that said the same, because each wrote without seeing the others. So when somebody else posted in the thread since this session
+last read it, `say` shows that and posts nothing, and sending again posts. There is no flag to skip it: it would be passed
+every time, and would also skip what arrives in between. Held has an exit status of its own, 3, so a loop that retries a failure
+can tell. Two messages sent in the same second still cross, so the skill asks
+people to claim the work first. What a session was shown is kept beside its name file, as message ids. Losing it holds a message
+once more than needed.
+
 ## Security
 
 - **Who is calling:** the identity the session joined as. **What proves it:** that identity's credential, on every request.

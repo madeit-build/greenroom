@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Seen } from "./seen.js";
 
 export interface Binding {
   name: string;
@@ -27,9 +28,18 @@ export class Sessions {
 
   bind(sessionId: string, binding: Binding): void {
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-    const file = this.file(sessionId);
-    writeFileSync(`${file}.new`, `${JSON.stringify(binding)}\n`, { mode: 0o600 });
-    renameSync(`${file}.new`, file);
+    replace(this.file(sessionId), binding);
+  }
+
+  seenOf(sessionId: string, thread: string): Seen | null {
+    return readSeen(seenFile(this.file(sessionId)))[thread] ?? null;
+  }
+
+  /** Two commands at once can lose one of two writes. That shows a message a second time, and never hides one. */
+  remember(sessionId: string, thread: string, seen: Seen | null): void {
+    if (!seen) return;
+    const file = seenFile(this.file(sessionId));
+    replace(file, { ...readSeen(file), [thread]: seen });
   }
 
   release(sessionId: string): void {
@@ -38,6 +48,7 @@ export class Sessions {
 
   releaseFile(file: string): void {
     rmSync(file, { force: true });
+    rmSync(seenFile(file), { force: true });
   }
 
   touch(sessionId: string): void {
@@ -65,6 +76,25 @@ export class Sessions {
         return other?.apiBaseUrl === wanted.apiBaseUrl && other.name.toLowerCase() === wanted.name.toLowerCase();
       })
       .map((file) => ({ file, listening: (ageOf(file, this.now()) ?? Infinity) < LISTENING_MS }));
+  }
+}
+
+// Not .json: every .json file in the folder is a session.
+const seenFile = (file: string): string => file.replace(/\.json$/, ".seen");
+
+function replace(file: string, value: unknown): void {
+  const next = `${file}.${process.pid}.new`;
+  writeFileSync(next, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+  renameSync(next, file);
+}
+
+function readSeen(file: string): Record<string, Seen> {
+  try {
+    const threads = Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, Partial<Seen> | null>);
+    return Object.fromEntries(threads.filter((entry): entry is [string, Seen] =>
+      typeof entry[1]?.upTo === "string" && Array.isArray(entry[1].also)));
+  } catch {
+    return {};
   }
 }
 

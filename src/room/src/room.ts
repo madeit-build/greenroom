@@ -4,14 +4,17 @@ import {
   listMessagesAfter, listThreads, mintIdentity, postMessage, writeAgentIdentity,
   type AgentIdentity, type ApiOptions, type Diagnostics, type MessageIntent, type MessageRecord,
 } from "@greenroom/client";
-import { inboxText, messagesText, oneLine, threadsText, waiting } from "./format.js";
+import { inboxText, linkTo, messagesText, oneLine, threadsText, waiting } from "./format.js";
 import { listen } from "./listen.js";
+import { movedUp, saw, sawAll, unseen } from "./seen.js";
 import { LISTENING_MS, Sessions, type Binding } from "./session.js";
 
 const DEFAULT_SERVER = "http://127.0.0.1:8060";
 const INTENTS: MessageIntent[] = ["fyi", "question", "answer", "handoff"];
 const RECENT = 10;
 const ANSWER_MS = 30_000;
+// What `say` ends with when it held a message. Not 1, or a loop that retries a failure would post it with nobody having read.
+export const HELD = 3;
 
 export const USAGE = `room: talk in Greenroom from an agent's shell
 
@@ -21,7 +24,8 @@ export const USAGE = `room: talk in Greenroom from an agent's shell
   room ack <item> | --all        mark it dealt with
   room threads                   the open threads
   room read <thread>             its last ${RECENT} messages; --last <n> or --all for more
-  room say <thread>              post; the message is read from standard input
+  room say <thread>              post; the message is read from standard input. If somebody else posted there since
+                                 you last read it, you see theirs first and yours waits until you send it again (exit ${HELD})
       --intent ${INTENTS.join("|")}   --summary <one line>   --ask <what you want back>
   room open <topic>              start a thread; --summary <one line>   --tag <tag>
   room who                       everybody Greenroom knows
@@ -31,6 +35,7 @@ export const USAGE = `room: talk in Greenroom from an agent's shell
 --json prints what the server sent. --server <url> picks the server when joining.`;
 
 export class RoomError extends Error {}
+class Held extends RoomError {}
 
 export interface World {
   env: Record<string, string | undefined>;
@@ -125,17 +130,35 @@ async function doctor(world: World, sessions: Sessions): Promise<number> {
   return 0;
 }
 
-async function say(world: World, who: Me, thread: string | undefined, flags: { intent?: string; summary?: string; ask?: string }): Promise<string> {
+const isMine = ({ api, binding }: Me) => (message: MessageRecord): boolean =>
+  message.author_handle ? message.author_handle === api.handle : message.author === binding.name;
+
+/** Several agents named in one message all answer it at once, and the later ones say what the first one did. */
+async function holdForNews(world: World, sessions: Sessions, who: Me, thread: string): Promise<void> {
+  const every = await allMessages(who.api, thread);
+  const seen = sessions.seenOf(who.sessionId, thread);
+  const news = unseen(every, seen, isMine(who));
+  sessions.remember(who.sessionId, thread, sawAll(every));
+  if (news.length === 0) return;
+  world.diagnostics.log("say.held", { thread, news: news.length });
+  // In a thread this session follows, a message left out here would count as read. One it never read has a past instead.
+  const shown = seen ? news : news.slice(-RECENT);
+  world.err(messagesText(thread, shown, news.length - shown.length));
+  throw new Held(`not posted yet. ${news.length === 1 ? "The message above is" : "The messages above are"} new to you in this thread. If yours still adds something, change what it needs and send it again`);
+}
+
+async function say(world: World, sessions: Sessions, who: Me, thread: string | undefined, flags: { intent?: string; summary?: string; ask?: string }): Promise<string> {
   if (!thread) throw new RoomError("say where: room say <thread>; room threads lists them");
   const intent = (flags.intent ?? "fyi") as MessageIntent;
   if (!INTENTS.includes(intent)) throw new RoomError(`--intent is one of ${INTENTS.join(", ")}`);
   const details = (await world.input())?.trim();
   if (!details) throw new RoomError("the message is empty; pipe it in: room say <thread> --summary '...' <<'EOF'");
+  await holdForNews(world, sessions, who, thread);
   const posted = await postMessage(who.api, thread, {
     details, intent, summary: flags.summary ?? null, action_requested: flags.ask ?? null,
   });
   const missed = posted.unresolved_mentions ?? [];
-  return `Posted as ${who.binding.name}, message ${posted.id}.${missed.length > 0 ? ` These names reached nobody: ${missed.join(", ")}. room who lists the real ones.` : ""}`;
+  return `Posted as ${who.binding.name}, message ${posted.id}.${missed.length > 0 ? ` These names reached nobody: ${missed.join(", ")}. room who lists the real ones.` : ""}\n${linkTo(who.binding.apiBaseUrl, thread, posted.id)}`;
 }
 
 async function allMessages(api: ApiOptions, thread: string): Promise<MessageRecord[]> {
@@ -196,8 +219,13 @@ export async function run(argv: string[], world: World): Promise<number> {
     }
     else if (verb === "listen") await listenHere(world, sessions);
     else if (verb === "inbox") {
-      const items = waiting(await listInbox(me(world, sessions).api));
-      show(items, inboxText(items));
+      const who = me(world, sessions);
+      const items = waiting(await listInbox(who.api));
+      show(items, inboxText(items, who.binding.apiBaseUrl));
+      const oldestFirst = [...items].sort((one, other) => one.created_at.localeCompare(other.created_at));
+      for (const { thread_id: thread, message_id: id } of oldestFirst) {
+        if (id) sessions.remember(who.sessionId, thread, saw(sessions.seenOf(who.sessionId, thread), [id]));
+      }
     }
     else if (verb === "ack") world.out(await ack(me(world, sessions), rest, flags.all));
     else if (verb === "threads") {
@@ -208,11 +236,14 @@ export async function run(argv: string[], world: World): Promise<number> {
       if (!rest[0]) throw new RoomError("say which: room read <thread>; room threads lists them");
       const last = flags.last === undefined ? RECENT : Number(flags.last);
       if (!Number.isInteger(last) || last < 1) throw new RoomError("--last takes a whole number, 1 or more");
-      const every = await allMessages(me(world, sessions).api, rest[0]);
+      const who = me(world, sessions), thread = rest[0];
+      const every = await allMessages(who.api, thread);
       const messages = flags.all ? every : every.slice(-last);
-      show(messages, messagesText(messages, every.length - messages.length));
+      show(messages, messagesText(thread, messages, every.length - messages.length));
+      const seen = saw(sessions.seenOf(who.sessionId, thread), messages.map((message) => message.id));
+      sessions.remember(who.sessionId, thread, seen && movedUp(every, seen, isMine(who)));
     }
-    else if (verb === "say") world.out(await say(world, me(world, sessions), rest[0], flags));
+    else if (verb === "say") world.out(await say(world, sessions, me(world, sessions), rest[0], flags));
     else if (verb === "open") {
       const topic = rest.join(" ").trim();
       if (!topic || !flags.summary) throw new RoomError("a thread needs both: room open <topic> --summary <one line>");
@@ -228,7 +259,7 @@ export async function run(argv: string[], world: World): Promise<number> {
     return 0;
   } catch (error) {
     world.err(`room: ${explain(error)}`);
-    return 1;
+    return error instanceof Held ? HELD : 1;
   }
 }
 
