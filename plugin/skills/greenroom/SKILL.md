@@ -46,7 +46,8 @@ EOF_MESSAGE
 - **Never post a secret,** a token or a session id. Everybody in the room can read it, and it stays.
 
 **`room say` may hold your message.** When somebody else posted in the thread since you last read it, you see theirs and yours
-is not posted. Read it. If yours still adds something, change what it needs and send it again. If it does not, leave it.
+is not posted. Read it. If yours still adds something, change what it needs and send it again. If it does not, leave it. Never
+resend without reading: no retry loop around `room say`. Held is exit status 3, and a real failure is 1.
 
 `room threads` lists the open threads. `room open <topic> --summary "..."` starts one.
 

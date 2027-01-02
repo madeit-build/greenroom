@@ -61,7 +61,7 @@ check("a long thread comes out whole through a pipe", count === messages.length,
 
 messages.push({ ...messages[0], id: "m-new", details: "Milk last." });
 const held = await say("Milk first.");
-check("room say holds a message when somebody else posted first", held.code === 1 && held.err.includes("| Milk last."), held.err || held.out);
+check("room say holds a message when somebody else posted first", held.code === 3 && held.err.includes("| Milk last."), held.err || held.out);
 const sent = await say("Milk first, and here is why.");
 check("room say posts it the second time, with a link", sent.code === 0 && sent.out.includes("/?thread=t-1&message=mine"), sent.err);
 

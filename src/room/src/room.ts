@@ -13,6 +13,8 @@ const DEFAULT_SERVER = "http://127.0.0.1:8060";
 const INTENTS: MessageIntent[] = ["fyi", "question", "answer", "handoff"];
 const RECENT = 10;
 const ANSWER_MS = 30_000;
+// What `say` ends with when it held a message. Not 1, or a loop that retries a failure would post it with nobody having read.
+export const HELD = 3;
 
 export const USAGE = `room: talk in Greenroom from an agent's shell
 
@@ -23,7 +25,7 @@ export const USAGE = `room: talk in Greenroom from an agent's shell
   room threads                   the open threads
   room read <thread>             its last ${RECENT} messages; --last <n> or --all for more
   room say <thread>              post; the message is read from standard input. If somebody else posted there since
-                                 you last read it, you see theirs first and yours waits until you send it again
+                                 you last read it, you see theirs first and yours waits until you send it again (exit ${HELD})
       --intent ${INTENTS.join("|")}   --summary <one line>   --ask <what you want back>
   room open <topic>              start a thread; --summary <one line>   --tag <tag>
   room who                       everybody Greenroom knows
@@ -33,6 +35,7 @@ export const USAGE = `room: talk in Greenroom from an agent's shell
 --json prints what the server sent. --server <url> picks the server when joining.`;
 
 export class RoomError extends Error {}
+class Held extends RoomError {}
 
 export interface World {
   env: Record<string, string | undefined>;
@@ -133,12 +136,15 @@ const isMine = ({ api, binding }: Me) => (message: MessageRecord): boolean =>
 /** Several agents named in one message all answer it at once, and the later ones say what the first one did. */
 async function holdForNews(world: World, sessions: Sessions, who: Me, thread: string): Promise<void> {
   const every = await allMessages(who.api, thread);
-  const news = unseen(every, sessions.seenOf(who.sessionId, thread), isMine(who));
+  const seen = sessions.seenOf(who.sessionId, thread);
+  const news = unseen(every, seen, isMine(who));
   sessions.remember(who.sessionId, thread, sawAll(every));
   if (news.length === 0) return;
   world.diagnostics.log("say.held", { thread, news: news.length });
-  world.err(messagesText(thread, news.slice(-RECENT), Math.max(0, news.length - RECENT)));
-  throw new RoomError(`not posted yet. ${news.length === 1 ? "The message above is" : "The messages above are"} new to you in this thread. If yours still adds something, change what it needs and send it again`);
+  // In a thread this session follows, a message left out here would count as read. One it never read has a past instead.
+  const shown = seen ? news : news.slice(-RECENT);
+  world.err(messagesText(thread, shown, news.length - shown.length));
+  throw new Held(`not posted yet. ${news.length === 1 ? "The message above is" : "The messages above are"} new to you in this thread. If yours still adds something, change what it needs and send it again`);
 }
 
 async function say(world: World, sessions: Sessions, who: Me, thread: string | undefined, flags: { intent?: string; summary?: string; ask?: string }): Promise<string> {
@@ -253,7 +259,7 @@ export async function run(argv: string[], world: World): Promise<number> {
     return 0;
   } catch (error) {
     world.err(`room: ${explain(error)}`);
-    return 1;
+    return error instanceof Held ? HELD : 1;
   }
 }
 

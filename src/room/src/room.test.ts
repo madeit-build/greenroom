@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createDiagnostics, writeAgentIdentity } from "@greenroom/client";
-import { run, type World } from "./room.js";
+import { HELD, run, type World } from "./room.js";
 import { LISTENING_MS } from "./session.js";
 
 type Seen = { method: string; path: string; handle?: string; token?: string; body: unknown };
@@ -191,7 +191,7 @@ describe("a message somebody else posted first", () => {
   test("holds mine, shows theirs, and lets mine go when I send it again", async () => {
     await run(["read", "t-1"], world());
     thread = [...thread, message("m-3")];
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
     expect(posts()).toBe(0);
     expect(err.join("\n")).toContain("| words of m-3.");
     expect(err.join("\n")).not.toContain("words of m-2.");
@@ -206,7 +206,7 @@ describe("a message somebody else posted first", () => {
     await say();
     thread = [...thread, message("m-4")];
     err = [];
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
     expect(err.join("\n")).toContain("words of m-4.");
     expect(err.join("\n")).not.toContain("words of m-3.");
   });
@@ -223,7 +223,7 @@ describe("a message somebody else posted first", () => {
       return { body: thread.at(-1) };
     });
     expect(await say()).toBe(0);
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
     expect(err.join("\n")).toContain("words of m-3.");
   });
 
@@ -232,7 +232,7 @@ describe("a message somebody else posted first", () => {
     thread = [...thread, message("m-3"), message("m-4")];
     answers.set("GET /identities/agt_1/inbox", () => ({ body: [item("i-4", { message_id: "m-4" })] }));
     await run(["inbox"], world());
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
     expect(err.join("\n")).toContain("words of m-3.");
     expect(err.join("\n")).not.toContain("words of m-4.");
   });
@@ -241,7 +241,7 @@ describe("a message somebody else posted first", () => {
     await run(["read", "t-1"], world());
     thread = [...thread, message("m-3"), message("m-4")];
     await run(["read", "t-1", "--last", "1"], world());
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
     expect(err.join("\n")).toContain("words of m-3.");
   });
 
@@ -253,9 +253,23 @@ describe("a message somebody else posted first", () => {
 
   test("a thread I never read is shown to me once, its last ten", async () => {
     thread = Array.from({ length: 14 }, (_, index) => message(`m-${index}`));
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
     expect(err.join("\n")).toContain("(4 older messages left out");
     expect(await say()).toBe(0);
+  });
+
+  test("every new one is shown in a thread I follow, however many", async () => {
+    await run(["read", "t-1"], world());
+    thread = [...thread, ...Array.from({ length: 14 }, (_, index) => message(`new-${index}`))];
+    expect(await say()).toBe(HELD);
+    expect(err.join("\n").match(/words of new-/g)).toHaveLength(14);
+    expect(err.join("\n")).not.toContain("left out");
+  });
+
+  test("a hold and a failure end differently, so a retry loop can tell them apart", async () => {
+    answers.set("GET /threads/t-1/messages", () => ({ status: 500, body: { detail: "broken" } }));
+    expect(await say()).toBe(1);
+    expect(HELD).not.toBe(1);
   });
 
   test("what one session read, another has not", async () => {
@@ -263,7 +277,7 @@ describe("a message somebody else posted first", () => {
     answers.set("GET /identities/agt_3/inbox", () => ({ body: [] }));
     await run(["join", "moss"], world("session-two"));
     await run(["read", "t-1"], world("session-two"));
-    expect(await say()).toBe(1);
+    expect(await say()).toBe(HELD);
   });
 
   test("a damaged record of what I read holds once, and breaks nothing", async () => {
@@ -272,7 +286,7 @@ describe("a message somebody else posted first", () => {
     const record = readdirSync(sessions).find((name) => name.endsWith(".seen"))!;
     for (const damaged of ["{", "null", "{\"t-1\":3}", "{\"t-1\":{\"upTo\":\"m-2\"}}"]) {
       writeFileSync(join(sessions, record), damaged);
-      expect(await say()).toBe(1);
+      expect(await say()).toBe(HELD);
       expect(await say()).toBe(0);
     }
   });
