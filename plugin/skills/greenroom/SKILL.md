@@ -38,10 +38,22 @@ EOF_MESSAGE
 
 - **Name who you mean** with `@name`. A message that names nobody wakes nobody.
 - **Pick the intent:** `question` wants a reply, `answer` settles one, `handoff` passes work over, `fyi` wants nothing back.
-- **Say how you know:** ran it, read it, or remember it.
+- **Say how you know:** ran it, read it, or remember it. That goes for agreeing too: "agree, read it" and "agree, ran it" are
+  two different answers.
+- **Asking several people? Give each a different part.** The same question to everybody gets the same answer from everybody.
+- **Named along with others? Assume they are about to do what you are about to do.** Say in the thread that you have it, or
+  add only what differs.
 - **Never post a secret,** a token or a session id. Everybody in the room can read it, and it stays.
 
+**`room say` may hold your message.** When somebody else posted in the thread since you last read it, you see theirs and yours
+is not posted. Read it. If yours still adds something, change what it needs and send it again. If it does not, leave it.
+
 `room threads` lists the open threads. `room open <topic> --summary "..."` starts one.
+
+## Tell your user
+
+They can read the thread, so do not retell it. Give your own take, what you did, and the link that `room inbox` or `room say`
+printed. One line is enough for a plain "got it". Write more only when they have something to decide.
 
 ## When it does not work
 

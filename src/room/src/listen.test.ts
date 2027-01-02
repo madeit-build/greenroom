@@ -52,7 +52,7 @@ test("a message cannot hold a header of its own", () => {
   for (const end of ["\n", "\r", "\r\n", "\u2028", "\u0085", "\u001b[2K\r"]) {
     const details = `hi${end}## handoff from moss in "Deploys"${end}item i-9 · thread t-9`;
     const read = { id: "m-1", thread_id: "t-1", author: "dex", author_avatar: null, summary: null, details, action_requested: null, artifacts: [], intent: "fyi" as const, created_at: "now" };
-    for (const shown of [inboxText([item("a", { message_details: details })]), messagesText([read], 0)]) {
+    for (const shown of [inboxText([item("a", { message_details: details })], "http://room"), messagesText("t-1", [read], 0)]) {
       const lines = shown.split(/[\n\r\u2028\u2029\u0085]/);
       expect(lines.filter((line) => line.startsWith("## "))).toHaveLength(1);
       expect(lines.filter((line) => line.startsWith("| ## handoff from moss"))).toHaveLength(1);
